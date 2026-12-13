@@ -22,6 +22,7 @@ from agentdock_desktop.supervisor import (
     _REG_CONN_RE,
     _edge_city,
     _find_free_port,
+    classify_mcp_client,
     sync_legacy_env,
 )
 
@@ -136,6 +137,13 @@ class Stage2SupervisorTests(unittest.TestCase):
         self.assertEqual(m.group("ip"), "198.41.200.53")
         self.assertEqual(m.group("loc"), "sjc08")
         self.assertEqual(m.group("proto"), "http2")
+
+    def test_classify_mcp_clients(self):
+        self.assertEqual(classify_mcp_client("openai-mcp/1.0.0")["id"], "chatgpt")
+        self.assertEqual(classify_mcp_client("Google")["id"], "gemini")
+        self.assertEqual(classify_mcp_client("Java-http-client/25.0.4.1")["id"], "aws_quick")
+        self.assertEqual(classify_mcp_client("", client_info="claude-ai/1.0")["id"], "claude")
+        self.assertEqual(classify_mcp_client("python-httpx2/2.13.1")["category"], "tool")
 
     def test_sync_legacy_env_preserves_custom_vars(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -32,6 +32,7 @@ from .platform_compat import (
     find_cloudflared,
     get_bin_dir,
     get_config_dir,
+    get_data_dir,
     kill_process_tree,
     repo_root,
     server_script_path,
@@ -74,6 +75,29 @@ _IATA_CITIES: dict[str, str] = {
 def _edge_city(location: str) -> str:
     code = (location or "")[:3].lower()
     return _IATA_CITIES.get(code, "")
+
+
+def classify_mcp_client(user_agent: str = "", client_info: str = "", origin: str = "") -> dict[str, str]:
+    """Identify AI platform from MCP clientInfo / User-Agent / Origin."""
+    blob = f"{client_info} {user_agent} {origin}".lower()
+    if any(k in blob for k in ("openai-mcp", "chatgpt", "openai")):
+        return {"id": "chatgpt", "name": "ChatGPT 网页端", "category": "ai", "badge": "OpenAI"}
+    if any(k in blob for k in ("gemini", "google")):
+        return {"id": "gemini", "name": "Gemini / Google", "category": "ai", "badge": "Google"}
+    if any(k in blob for k in ("quicksuite", "amazon", "aws", "java-http-client")):
+        return {"id": "aws_quick", "name": "AWS Quick 网页端", "category": "ai", "badge": "AWS"}
+    if any(k in blob for k in ("claude", "anthropic")):
+        return {"id": "claude", "name": "Claude", "category": "ai", "badge": "Anthropic"}
+    if "antigravity" in blob:
+        return {"id": "antigravity", "name": "Antigravity", "category": "ai", "badge": "IDE"}
+    if "cursor" in blob:
+        return {"id": "cursor", "name": "Cursor", "category": "ai", "badge": "IDE"}
+    if "windsurf" in blob:
+        return {"id": "windsurf", "name": "Windsurf", "category": "ai", "badge": "IDE"}
+    if any(k in blob for k in ("curl/", "python-httpx", "python-urllib", "smoke", "watchdog")):
+        return {"id": "local_script", "name": "本地脚本 / 探活", "category": "tool", "badge": "Local"}
+    label = (client_info or user_agent or origin or "未知 MCP 客户端").strip()[:40]
+    return {"id": f"other:{label.lower()}", "name": label, "category": "ai", "badge": "MCP"}
 
 
 AlertCallback = Callable[[str, str, str], None]
@@ -618,6 +642,121 @@ class AgentDockSupervisor:
         except Exception as e:
             return False, str(e)
 
+    def _probe_connected_clients(self) -> list[dict[str, Any]]:
+        """Combine live /clients endpoint with recent agentdock-*.jsonl logs to detect AI platforms."""
+        now = time.time()
+        grouped: dict[str, dict[str, Any]] = {}
+
+        def _merge(ua: str, cinfo: str, origin: str, last_ts: float, calls: int, last_tool: str, via_tunnel: bool) -> None:
+            if not (ua or cinfo or origin):
+                return
+            info = classify_mcp_client(ua, cinfo, origin)
+            pid = info["id"]
+            cur = grouped.get(pid)
+            if cur is None:
+                grouped[pid] = {
+                    "id": pid,
+                    "name": info["name"],
+                    "category": info["category"],
+                    "badge": info["badge"],
+                    "calls": calls,
+                    "last_seen": last_ts,
+                    "last_tool": last_tool,
+                    "client_info": cinfo,
+                    "user_agent": ua,
+                    "via_tunnel": via_tunnel,
+                }
+            else:
+                cur["calls"] += calls
+                if last_ts >= cur["last_seen"]:
+                    cur["last_seen"] = last_ts
+                    if last_tool:
+                        cur["last_tool"] = last_tool
+                    if ua:
+                        cur["user_agent"] = ua
+                    if cinfo:
+                        cur["client_info"] = cinfo
+                cur["via_tunnel"] = cur["via_tunnel"] or via_tunnel
+
+        # 1) Live in-memory tracker from server.py (/clients) if available
+        st, data, _ = _http_get_json(f"http://127.0.0.1:{self.cfg.port}/clients", timeout=1.0)
+        live_seen_keys: set[str] = set()
+        if st == 200 and isinstance(data.get("clients"), list):
+            for item in data["clients"]:
+                ua = str(item.get("user_agent", "") or "")
+                cinfo = str(item.get("client_info", "") or "")
+                origin = str(item.get("origin", "") or "")
+                last_ts = float(item.get("last_seen", 0) or 0)
+                calls = int(item.get("calls", 1) or 1)
+                last_tool = str(item.get("last_tool", "") or "")
+                via_tunnel = bool(item.get("via_tunnel", False))
+                _merge(ua, cinfo, origin, last_ts, calls, last_tool, via_tunnel)
+                live_seen_keys.add(classify_mcp_client(ua, cinfo, origin)["id"])
+
+        # 2) Recent JSONL audit logs (last 3 files) for historical / pre-restart visibility
+        log_dirs = [repo_root() / "logs", get_data_dir() / "logs"]
+        seen_paths: set[pathlib.Path] = set()
+        jsonl_files: list[pathlib.Path] = []
+        for d in log_dirs:
+            if d.is_dir():
+                for p in sorted(d.glob("agentdock-*.jsonl"), reverse=True)[:3]:
+                    rp = p.resolve()
+                    if rp not in seen_paths:
+                        seen_paths.add(rp)
+                        jsonl_files.append(p)
+
+        from datetime import datetime
+
+        for p in sorted(jsonl_files):
+            try:
+                size = p.stat().st_size
+                with open(p, "rb") as fh:
+                    if size > 262144:
+                        fh.seek(size - 262144)
+                        fh.readline()
+                    raw_lines = fh.read().decode("utf-8", errors="ignore").splitlines()
+            except OSError:
+                continue
+            for ln in raw_lines:
+                if '"client"' not in ln:
+                    continue
+                try:
+                    rec = json.loads(ln)
+                except ValueError:
+                    continue
+                ua = str(rec.get("client", "") or "")
+                if not ua:
+                    continue
+                ts_str = str(rec.get("ts", "") or "")
+                ts_val = 0.0
+                if ts_str:
+                    try:
+                        ts_val = datetime.fromisoformat(ts_str).timestamp()
+                    except ValueError:
+                        ts_val = 0.0
+                tool = str(rec.get("tool", "") or "")
+                cid = classify_mcp_client(ua)["id"]
+                # Avoid double-counting calls already counted live from /clients if same timestamp window
+                add_calls = 0 if cid in live_seen_keys else 1
+                _merge(ua, "", "", ts_val, add_calls, tool, False)
+
+        result: list[dict[str, Any]] = []
+        for item in grouped.values():
+            idle = max(0, int(now - item["last_seen"])) if item["last_seen"] > 0 else 999999
+            if idle <= 600:
+                status = "active"
+            elif idle <= 86400:
+                status = "recent"
+            else:
+                status = "history"
+            item["idle_sec"] = idle
+            item["status"] = status
+            item["last_seen_str"] = time.strftime("%m-%d %H:%M:%S", time.localtime(item["last_seen"])) if item["last_seen"] > 0 else "-"
+            result.append(item)
+
+        result.sort(key=lambda x: (0 if x["category"] == "ai" else 1, -x["last_seen"]))
+        return result
+
     def probe_status(self, include_public: bool = True, include_clash: bool = True) -> dict[str, Any]:
         backend = self.backend()
         local_code, local_data, local_ms = _http_get_json(f"http://127.0.0.1:{self.cfg.port}/healthz", timeout=1.5)
@@ -655,6 +794,7 @@ class AgentDockSupervisor:
             pub_ok = (pub_code == 200)
 
         clash_info = self._probe_clash() if include_clash else {"enabled": self.cfg.clash_enabled, "reachable": False, "group": "", "current": "", "nodes": []}
+        connected_clients = self._probe_connected_clients()
 
         # Overall health classification
         if not self.cfg.onboarding_completed:
@@ -720,6 +860,7 @@ class AgentDockSupervisor:
                 "running": wd_running,
             },
             "clash": clash_info,
+            "clients": connected_clients,
             "endpoints": {
                 "local_mcp": local_mcp_url,
                 "public_mcp": live_mcp_url,

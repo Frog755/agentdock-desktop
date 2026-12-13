@@ -363,6 +363,31 @@
     color: #0f172a; overflow-x: auto; white-space: pre; line-height: 1.55; margin: 8px 0 0;
   }
 
+  .clients-grid {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(245px, 1fr)); gap: 12px;
+  }
+  .client-card {
+    padding: 13px 15px; border-radius: 15px;
+    background: rgba(255, 255, 255, 0.8);
+    border: 1px solid rgba(15, 23, 42, 0.08);
+    box-shadow: var(--shadow-btn);
+    transition: transform 0.22s var(--spring), box-shadow 0.22s var(--spring);
+  }
+  .client-card:hover { transform: translateY(-2px); box-shadow: 0 10px 24px rgba(15, 23, 42, 0.08); }
+  .client-card.active {
+    border-color: rgba(22, 163, 74, 0.38);
+    background: rgba(240, 253, 244, 0.72);
+  }
+  .client-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+  .client-name { font-weight: 700; font-size: 14px; color: #0f172a; display: flex; align-items: center; gap: 7px; }
+  .client-badge {
+    font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px;
+    background: rgba(37, 99, 235, 0.1); color: #2563eb;
+  }
+  .client-card.active .client-badge { background: rgba(22, 163, 74, 0.14); color: #15803d; }
+  .client-sub { font-size: 12px; color: var(--muted); line-height: 1.55; }
+  .client-ua { font-family: var(--mono); font-size: 11px; color: #475569; margin-top: 4px; word-break: break-all; }
+
   .hidden { display: none !important; }
   .toast {
     position: fixed; right: 22px; bottom: 22px; z-index: 999;
@@ -618,6 +643,14 @@
         <div class="muted">提示：修改工具审批模式或 Secret 后，网页端 AI 连接器需点一次「刷新工具列表」即可同步生效。</div>
       </div>
 
+      <div class="card span-12 delay-2" id="clientsCard">
+        <h2>
+          <span>已接入的 AI 平台客户端 <small class="muted" id="clientsSummary" style="font-weight:500;margin-left:6px;"></small></span>
+          <button id="btnToggleScripts" onclick="toggleLocalScripts()">显示本地探活脚本</button>
+        </h2>
+        <div id="clientsArea" class="muted">正在扫描近期连接的 AI 平台...</div>
+      </div>
+
       <div class="card span-12 delay-3" id="clashCard">
         <h2>
           <span>Clash / Mihomo 隧道代理联动</span>
@@ -781,6 +814,7 @@ const state = {
   activeTab: 'overview',
   activeGuide: 'chatgpt',
   connsExpanded: false,
+  showLocalScripts: false,
   step: 1,
 };
 
@@ -1087,7 +1121,7 @@ function updateStatusUI(st, cfg) {
   if (st.tunnel.running && (st.tunnel.ready_connections != null || conns.length)) {
     const cnt = st.tunnel.ready_connections != null ? st.tunnel.ready_connections : conns.length;
     connBtn.classList.remove('hidden');
-    connBtn.textContent = `${cnt}连接 ${state.connsExpanded ? '▴' : '▾'}`;
+    connBtn.textContent = `${cnt}条隧道通道 ${state.connsExpanded ? '▴' : '▾'}`;
     renderConnections(conns);
     connDrawer.classList.toggle('hidden', !state.connsExpanded);
   } else {
@@ -1097,6 +1131,7 @@ function updateStatusUI(st, cfg) {
 
   document.getElementById('stWatchdog').textContent = st.watchdog.running ? '守护中' : '未激活';
   document.getElementById('stConfirm').textContent = cfg.no_confirm ? '⚡ 全免确认 (NO_CONFIRM=1)' : '🛡️ 分级确认';
+  renderClients(st.clients || []);
   renderGuideSnippets(st, cfg);
 
   if (state.revealed && state.revealedEndpoints) {
@@ -1177,6 +1212,70 @@ async function copyEndpoint(which) {
     showToast('已复制完整 MCP 地址到剪贴板');
   } catch {
     showToast('复制失败，请先点击显示明文后手动复制');
+  }
+}
+
+function toggleLocalScripts() {
+  state.showLocalScripts = !state.showLocalScripts;
+  document.getElementById('btnToggleScripts').textContent = state.showLocalScripts ? '隐藏本地探活脚本' : '显示本地探活脚本';
+  if (state.status) renderClients(state.status.clients || []);
+}
+
+function formatIdle(sec) {
+  if (sec == null || sec >= 999999) return '未知';
+  if (sec < 60) return `${sec}秒前`;
+  if (sec < 3600) return `${Math.floor(sec / 60)}分钟前`;
+  if (sec < 86400) return `${Math.floor(sec / 3600)}小时前`;
+  return `${Math.floor(sec / 86400)}天前`;
+}
+
+function renderClients(clients) {
+  const area = document.getElementById('clientsArea');
+  const summary = document.getElementById('clientsSummary');
+  const aiOnly = clients.filter(c => c.category === 'ai');
+  const activeCount = aiOnly.filter(c => c.status === 'active').length;
+  summary.textContent = aiOnly.length ? `活跃 ${activeCount} · 近期识别 ${aiOnly.length} 个 AI 平台` : '暂无 AI 平台接入记录';
+
+  const visible = state.showLocalScripts ? clients : aiOnly;
+  area.innerHTML = '';
+  if (!visible.length) {
+    area.className = 'muted';
+    area.textContent = '近期尚未检测到 AI 平台调用；在 ChatGPT / Gemini / AWS Quick / Claude 中发起一次调用后会自动识别并显示在这里。';
+    return;
+  }
+  area.className = 'clients-grid';
+  for (const c of visible) {
+    const card = document.createElement('div');
+    card.className = c.status === 'active' ? 'client-card active' : 'client-card';
+
+    const top = document.createElement('div');
+    top.className = 'client-top';
+    const name = document.createElement('div');
+    name.className = 'client-name';
+    const dot = document.createElement('span');
+    dot.className = 'dot ' + (c.status === 'active' ? 'green' : c.status === 'recent' ? 'yellow' : '');
+    name.appendChild(dot);
+    name.appendChild(document.createTextNode(c.name));
+    const badge = document.createElement('span');
+    badge.className = 'client-badge';
+    badge.textContent = c.badge || 'MCP';
+    top.appendChild(name);
+    top.appendChild(badge);
+    card.appendChild(top);
+
+    const statusLabel = c.status === 'active' ? '活跃中' : (c.status === 'recent' ? '近期连过' : '历史记录');
+    const sub = document.createElement('div');
+    sub.className = 'client-sub';
+    const toolPart = c.last_tool ? ` · 最近工具: ${c.last_tool}` : '';
+    sub.textContent = `${statusLabel} (${formatIdle(c.idle_sec)} · ${c.last_seen_str}) · 调用 ${c.calls} 次${toolPart}`;
+    card.appendChild(sub);
+
+    const ua = document.createElement('div');
+    ua.className = 'client-ua';
+    ua.textContent = c.client_info ? `clientInfo: ${c.client_info}` : `UA: ${c.user_agent || '-'}`;
+    card.appendChild(ua);
+
+    area.appendChild(card);
   }
 }
 

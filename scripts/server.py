@@ -6415,6 +6415,122 @@ def _health_wrap(app):
     return wrapper
 
 
+_CLIENT_TRACKER_LOCK = threading.Lock()
+_CLIENT_TRACKER: dict[str, dict] = {}
+
+
+def _client_tracker_wrap(app):
+    """记录近期通过 MCP 接入的 AI 平台客户端（User-Agent / clientInfo / 最近工具），
+    并提供仅限本机回环的 GET /clients 供桌面控制台展示。
+    """
+    mcp_path = f"/{SECRET}/mcp"
+
+    def _record(ua: str, origin: str, client_info: str, method: str, tool_name: str, via_tunnel: bool) -> None:
+        key = client_info or ua or origin or "unknown"
+        now = time.time()
+        with _CLIENT_TRACKER_LOCK:
+            rec = _CLIENT_TRACKER.get(key)
+            if rec is None:
+                rec = {
+                    "key": key,
+                    "user_agent": ua,
+                    "origin": origin,
+                    "client_info": client_info,
+                    "calls": 0,
+                    "first_seen": now,
+                    "last_seen": now,
+                    "last_method": method,
+                    "last_tool": tool_name,
+                    "via_tunnel": via_tunnel,
+                }
+                _CLIENT_TRACKER[key] = rec
+            else:
+                if ua and not rec["user_agent"]:
+                    rec["user_agent"] = ua
+                if origin and not rec["origin"]:
+                    rec["origin"] = origin
+                if client_info:
+                    rec["client_info"] = client_info
+                if method:
+                    rec["last_method"] = method
+                if tool_name:
+                    rec["last_tool"] = tool_name
+                rec["via_tunnel"] = rec["via_tunnel"] or via_tunnel
+                rec["last_seen"] = now
+            rec["calls"] += 1
+
+    async def wrapper(scope, receive, send):
+        if scope["type"] != "http":
+            return await app(scope, receive, send)
+        path = scope.get("path", "")
+        method = scope.get("method", "GET").upper()
+        hdrs = {k.lower(): v.decode("latin-1", errors="ignore") for k, v in (scope.get("headers") or [])}
+
+        if method == "GET" and path == "/clients":
+            if b"cf-connecting-ip" in hdrs or b"x-forwarded-for" in hdrs:
+                return await app(scope, receive, send)
+            with _CLIENT_TRACKER_LOCK:
+                items = sorted(_CLIENT_TRACKER.values(), key=lambda x: x["last_seen"], reverse=True)
+            body = json.dumps({"ok": True, "clients": items}, ensure_ascii=False).encode("utf-8")
+            await send({
+                "type": "http.response.start",
+                "status": 200,
+                "headers": [
+                    (b"content-type", b"application/json"),
+                    (b"content-length", str(len(body)).encode("ascii")),
+                    (b"cache-control", b"no-store"),
+                ],
+            })
+            await send({"type": "http.response.body", "body": body, "more_body": False})
+            return
+
+        if path == mcp_path:
+            ua = hdrs.get(b"user-agent", "")[:120]
+            origin = hdrs.get(b"origin", "")[:120]
+            via_tunnel = (b"cf-connecting-ip" in hdrs or b"x-forwarded-for" in hdrs)
+            cl_raw = hdrs.get(b"content-length", "")
+            can_peek = (method == "POST" and cl_raw.isdigit() and int(cl_raw) <= 65536)
+            if can_peek:
+                chunks = []
+                while True:
+                    msg = await receive()
+                    chunks.append(msg)
+                    if msg.get("type") != "http.request" or not msg.get("more_body", False):
+                        break
+                raw_body = b"".join(c.get("body", b"") for c in chunks if c.get("type") == "http.request")
+                cinfo, rpc_method, tname = "", "", ""
+                try:
+                    payload = json.loads(raw_body.decode("utf-8", errors="ignore"))
+                    if isinstance(payload, dict):
+                        rpc_method = str(payload.get("method", "") or "")
+                        params = payload.get("params") or {}
+                        if isinstance(params, dict):
+                            ci = params.get("clientInfo")
+                            if isinstance(ci, dict) and ci.get("name"):
+                                ver = ci.get("version") or ""
+                                cinfo = f"{ci['name']}/{ver}".rstrip("/")
+                            if rpc_method == "tools/call" and params.get("name"):
+                                tname = str(params["name"])
+                except Exception:
+                    pass
+                _record(ua, origin, cinfo, rpc_method, tname, via_tunnel)
+                idx = 0
+
+                async def replay_receive():
+                    nonlocal idx
+                    if idx < len(chunks):
+                        item = chunks[idx]
+                        idx += 1
+                        return item
+                    return await receive()
+
+                return await app(scope, replay_receive, send)
+            _record(ua, origin, "", method, "", via_tunnel)
+        return await app(scope, receive, send)
+
+    return wrapper
+
+
 if __name__ == "__main__":
     print(f"[AgentDock Ubuntu] 工作区根: {[str(r) for r in ALLOWED_ROOTS] or '(不限)'}")
     print(f"[AgentDock Ubuntu] 默认工作目录: {DEFAULT_WORKSPACE}")
@@ -6446,6 +6562,7 @@ if __name__ == "__main__":
     if SSE_KEEPALIVE_SEC > 0:
         app = _keepalive_wrap(app)
     app = _download_wrap(app)
+    app = _client_tracker_wrap(app)
     app = _health_wrap(app)
     print(f"[AgentDock Ubuntu] SSE 心跳: {SSE_KEEPALIVE_SEC:g}s", flush=True)
     import uvicorn
