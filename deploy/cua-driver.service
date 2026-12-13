@@ -1,0 +1,17 @@
+[Unit]
+Description=Cua Driver daemon (local desktop computer-use for AgentDock)
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+Environment=CUA_DRIVER_RS_ENABLE_WAYLAND=1
+EnvironmentFile=-%h/.config/agentdock/env
+ExecStart=%h/.local/bin/cua-driver serve
+Restart=always
+RestartSec=3
+MemoryHigh=1G
+MemoryMax=2G
+
+[Install]
+WantedBy=graphical-session.target

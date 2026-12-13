@@ -163,6 +163,35 @@ class Stage1ConfigTests(unittest.TestCase):
         kwargs = platform_compat.subprocess_kwargs(detached=True)
         self.assertTrue(bool(kwargs))
 
+    def test_cua_cross_platform_helpers(self):
+        import unittest.mock as mock
+
+        scripts_dir = str(ROOT / "scripts")
+        if scripts_dir not in sys.path:
+            sys.path.insert(0, scripts_dir)
+        import server as S  # noqa: E402
+
+        unit = (ROOT / "deploy" / "cua-driver.service").read_text(encoding="utf-8")
+        self.assertIn("WantedBy=graphical-session.target", unit)
+        self.assertNotIn("default.target", unit)
+        self.assertIn("EnvironmentFile=-%h/.config/agentdock/env", unit)
+
+        with mock.patch.dict(os.environ, {"NO_AT_BRIDGE": "1", "CUA_WAYLAND_NEST": "1"}, clear=False):
+            os.environ.pop("CUA_WAYLAND_NEST_COMPOSITOR", None)
+            os.environ.pop("AGENTDOCK_CUA_BIN", None)
+            with mock.patch.object(S, "_IS_WINDOWS", False):
+                with mock.patch.object(S.shutil, "which", side_effect=lambda cmd: "/usr/bin/sway" if cmd == "sway" else None):
+                    env_lin = S._cua_env()
+                self.assertNotIn("NO_AT_BRIDGE", env_lin)
+                self.assertEqual(env_lin["CUA_DRIVER_RS_ENABLE_WAYLAND"], "1")
+                self.assertEqual(env_lin["CUA_WAYLAND_NEST_COMPOSITOR"], "sway")
+            with mock.patch.object(S, "_IS_WINDOWS", True):
+                env_win = S._cua_env()
+                self.assertIn("NO_AT_BRIDGE", env_win)
+                self.assertIn("creationflags", S._cua_subprocess_kwargs(detached=True))
+                with mock.patch.object(S.shutil, "which", return_value=None):
+                    self.assertTrue(S._find_cua_driver().endswith("cua-driver.exe"))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -5989,10 +5989,34 @@ def view_image(path: str, session: str = "default") -> ToolResult:
 
 
 # ── Cua Driver（本机桌面 Computer Use）桥接 ──────────────────────────────
-CUA_DRIVER_BIN = os.environ.get(
-    "AGENTDOCK_CUA_BIN",
-    shutil.which("cua-driver") or str(pathlib.Path.home() / ".local/bin/cua-driver"),
-)
+def _find_cua_driver() -> str:
+    """按环境变量 / PATH / 跨平台标准安装路径定位 cua-driver 可执行文件。"""
+    explicit = os.environ.get("AGENTDOCK_CUA_BIN", "").strip()
+    if explicit:
+        return explicit
+    hit = shutil.which("cua-driver")
+    if hit:
+        return hit
+    home = pathlib.Path.home()
+    if _IS_WINDOWS:
+        local_app = pathlib.Path(os.environ.get("LOCALAPPDATA") or (home / "AppData" / "Local"))
+        candidates = [
+            local_app / "cua-driver" / "cua-driver.exe",
+            home / ".local" / "bin" / "cua-driver.exe",
+            home / ".cua-driver" / "packages" / "current" / "cua-driver.exe",
+        ]
+    else:
+        candidates = [
+            home / ".local" / "bin" / "cua-driver",
+            home / ".cua-driver" / "packages" / "current" / "cua-driver",
+        ]
+    for c in candidates:
+        if c.is_file():
+            return str(c)
+    return str(candidates[0])
+
+
+CUA_DRIVER_BIN = _find_cua_driver()
 CUA_DRIVER_SOCKET = os.environ.get("AGENTDOCK_CUA_SOCKET", "").strip()
 CUA_MAX_TEXT_CHARS = int(os.environ.get("AGENTDOCK_CUA_MAX_CHARS", "14000"))
 _CUA_NO_SESSION_TOOLS = frozenset({
@@ -6004,10 +6028,26 @@ _CUA_IMAGE_KEYS = ("screenshot_png_b64", "image_png_b64", "png_b64")
 
 def _cua_env() -> dict[str, str]:
     env = os.environ.copy()
+    if _IS_WINDOWS:
+        return env
+    env.pop("NO_AT_BRIDGE", None)
     env.setdefault("CUA_DRIVER_RS_ENABLE_WAYLAND", "1")
     if not env.get("DISPLAY") and pathlib.Path("/tmp/.X11-unix/X0").exists():
         env["DISPLAY"] = ":0"
+    if env.get("CUA_WAYLAND_NEST") == "1" and not env.get("CUA_WAYLAND_NEST_COMPOSITOR"):
+        comp = next((c for c in ("labwc", "sway", "cage") if shutil.which(c)), None)
+        if comp:
+            env["CUA_WAYLAND_NEST_COMPOSITOR"] = comp
     return env
+
+
+def _cua_subprocess_kwargs(detached: bool = False) -> dict:
+    if _IS_WINDOWS:
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+        if detached:
+            flags |= getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
+        return {"creationflags": flags}
+    return {"start_new_session": True} if detached else {}
 
 
 def _cua_prepare_image(raw_bytes: bytes) -> tuple[bytes, str, str]:
@@ -6062,19 +6102,20 @@ def computer_use(
         act = (action or "").strip()
         if not act:
             raise ValueError("action 不能为空（示例: status / list_tools / list_windows / get_window_state / click）")
-        bin_path = pathlib.Path(CUA_DRIVER_BIN)
+        bin_path = pathlib.Path(os.environ.get("AGENTDOCK_CUA_BIN", "").strip() or _find_cua_driver())
         if not bin_path.is_file():
             raise FileNotFoundError(
                 f"未找到 cua-driver（{bin_path}）。请先安装或设置 AGENTDOCK_CUA_BIN。"
             )
         t_sec = max(1, min(int(timeout or 30), 180))
         env = _cua_env()
-        sock_args = ["--socket", CUA_DRIVER_SOCKET] if CUA_DRIVER_SOCKET else []
+        sock_val = os.environ.get("AGENTDOCK_CUA_SOCKET", "").strip() or CUA_DRIVER_SOCKET
+        sock_args = ["--socket", sock_val] if sock_val else []
 
         def _exec(argv: list[str]) -> subprocess.CompletedProcess:
             return subprocess.run(
                 argv, capture_output=True, text=True, timeout=t_sec,
-                env=env, stdin=subprocess.DEVNULL,
+                env=env, stdin=subprocess.DEVNULL, **_cua_subprocess_kwargs(),
             )
 
         if act in ("list_tools", "list-tools"):
@@ -6133,16 +6174,30 @@ def computer_use(
             return _exec([str(bin_path), "call", *sock_args, act, json.dumps(p, ensure_ascii=False)])
 
         r = _call_once(payload)
-        # 若守护进程未启动且未指定自定义 socket，尝试拉起 systemd 用户服务并重试一次
-        if r.returncode != 0 and not CUA_DRIVER_SOCKET:
+        # 若守护进程未启动，尝试拉起服务（Linux systemd 优先，否则直接后台启动 cua-driver serve）
+        if r.returncode != 0:
             err_txt = (r.stderr or r.stdout or "").lower()
-            if any(k in err_txt for k in ("connection refused", "no such file", "not running", "daemon")):
-                if shutil.which("systemctl"):
-                    subprocess.run(
+            if any(k in err_txt for k in ("connection refused", "no such file", "not running", "daemon", "pipe")):
+                started = False
+                if not sock_val and not _IS_WINDOWS and shutil.which("systemctl"):
+                    sr = subprocess.run(
                         ["systemctl", "--user", "start", "cua-driver.service"],
                         capture_output=True, text=True, timeout=5, stdin=subprocess.DEVNULL,
                     )
-                    time.sleep(1.2)
+                    started = sr.returncode == 0
+                if not started:
+                    try:
+                        subprocess.Popen(
+                            [str(bin_path), "serve", *sock_args],
+                            env=env, stdin=subprocess.DEVNULL,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                            **_cua_subprocess_kwargs(detached=True),
+                        )
+                        started = True
+                    except OSError:
+                        started = False
+                if started:
+                    time.sleep(1.5)
                     r = _call_once(payload)
         # 若某个工具不接受自动注入的 session 字段，剥离后重试一次
         if r.returncode != 0 and injected_session:
