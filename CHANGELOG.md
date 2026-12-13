@@ -1,5 +1,22 @@
 # AgentDock Desktop 更新日志
 
+## v3.1.0-alpha.2
+
+### 🛠 修复与跨平台兼容（Ubuntu Wayland & Windows Computer Use）
+- **Linux / Ubuntu Wayland `cua-driver.service` 修复**（`deploy/cua-driver.service`）：
+  - 移除 `WantedBy` 中的 `default.target`，改为 `After=graphical-session.target`、`PartOf=graphical-session.target`、`WantedBy=graphical-session.target`，修复登录早期服务抢跑导致缺少 `DISPLAY` / `WAYLAND_DISPLAY` / `XAUTHORITY` 图形会话环境变量的问题；
+  - 新增可选 `EnvironmentFile=-%h/.config/agentdock/env`，支持统一透传 `CUA_*` 配置。
+- **嵌套 wlroots 合成器通用适配**（`scripts/server.py`）：
+  - 在 Linux 下自动剥离可能继承自 IDE/Electron 宿主的 `NO_AT_BRIDGE`；
+  - 启用 `CUA_WAYLAND_NEST=1` 且未指定合成器时，自动按 `labwc` → `sway` → `cage` 探测可用 wlroots 合成器（适配 Ubuntu 22.04 GNOME 42 等无 `winrects@cua` / `libei` 的 Wayland 环境，主桌面保持 Wayland 不变）；
+  - 指定独立 `AGENTDOCK_CUA_SOCKET` 时同样支持后台自动拉起 `cua-driver serve --socket ...`。
+- **Windows Computer Use 桥接补齐**（`scripts/server.py` + `tests/test_stage1_config.py`）：
+  - 新增跨平台 `_find_cua_driver()`，支持 Windows `cua-driver.exe` 标准安装路径自动发现；
+  - 子进程传入 `CREATE_NO_WINDOW`，避免 GUI 模式下弹出控制台黑窗；
+  - 守护进程未运行时自动回退至后台静默拉起 `cua-driver serve`（覆盖 Windows、macOS 与无 systemd Linux 环境）。
+
+---
+
 ## v3.1.0-alpha.1
 
 ### ✨ 预览版新特性：实时网关运行动画与链路诊断
