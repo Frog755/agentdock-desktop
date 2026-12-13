@@ -6,11 +6,11 @@ from PyInstaller.utils.hooks import collect_submodules
 hidden = (
     collect_submodules("uvicorn")
     + collect_submodules("starlette")
-    + collect_submodules("fastmcp")
-    + collect_submodules("mcp")
+    + collect_submodules("fastmcp", filter=lambda name: not name.startswith("fastmcp.cli"))
+    + collect_submodules("mcp", filter=lambda name: not name.startswith("mcp.cli"))
     + collect_submodules("pydantic")
-    + collect_submodules("httpx")
     + collect_submodules("anyio")
+    + collect_submodules("sse_starlette")
     + [
         "agent_rules",
         "memory_store",
