@@ -20,6 +20,7 @@ from .config import load_config
 from .platform_compat import IS_LINUX, is_autostart_enabled, repo_root, set_autostart
 from .supervisor import AgentDockSupervisor, _find_free_port, is_port_in_use
 from .tray import TrayController, detect_tray_backend, open_dashboard_window, send_desktop_notification
+from .updater import UpdateManager
 from .web_api import create_control_app
 
 
@@ -142,7 +143,8 @@ def main(argv: list[str] | None = None) -> int:
     if cfg.onboarding_completed and supervisor.backend() == "managed":
         supervisor.start_all()
 
-    app = create_control_app(supervisor)
+    updater = UpdateManager(supervisor)
+    app = create_control_app(supervisor, updater=updater)
     uvi_config = uvicorn.Config(
         app,
         host="127.0.0.1",
@@ -165,6 +167,13 @@ def main(argv: list[str] | None = None) -> int:
     def _shutdown():
         server.should_exit = True
         supervisor.close()
+
+    def _shutdown_for_update():
+        _shutdown()
+        if tray_ref[0] is not None:
+            tray_ref[0].stop()
+
+    updater.set_exit_callback(_shutdown_for_update)
 
     if args.no_tray or detect_tray_backend() == "none":
         print(f"AgentDock Control Center running at {dashboard_url} (headless mode)")

@@ -127,6 +127,8 @@ class AgentDockConfig:
     clash_group: str = ""
     runtime_backend: str = "auto"  # "auto" | "systemd" | "managed"
     autostart: bool = False
+    update_prerelease: bool = True
+    github_mirror: str = ""
 
     def __post_init__(self) -> None:
         if not self.workspace:
@@ -367,6 +369,8 @@ def _sanitize_config_dict(raw: dict[str, Any]) -> AgentDockConfig:
         clash_group=str(raw.get("clash_group", "") or "").strip() if isinstance(raw.get("clash_group", ""), str) else "",
         runtime_backend=runtime_backend,
         autostart=_coerce_bool(raw.get("autostart"), False),
+        update_prerelease=_coerce_bool(raw.get("update_prerelease"), True),
+        github_mirror=str(raw.get("github_mirror", "") or "").strip() if isinstance(raw.get("github_mirror", ""), str) else "",
     )
 
 

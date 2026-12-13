@@ -174,6 +174,11 @@ class TrayController:
 
     def stop(self) -> None:
         self._stop_flag.set()
+        if hasattr(self, "_quit_fn") and self._quit_fn is not None:
+            try:
+                self._quit_fn()
+            except Exception:
+                pass
 
     def _run_qt(self) -> int:
         mod, QtCore, QtGui, QtWidgets = _import_qt()
@@ -258,9 +263,12 @@ class TrayController:
         class _Bridge(QtCore.QObject):
             sig_notify = QtCore.pyqtSignal(str, str) if mod == "PyQt5" else QtCore.Signal(str, str)
             sig_update = QtCore.pyqtSignal(str, str) if mod == "PyQt5" else QtCore.Signal(str, str)
+            sig_quit = QtCore.pyqtSignal() if mod == "PyQt5" else QtCore.Signal()
 
         bridge = _Bridge()
         bridge.sig_notify.connect(lambda t, m: tray.showMessage(t, m, msg_info, 5000))
+        bridge.sig_quit.connect(lambda: (tray.hide(), app.quit()))
+        self._quit_fn = lambda: bridge.sig_quit.emit()
 
         def _apply_status(overall: str, headline: str):
             tray.setIcon(_make_icon(overall))
@@ -309,6 +317,7 @@ class TrayController:
         )
         icon = pystray.Icon("AgentDock", _pil_icon("setup"), "AgentDock", menu)
         self._tray = icon
+        self._quit_fn = icon.stop
 
         def _poller():
             while not self._stop_flag.wait(5.0):

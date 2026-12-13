@@ -427,6 +427,12 @@ body.scrolled .top::before{opacity:1;border-bottom-color:var(--line)}
 #toast{background:rgba(25,27,51,.94);backdrop-filter:blur(10px);border:1px solid rgba(255,255,255,.08)}
 #toast.ok{background:linear-gradient(135deg,#0f7a48,#1fa463)}#toast.err{background:linear-gradient(135deg,#a1252a,#d9444b)}#toast.warn{background:linear-gradient(135deg,#8a5a00,#c98a12)}
 
+.topr{display:flex;align-items:center;gap:8px;justify-self:end}
+.upd-pill{cursor:pointer;display:inline-flex;align-items:center;gap:7px;padding:7px 13px;border-radius:999px;background:var(--acc-soft);border:1px solid var(--acc-line);color:var(--acc-ink);font:600 12.5px/1 var(--f-ui);box-shadow:0 4px 12px -6px rgba(99,102,241,.45);transition:.25s var(--spring)}
+.upd-pill:hover{transform:translateY(-1px);border-color:var(--acc)}
+.prog{height:8px;border-radius:999px;background:rgba(23,23,26,.09);overflow:hidden;margin:10px 0 6px}
+.prog>i{display:block;height:100%;width:0%;border-radius:999px;background:var(--grad);transition:width .3s var(--ease)}
+.relnotes{background:var(--white);border:1px solid var(--line);border-radius:14px;padding:12px 14px;font:400 12.5px/1.65 var(--f-ui);color:var(--ink2);max-height:220px;overflow:auto;white-space:pre-wrap;word-break:break-word;margin-top:8px}
 @media (max-width:1080px){.top{grid-template-columns:1fr auto}.tabs{grid-column:1/-1;grid-row:2;justify-self:start;overflow-x:auto;max-width:100%}.s5,.s6,.s7{grid-column:span 12}.hero{grid-template-columns:1fr}}
 @media (max-width:700px){.wrap{padding:0 16px 60px}.cols2,.cards{grid-template-columns:1fr}.tiles,.pd-tiles{grid-template-columns:1fr 1fr}.opts.four,.wz-steps{grid-template-columns:1fr 1fr}.hs h2{font-size:32px}.brand small{display:none}.epr{grid-template-columns:1fr auto}.epr label{grid-column:1/-1}}
 </style>
@@ -443,7 +449,10 @@ body.scrolled .top::before{opacity:1;border-bottom-color:var(--line)}
       <button data-t="logs">日志</button>
       <button data-t="settings">配置</button>
     </nav>
-    <div class="topr"><span class="pill" id="pill"><span class="dot" data-status-dot></span><span id="pillText">初始化中</span></span></div>
+    <div class="topr">
+      <button class="upd-pill hidden" id="updBadge" onclick="openUpdateSheet()" title="查看版本更新"><span class="dot" data-level="yellow"></span><span id="updBadgeText">发现新版本</span></button>
+      <span class="pill" id="pill"><span class="dot" data-status-dot></span><span id="pillText">初始化中</span></span>
+    </div>
   </header>
 
   <section id="wizardView" class="wz hidden">
@@ -585,17 +594,16 @@ body.scrolled .top::before{opacity:1;border-bottom-color:var(--line)}
       <div class="ph"><div><h2>接入</h2><p>把下面的地址填进 AI 平台的 MCP 连接器。复制时始终使用含真实 Secret 的完整地址。</p></div>
         <div class="acts"><button class="btn line sm" id="revealBtn" onclick="reveal()"></button></div></div>
       <div class="epbig">
-        <div class="epr"><label>公网地址<small>ChatGPT · Claude · Quick</small></label><code data-ep="public">-</code><button class="btn primary" onclick="AD.copyEndpoint('public')"><i data-i="copy"></i>复制</button></div>
-        <div class="epr"><label>本机地址<small>Cursor · Antigravity</small></label><code data-ep="local">-</code><button class="btn line" onclick="AD.copyEndpoint('local')"><i data-i="copy"></i>复制</button></div>
+        <div class="epr"><label>公网地址<small>ChatGPT · Claude · Gemini · AWS Quick</small></label><code data-ep="public">-</code><button class="btn primary" onclick="AD.copyEndpoint('public')"><i data-i="copy"></i>复制</button></div>
+        <div class="epr"><label>本机地址<small>仅本机测试 / 调试用</small></label><code data-ep="local">-</code><button class="btn line" onclick="AD.copyEndpoint('local')"><i data-i="copy"></i>复制</button></div>
       </div>
-      <div class="sec-h"><h3>平台接入教程</h3><span class="r">按平台分步说明</span></div>
+      <div class="sec-h"><h3>网页端 AI 接入教程</h3><span class="r">在自定义连接器中填写公网 MCP 地址</span></div>
       <div class="box"><div class="guides">
   <div class="g-tabs">
     <button class="g-tab active" data-guide="chatgpt" onclick="AD.selectGuide('chatgpt')"><span data-logo="chatgpt" data-size="16"></span>ChatGPT</button>
     <button class="g-tab" data-guide="claude" onclick="AD.selectGuide('claude')"><span data-logo="claude" data-size="16"></span>Claude</button>
-    <button class="g-tab" data-guide="gemini" onclick="AD.selectGuide('gemini')"><span data-logo="gemini" data-size="16"></span>Gemini / Antigravity</button>
+    <button class="g-tab" data-guide="gemini" onclick="AD.selectGuide('gemini')"><span data-logo="gemini" data-size="16"></span>Gemini 网页版</button>
     <button class="g-tab" data-guide="quick" onclick="AD.selectGuide('quick')"><span data-logo="aws_quick" data-size="16"></span>AWS Quick</button>
-    <button class="g-tab" data-guide="cursor" onclick="AD.selectGuide('cursor')"><span data-logo="cursor" data-size="16"></span>Cursor / Windsurf</button>
   </div>
   <div class="g-panel" data-guide-panel="chatgpt">
     <ol class="g-steps">
@@ -608,18 +616,19 @@ body.scrolled .top::before{opacity:1;border-bottom-color:var(--line)}
   </div>
   <div class="g-panel hidden" data-guide-panel="claude">
     <ol class="g-steps">
-      <li><strong>Claude 网页端（claude.ai）</strong><p>头像 → <b>Settings</b> → <b>Connectors</b> → <b>Add custom connector</b>；名称 <code>AgentDock</code>，<b>Remote MCP server URL</b> 粘贴公网地址，鉴权留空保存。</p></li>
-      <li><strong>Claude Code CLI 一行接入</strong><p>终端执行：</p><pre class="snip" data-snip="claude-cli" data-which="public"></pre>
-        <div class="row"><button class="btn" onclick="AD.copySnippet('claude-cli','public')">复制公网命令</button><button class="btn" onclick="AD.copySnippet('claude-cli','local')">复制本机命令</button></div></li>
+      <li><strong>打开连接器设置</strong><p>登录 <b>claude.ai</b> 网页端 → 左下角头像 → <b>Settings</b> → <b>Connectors</b> → 点击 <b>Add custom connector</b>。</p></li>
+      <li><strong>填写名称与远程 MCP 地址</strong><p>名称填写 <code>AgentDock</code>，<b>Remote MCP server URL</b> 粘贴下方复制的公网地址，OAuth 鉴权留空（Secret 已内置在 URL 路径中），点击保存。</p>
+        <div class="row"><button class="btn primary sm" onclick="AD.copyEndpoint('public')">复制公网 MCP URL</button></div></li>
+      <li><strong>在对话中启用</strong><p>新建或打开对话，在输入框工具/连接器开关中启用 <code>AgentDock</code> 即可调用本机工具；权限或工具变更后重新刷新连接器即可。</p></li>
     </ol>
   </div>
   <div class="g-panel hidden" data-guide-panel="gemini">
     <ol class="g-steps">
-      <li><strong>Gemini CLI（原生接入）</strong><p>编辑 <code>~/.gemini/settings.json</code>，加入 <code>mcpServers</code>：</p><pre class="snip" data-snip="gemini-cli"></pre>
-        <div class="row"><button class="btn" onclick="AD.copySnippet('gemini-cli','local')">复制本机 JSON</button><button class="btn" onclick="AD.copySnippet('gemini-cli','public')">复制公网 JSON</button></div></li>
-      <li><strong>Google Antigravity</strong><p>在 <code>mcp_config.json</code> 加入 <code>serverUrl</code> 条目，保存后刷新 MCP 面板：</p><pre class="snip" data-snip="antigravity"></pre>
-        <div class="row"><button class="btn" onclick="AD.copySnippet('antigravity','local')">复制本机 JSON</button><button class="btn" onclick="AD.copySnippet('antigravity','public')">复制公网 JSON</button></div></li>
-      <li><strong>Gemini 网页端说明</strong><p>个人网页端暂未内置自定义远程 MCP 入口；可借助支持 Streamable HTTP MCP 的浏览器插件 / 本地网关，填入公网 MCP URL。</p></li>
+      <li><strong>账号与公网端点准备</strong><p>登录个人 Google 账号打开 <b>gemini.google.com</b>（需开启 <b>Gemini 应用活动记录 / Keep Activity</b>，部分账号需在英文界面下开启连接器入口）；确认本机 Cloudflare 隧道已连通（Gemini 网页端要求公网 HTTPS <b>Streamable HTTP</b> 地址，不支持本机 <code>localhost</code> 或 <code>stdio</code>）。</p></li>
+      <li><strong>进入已连接的应用（Connected Apps）</strong><p>在 <code>gemini.google.com</code> 打开左下角 <b>Settings（设置）</b> → <b>Connected Apps（已连接的应用 / Connectors）</b>（部分账号界面位于 <b>Personal Intelligence</b> 或 <b>Customization</b> 菜单下）。</p></li>
+      <li><strong>添加自定义连接器（Custom App）</strong><p>在 <b>Custom apps</b> 区域点击 <b>Add a custom app</b>（或 <code>+ Custom</code>）：名称填 <code>AgentDock</code>，<b>MCP Server URL</b> 粘贴公网 MCP 地址（以 <code>/mcp</code> 结尾）；无需额外填写 OAuth 凭据（Secret 已在路径中），点击 <b>Next / Connect</b> 完成保存。</p>
+        <div class="row"><button class="btn primary sm" onclick="AD.copyEndpoint('public')">复制公网 MCP URL</button></div></li>
+      <li><strong>对话中通过 @ 唤醒使用</strong><p>添加成功后，在 Gemini 网页端输入框中输入 <code>@</code> 选择 <code>AgentDock</code>（或在工具菜单中勾选），即可直接调用本机文件与命令工具。若后续在控制台切换了免确认模式或升级版本，建议重新连接或刷新一次。</p></li>
     </ol>
   </div>
   <div class="g-panel hidden" data-guide-panel="quick">
@@ -629,12 +638,6 @@ body.scrolled .top::before{opacity:1;border-bottom-color:var(--line)}
       <li><strong>在对话里启用</strong><p>保存后在对话中加载该连接器即可调用本机工具；工具列表变更后重新加载一次连接器。</p></li>
     </ol>
     <div class="row"><button class="btn primary" onclick="AD.copyEndpoint('public')">📋 复制公网 MCP URL</button></div>
-  </div>
-  <div class="g-panel hidden" data-guide-panel="cursor">
-    <ol class="g-steps">
-      <li><strong>Cursor / Windsurf 全局 MCP</strong><p><b>Settings → Tools &amp; Integrations / MCP → Add new global MCP server</b>（或编辑 <code>~/.cursor/mcp.json</code>）：</p><pre class="snip" data-snip="cursor"></pre>
-        <div class="row"><button class="btn" onclick="AD.copySnippet('cursor','local')">复制本机 JSON</button><button class="btn" onclick="AD.copySnippet('cursor','public')">复制公网 JSON</button></div></li>
-    </ol>
   </div>
 </div></div>
     </section>
@@ -741,6 +744,7 @@ body.scrolled .top::before{opacity:1;border-bottom-color:var(--line)}
       stateless_http: true, max_chars: 16000, sandbox: '', tunnel_mode: 'named_config', tunnel_token: '',
       tunnel_name: 'agentdock-tunnel', public_domain: 'dock.example.com', tunnel_protocol: 'auto',
       clash_enabled: true, clash_api: 'http://127.0.0.1:9097', clash_group: '', runtime_backend: 'systemd', autostart: false,
+      update_prerelease: true, github_mirror: '',
       secret_masked: 'demo••••••••2026', has_secret: true, has_tunnel_token: false,
       mcp_local_url_masked: 'http://127.0.0.1:8322/demo••••••••2026/mcp',
       mcp_public_url_masked: 'https://dock.example.com/demo••••••••2026/mcp',
@@ -771,7 +775,7 @@ body.scrolled .top::before{opacity:1;border-bottom-color:var(--line)}
         { id: 'local_script', name: '本地脚本 / 探活', category: 'tool', badge: 'Local', calls: 122, last_tool: 'run_command', client_info: '', user_agent: 'python-httpx/0.27', via_tunnel: false, idle_sec: 3271, status: 'recent', last_seen_str: '12-13 11:05:57' },
       ],
     };
-    return { ok: true, os: 'linux', default_workspace: '/home/user/workspace', has_legacy_env: false, cloudflared: { installed: true, path: '/usr/local/bin/cloudflared' }, port_in_use: true, autostart_enabled: false, config: cfg, status };
+    return { ok: true, version: '3.0.0a3', install: { mode: 'frozen', label: '预编译包 (PyInstaller)', root: '/opt/AgentDock', can_auto_update: true, reason: '' }, os: 'linux', default_workspace: '/home/user/workspace', has_legacy_env: false, cloudflared: { installed: true, path: '/usr/local/bin/cloudflared' }, port_in_use: true, autostart_enabled: false, config: cfg, status };
   }
   const TOOLS = ['run_command', 'read_file', 'grep_files', 'edit_file', 'list_dir', 'write_file', 'memory', 'search_files'];
   function mockLogLines(n) {
@@ -817,6 +821,19 @@ body.scrolled .top::before{opacity:1;border-bottom-color:var(--line)}
     if (path.startsWith('/api/reveal-endpoints')) return { ok: true, secret: 'demo-secret-2026', local_mcp: 'http://127.0.0.1:8322/demo-secret-2026/mcp', public_mcp: 'https://dock.example.com/demo-secret-2026/mcp' };
     if (path.startsWith('/api/clash/switch')) { st.clash.current = body.node; return { ok: true, message: `已切换到 ${body.node}（演示）` }; }
     if (path.startsWith('/api/browse-folder')) return { ok: false, path: '' };
+    if (path.startsWith('/api/update/check')) {
+      return {
+        ok: true, current_version: '3.0.0a3', latest_version: '3.0.0', latest_tag: 'v3.0.0',
+        has_update: true, is_prerelease: false, include_prerelease: true,
+        published_at: '2026-12-13T12:00:00Z',
+        release_notes: '• 新增 Web 控制端一键自动更新\n• 完善 Gemini 网页版自定义连接器接入教程\n• MCP 服务默认名称精简为 AgentDock',
+        html_url: 'https://github.com/Frog755/agentdock-desktop/releases',
+        install_mode: 'frozen', install_label: '预编译包 (PyInstaller)', install_root: '/opt/AgentDock',
+        can_auto_update: true, reason: '', asset_name: 'AgentDock-linux-x86_64.tar.gz', asset_size: 42000000, has_checksum: true,
+      };
+    }
+    if (path.startsWith('/api/update/apply')) return { ok: true, started: true };
+    if (path.startsWith('/api/update/status')) return { ok: true, state: 'done', progress: 100, target_version: 'v3.0.0', message: '演示模式：更新检查与进度展示正常' };
     return { ok: true, message: '演示模式：未真正执行' };
   }
 
@@ -837,11 +854,8 @@ body.scrolled .top::before{opacity:1;border-bottom-color:var(--line)}
     { id: 'claude', name: 'Claude', vendor: 'Anthropic', guide: 'claude', color: '#d97757', color2: '#b85c3c', bg: '#f0eee6', fg: '#3d3929' },
     { id: 'gemini', name: 'Gemini', vendor: 'Google', guide: 'gemini', color: '#4285f4', color2: '#d96570', bg: '#ffffff', fg: '#1f1f1f' },
     { id: 'aws_quick', name: 'AWS Quick', vendor: 'Amazon', guide: 'quick', color: '#ff9900', color2: '#ec7211', bg: '#161d26', fg: '#ffffff' },
-    { id: 'cursor', name: 'Cursor', vendor: 'Anysphere', guide: 'cursor', color: '#e8e8e8', color2: '#7a7a7a', bg: '#0e0e0e', fg: '#e6e6e6' },
-    { id: 'antigravity', name: 'Antigravity', vendor: 'Google', guide: 'gemini', color: '#34a853', color2: '#4285f4', bg: '#0f1318', fg: '#e8eaed' },
-    { id: 'windsurf', name: 'Windsurf', vendor: 'Codeium', guide: 'cursor', color: '#3ee6c1', color2: '#0b9488', bg: '#0a1d22', fg: '#e6fffa' },
   ];
-  AD.platform = (id) => AD.PLATFORMS.find((p) => p.id === id) || { id, name: id, vendor: 'MCP', guide: 'cursor', color: '#8b5cf6', color2: '#6d28d9', bg: '#1e1b2e', fg: '#ede9fe', generic: true };
+  AD.platform = (id) => AD.PLATFORMS.find((p) => p.id === id) || { id, name: id, vendor: 'MCP', guide: 'chatgpt', color: '#8b5cf6', color2: '#6d28d9', bg: '#1e1b2e', fg: '#ede9fe', generic: true };
   AD.mergePlatforms = (clients = [], sort = false) => {
     const ai = clients.filter((c) => c.category === 'ai');
     const out = AD.PLATFORMS.map((p) => ({ ...p, client: ai.find((c) => c.id === p.id) || null }));
@@ -1083,13 +1097,7 @@ body.scrolled .top::before{opacity:1;border-bottom-color:var(--line)}
     if (!text) return AD.toast('当前暂无可复制的公网地址', 'warn');
     copyText(text, '已复制完整 MCP 地址到剪贴板');
   };
-  AD.snippet = (kind, url) => {
-    if (kind === 'gemini-cli') return JSON.stringify({ mcpServers: { agentdock: { httpUrl: url } } }, null, 2);
-    if (kind === 'antigravity') return JSON.stringify({ mcpServers: { agentdock: { serverUrl: url } } }, null, 2);
-    if (kind === 'cursor') return JSON.stringify({ mcpServers: { agentdock: { url } } }, null, 2);
-    if (kind === 'claude-cli') return `claude mcp add --transport http agentdock "${url}"`;
-    return url;
-  };
+  AD.snippet = (_kind, url) => url;
   AD.renderSnippets = () => {
     const st = S.status, cfg = S.boot.config; const pubBase = st.tunnel.public_base;
     const rev = S.revealed && S.revealedEndpoints;
@@ -1327,6 +1335,29 @@ function renderSettings(st, cfg) {
     <div class="main"><b class="${g.mm ? 'm' : ''}" title="${E(g.main)}">${E(g.main)}</b><span>${E(g.sub)}</span></div>
     <div class="rows">${g.rows.map(([k, v, m, raw]) => `<div class="kv"><span>${k}</span><strong class="${m ? 'm' : ''}" ${raw ? '' : `title="${E(v)}"`}>${raw ? v : E(v)}</strong></div>`).join('')}</div></div>`;
   const api = (st.clash && st.clash.api) || cfg.clash_api;
+  const inst = boot.install || {};
+  const upd = AD.state.updateInfo || null;
+  const verText = boot.version ? `v${boot.version}` : '—';
+  const updBadge = upd && upd.ok && upd.has_update
+    ? `<span class="tg hot">发现新版本 ${E(upd.latest_tag)}</span>`
+    : upd && upd.ok
+      ? `<span class="tg on">已是最新</span>`
+      : `<span class="tg off">未检查</span>`;
+  const updCard = `<div class="box s12 sg">
+    <div class="bh"><h4><span class="ic">${I('refresh')}</span>版本与一键更新</h4>
+      <div class="row">
+        <button class="btn ghost sm" onclick="openEdit('update')">${I('sliders')}更新设置</button>
+        <button class="btn line sm" onclick="checkUpdatesUI(false)">${I('refresh')}检查更新</button>
+        <button class="btn primary sm" onclick="openUpdateSheet()">${upd && upd.has_update ? '立即更新' : '版本详情'}</button>
+      </div>
+    </div>
+    <div class="rows" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:0 24px">
+      <div class="kv"><span>当前版本</span><strong class="m">${E(verText)}</strong></div>
+      <div class="kv"><span>更新状态</span><strong>${updBadge}</strong></div>
+      <div class="kv"><span>部署形态</span><strong>${E(inst.label || inst.mode || '—')}</strong></div>
+      <div class="kv"><span>更新通道</span><strong>${cfg.update_prerelease ? '包含测试版 (alpha/beta)' : '仅正式版'}</strong></div>
+    </div>
+  </div>`;
   const adv = `<div class="box s12"><div class="adv"><details class="more"><summary><span class="ic" style="width:28px;height:28px;border-radius:8px;display:grid;place-items:center;background:var(--white);border:1px solid var(--line)">${I('sliders')}</span><span style="font:600 15px/1.2 var(--f-display)">高级配置</span><span class="cnt">Clash 联动 · 无状态 HTTP · 沙箱</span>${I('chev')}</summary><div class="inner">
       <div class="kv"><span>Clash 联动</span><strong>${tgHtml(cfg.clash_enabled, '已开启', '已关闭')}</strong></div>
       <div class="kv"><span>Clash API</span><strong class="m" title="${E(api)}">${E(api)}</strong></div>
@@ -1335,7 +1366,7 @@ function renderSettings(st, cfg) {
       <div class="kv"><span>沙箱</span><strong class="m">${E(cfg.sandbox || '未设置')}</strong></div>
       <div class="kv"><span>cloudflared</span><strong class="m">${E(boot.cloudflared.path || '未安装')}</strong></div></div></details>
       <button class="btn ghost sm" onclick="openEdit('advanced')">${I('edit')}编辑</button></div></div>`;
-  const html = G.map(card).join('') + adv;
+  const html = G.map(card).join('') + updCard + adv;
   if (AD.changed('set', html)) AD.$('setGroups').innerHTML = html;
 }
 
@@ -1391,6 +1422,13 @@ const ED = {
     collect: () => ({ clash_enabled: ck('eClash'), clash_api: v('eClashApi'), clash_group: v('eClashGroup'), stateless_http: ck('eStateless'), sandbox: v('eSandbox') }),
     note: '需重启后生效。',
   },
+  update: {
+    t: '更新设置', sub: '更新通道与 GitHub 下载加速镜像',
+    body: (c) => fld('版本通道', sw('eUpdPre', c.update_prerelease !== false, '接收测试版（alpha / beta / rc）', '开启后可优先体验最新功能；关闭则只提示正式发布版。'))
+      + fld('GitHub 下载镜像前缀（可选）', `<input class="inp mono" id="eGhMirror" value="${E(c.github_mirror || '')}" placeholder="例如 https://ghfast.top/" />`, '国内直连下载 Release 压缩包较慢时可填写 HTTPS 镜像前缀；留空则使用系统默认网络/代理。'),
+    collect: () => ({ update_prerelease: ck('eUpdPre'), github_mirror: v('eGhMirror') }),
+    note: '保存后立即生效，可随时在「版本与一键更新」中检查。',
+  },
 };
 function syncShow() {
   AD.$$('#sheetBody [data-show]').forEach((el) => { const [n, list] = el.dataset.show.split(':'); el.classList.toggle('hidden', !list.split(',').includes(segVal(n))); });
@@ -1423,6 +1461,153 @@ async function saveEdit(restart) {
   closeSheet(); await AD.refresh();
 }
 
+/* ---------- updates ---------- */
+function paintUpdateBadge(info) {
+  const b = AD.$('updBadge'); if (!b) return;
+  if (info && info.ok && info.has_update) {
+    AD.$('updBadgeText').textContent = `发现新版本 ${info.latest_tag}`;
+    b.classList.remove('hidden');
+  } else {
+    b.classList.add('hidden');
+  }
+}
+async function checkUpdatesUI(silent = false) {
+  if (!silent) AD.toast('正在检查 GitHub 最新版本...');
+  try {
+    const res = await AD.api('/api/update/check');
+    AD.state.updateInfo = res;
+    paintUpdateBadge(res);
+    if (AD.state.status && AD.state.boot) renderSettings(AD.state.status, AD.state.boot.config);
+    if (!silent) {
+      if (!res.ok) AD.toast(res.error || '检查更新失败', 'err');
+      else if (res.has_update) AD.toast(`发现新版本 ${res.latest_tag}`, 'ok');
+      else AD.toast(`当前已是最新版本 (v${res.current_version})`, 'ok');
+    }
+    return res;
+  } catch (e) {
+    if (!silent) AD.toast('检查更新失败，请检查网络连接', 'err');
+    return null;
+  }
+}
+function renderUpdateSheetBody(info) {
+  const boot = AD.state.boot || {};
+  const inst = boot.install || {};
+  if (!info || !info.ok) {
+    return `<div class="alert warn">${E((info && info.error) || '暂未获取到发布信息，请点击下方「检查更新」。')}</div>
+      <div class="box" style="padding:4px 18px;margin-top:14px">
+        <div class="kv"><span>当前版本</span><strong class="m">v${E(boot.version || '—')}</strong></div>
+        <div class="kv"><span>部署形态</span><strong>${E(inst.label || inst.mode || '—')}</strong></div>
+        <div class="kv"><span>安装目录</span><strong class="m">${E(inst.root || '—')}</strong></div>
+      </div>`;
+  }
+  const sizeMb = info.asset_size ? `${(info.asset_size / 1048576).toFixed(1)} MB` : '—';
+  const warnBox = !info.can_auto_update && info.has_update
+    ? `<div class="alert warn" style="margin-top:12px">⚠️ ${E(info.reason || '当前环境暂不支持自动覆盖，请前往 GitHub Releases 手动下载替换。')}</div>`
+    : '';
+  const notes = info.release_notes ? `<div class="field" style="margin-top:14px"><label>更新日志 (${E(info.latest_tag)})</label><div class="relnotes">${E(info.release_notes)}</div></div>` : '';
+  return `<div class="box" style="padding:4px 18px">
+      <div class="kv"><span>当前版本</span><strong class="m">v${E(info.current_version)}</strong></div>
+      <div class="kv"><span>最新版本</span><strong class="m">${E(info.latest_tag)}${info.is_prerelease ? ' (Pre-release)' : ''}</strong></div>
+      <div class="kv"><span>部署形态</span><strong>${E(info.install_label || info.install_mode)}</strong></div>
+      <div class="kv"><span>安装路径</span><strong class="m" title="${E(info.install_root)}">${E(info.install_root || '—')}</strong></div>
+      ${info.asset_name ? `<div class="kv"><span>更新包</span><strong class="m">${E(info.asset_name)} (${sizeMb})${info.has_checksum ? ' · SHA256' : ''}</strong></div>` : ''}
+    </div>
+    ${warnBox}
+    <div id="updProgWrap" class="hidden" style="margin-top:14px">
+      <div class="prog"><i id="updProgFill"></i></div>
+      <div class="muted" id="updProgMsg" style="font-size:12.5px">准备中…</div>
+    </div>
+    ${notes}`;
+}
+async function openUpdateSheet() {
+  let info = AD.state.updateInfo;
+  if (!info || !info.ok) info = await checkUpdatesUI(true);
+  const canBtn = info && info.ok && info.has_update && info.can_auto_update;
+  const relUrl = (info && info.html_url) || 'https://github.com/Frog755/agentdock-desktop/releases';
+  openSheet({
+    title: '版本与一键更新',
+    sub: info && info.has_update ? `可升级到 ${info.latest_tag}` : `当前版本 v${(AD.state.boot && AD.state.boot.version) || '—'}`,
+    body: renderUpdateSheetBody(info),
+    foot: `<a class="btn ghost sm" href="${E(relUrl)}" target="_blank" rel="noopener">GitHub Releases</a>
+      <button class="btn line" onclick="refreshUpdateInSheet()">${I('refresh')}重新检查</button>
+      ${canBtn ? `<button class="btn primary" id="btnApplyUpd" onclick="applyUpdateNow()">一键更新并重启</button>` : ''}`,
+  });
+}
+async function refreshUpdateInSheet() {
+  const info = await checkUpdatesUI(false);
+  if (AD.$('drawer').classList.contains('open')) openUpdateSheet();
+  return info;
+}
+function waitForReconnectAfterUpdate() {
+  const fill = AD.$('updProgFill'), msg = AD.$('updProgMsg');
+  if (fill) fill.style.width = '100%';
+  if (msg) msg.textContent = '正在重启新版本控制台，等待服务重新上线…';
+  let tries = 0;
+  const timer = setInterval(async () => {
+    tries += 1;
+    try {
+      const r = await fetch('/api/health', { cache: 'no-store' });
+      if (r.ok) {
+        const d = await r.json();
+        if (d && d.ok) {
+          clearInterval(timer);
+          AD.toast('更新完成，正在刷新控制台...', 'ok');
+          setTimeout(() => location.reload(), 400);
+          return;
+        }
+      }
+    } catch (e) { /* restarting */ }
+    if (tries > 75) {
+      clearInterval(timer);
+      if (msg) msg.textContent = '等待超时，请手动刷新页面或重新打开 AgentDock。';
+    }
+  }, 800);
+}
+async function applyUpdateNow() {
+  const btn = AD.$('btnApplyUpd');
+  const wrap = AD.$('updProgWrap'), fill = AD.$('updProgFill'), msg = AD.$('updProgMsg');
+  if (btn) btn.disabled = true;
+  if (wrap) wrap.classList.remove('hidden');
+  if (fill) fill.style.width = '6%';
+  if (msg) msg.textContent = '正在启动更新任务…';
+  const res = await AD.post('/api/update/apply', {});
+  if (!res.ok) {
+    if (btn) btn.disabled = false;
+    if (msg) msg.textContent = res.error || '启动更新失败';
+    AD.toast(res.error || '启动更新失败', 'err');
+    return;
+  }
+  if (AD.state.demo) {
+    if (fill) fill.style.width = '100%';
+    if (msg) msg.textContent = '演示模式：已模拟更新流程';
+    AD.toast('演示模式：未真正覆盖本地文件', 'warn');
+    if (btn) btn.disabled = false;
+    return;
+  }
+  const pollTimer = setInterval(async () => {
+    try {
+      const st = await AD.api('/api/update/status');
+      if (fill) fill.style.width = `${Math.max(5, Math.min(100, st.progress || 0))}%`;
+      if (msg) msg.textContent = st.message || st.state || '更新中…';
+      if (st.state === 'restarting') {
+        clearInterval(pollTimer);
+        waitForReconnectAfterUpdate();
+      } else if (st.state === 'done') {
+        clearInterval(pollTimer);
+        AD.toast(st.message || '已是最新版本', 'ok');
+        if (btn) btn.disabled = false;
+      } else if (st.state === 'error') {
+        clearInterval(pollTimer);
+        AD.toast(st.error || '更新失败', 'err');
+        if (btn) btn.disabled = false;
+      }
+    } catch (e) {
+      clearInterval(pollTimer);
+      waitForReconnectAfterUpdate();
+    }
+  }, 450);
+}
+
 /* ---------- spark ---------- */
 function spark() {
   const h = AD.state.history.map((x) => x.pub).filter((x) => x > 0); const svg = AD.$('spark');
@@ -1434,7 +1619,12 @@ function spark() {
 const N = (x, u) => `${x}<small>${u}</small>`;
 
 AD.start({
-  onBoot(d) { AD.$('subHeader').textContent = `${d.os} · ${d.status.backend}${AD.state.demo ? ' · demo' : ''}`; },
+  onBoot(d) {
+    AD.$('subHeader').textContent = `${d.os} · ${d.status.backend}${d.version ? ` · v${d.version}` : ''}${AD.state.demo ? ' · demo' : ''}`;
+    if (!AD.state.demo && d.config && d.config.onboarding_completed) {
+      setTimeout(() => checkUpdatesUI(true), 1200);
+    }
+  },
   onView(view) {
     AD.$('tabs').classList.toggle('hidden', view !== 'dash');
     if (view === 'dash') requestAnimationFrame(() => { let h = ''; try { h = location.hash.slice(1); } catch (e) {} go(h || 'overview'); });

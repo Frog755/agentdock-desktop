@@ -10,9 +10,9 @@
 [![Python](https://img.shields.io/badge/python-3.10%2B-1fa463?style=flat-square)](#%E6%96%B9%E5%BC%8F%E4%BA%8C%E6%BA%90%E7%A0%81%E8%BF%90%E8%A1%8C)
 [![License: MIT](https://img.shields.io/badge/license-MIT-black?style=flat-square)](LICENSE)
 
-让 **ChatGPT / Claude / Gemini / AWS Quick** 等网页端 AI，以及 **Cursor / Windsurf / Antigravity / Claude Code** 等本地 IDE，通过统一且安全受控的 **MCP（Model Context Protocol）** 网关直接操控你的 Windows / Linux 开发环境。
+让 **ChatGPT / Claude / Gemini / AWS Quick** 等网页端 AI，通过统一且安全受控的 **MCP（Model Context Protocol）** 网关直接操控你的 Windows / Linux 开发环境。
 
-[界面预览](#%E7%95%8C%E9%9D%A2%E9%A2%84%E8%A7%88) · [AI Agent 一键部署提示词](#ai-agent-%E4%B8%80%E9%94%AE%E9%83%A8%E7%BD%B2%E6%8F%90%E7%A4%BA%E8%AF%8D) · [快速开始](#%E5%BF%AB%E9%80%9F%E5%BC%80%E5%A7%8B) · [安全机制](#%E6%A0%B8%E5%BF%83%E7%89%B9%E6%80%A7%E4%B8%8E%E5%AE%89%E5%85%A8%E6%8A%A4%E6%A0%8F) · [MCP 工具清单](#%E5%86%85%E7%BD%AE-mcp-%E5%B7%A5%E5%85%B7%E4%B8%80%E8%A7%8817-%E4%B8%AA)
+[界面预览](#%E7%95%8C%E9%9D%A2%E9%A2%84%E8%A7%88) · [AI 辅助部署](#ai-agent-%E4%B8%80%E9%94%AE%E9%83%A8%E7%BD%B2%E6%8F%90%E7%A4%BA%E8%AF%8D) · [快速开始](#%E5%BF%AB%E9%80%9F%E5%BC%80%E5%A7%8B) · [安全机制](#%E6%A0%B8%E5%BF%83%E7%89%B9%E6%80%A7%E4%B8%8E%E5%AE%89%E5%85%A8%E6%8A%A4%E6%A0%8F) · [MCP 工具清单](#%E5%86%85%E7%BD%AE-mcp-%E5%B7%A5%E5%85%B7%E4%B8%80%E8%A7%8817-%E4%B8%AA)
 
 </div>
 
@@ -24,9 +24,8 @@ AgentDock Desktop 采用 **「轻量系统托盘 + 本地 Web 控制面」** 架
 
 ```mermaid
 flowchart LR
-  subgraph Cloud["AI 客户端（网页端 / 本地 IDE）"]
+  subgraph Cloud["网页端 AI 平台（自定义连接器）"]
     WebAI["ChatGPT · Claude · Gemini · AWS Quick"]
-    LocalIDE["Cursor · Windsurf · Antigravity · Claude Code"]
   end
 
   subgraph Edge["公网加密隧道（可选 Clash 出口切换）"]
@@ -36,12 +35,11 @@ flowchart LR
   subgraph Host["本机 AgentDock Desktop（Windows / Linux）"]
     MCP["FastMCP Server<br/>127.0.0.1:8322/&lt;SECRET&gt;/mcp"]
     Guard["安全护栏 · 回收站 · 写白名单 · 快照回滚"]
-    Ctrl["本地控制中心（仅本机）<br/>http://127.0.0.1:18322"]
+    Ctrl["本地控制中心（仅本机）<br/>http://127.0.0.1:18322<br/>支持 Web 一键在线更新"]
     Tray["原生系统托盘（Qt / pystray）<br/>绿/黄/红状态灯 · 自愈看门狗"]
   end
 
   WebAI -->|"HTTPS /<SECRET>/mcp"| CF --> MCP
-  LocalIDE -->|"HTTP /<SECRET>/mcp"| MCP
   MCP --> Guard
   Tray <--> Ctrl
   Ctrl -->|"进程托管 / systemd / 日志 / 节点切换"| MCP
@@ -62,7 +60,7 @@ flowchart LR
 
 ### 2. 平台接入指南、服务网络与模块化配置
 
-| 接入管理（公网/本机地址显隐 · 5 大平台分步教程与配置片段） | 服务与网络（隧道边缘连接 · MCP 状态 · Clash 节点一键切换） |
+| 接入管理（公网地址显隐 · 4 大网页端 AI 自定义连接器教程） | 服务与网络（隧道边缘连接 · MCP 状态 · Clash 节点一键切换） |
 | :---: | :---: |
 | ![AgentDock Connect](docs/images/connect.png) | ![AgentDock Network](docs/images/network.png) |
 
@@ -75,9 +73,20 @@ flowchart LR
 
 ---
 
-## AI Agent 一键部署提示词
+## 网页端 AI 接入说明（自定义连接器）
 
-如果你正在使用 **Antigravity、Claude Code、Cursor、Windsurf、Codex 或 Gemini CLI**，可以直接复制下面对应的提示词发给 Agent，让它全自动完成拉取、安装、自检与启动。
+AgentDock 专为 **网页端 AI** 赋予本机文件、终端与记忆操作能力（本地 CLI / IDE 工具本身已具备本地文件访问能力，无需重复接入）：
+
+- **ChatGPT 网页端**：`Settings → Apps / Connectors → Advanced → Developer Mode` → `Create`，填入公网 MCP URL，Authentication 选 `No authentication`。
+- **Claude 网页端（claude.ai）**：`Settings → Connectors → Add custom connector`，填入公网 MCP URL，OAuth 留空保存。
+- **Gemini 网页端（gemini.google.com）**：确保已开启 **Gemini 应用活动记录（Keep Activity）** 与公网隧道 → `Settings → Connected Apps → Custom apps → Add a custom app`，填入公网 MCP URL（Streamable HTTP）并保存，对话中输入 `@AgentDock` 即可调用。
+- **AWS Quick 网页端**：`Integrations / Connectors` → 新建 `MCP` 自定义连接器，填入公网 MCP URL，鉴权选「无」。
+
+---
+
+## AI 辅助部署 AgentDock Desktop 提示词
+
+如果你手头正在使用本地 AI 编程助手，也可以直接复制下面对应的提示词让它帮你自动完成拉取、安装与启动 AgentDock Desktop 本身：
 
 ### 方式 A：源码部署与启动（推荐开发者 · Windows / Linux 通用）
 
@@ -102,20 +111,6 @@ flowchart LR
 2. 解压到用户本地应用目录（例如 Windows 的 `%LOCALAPPDATA%\AgentDock`，Linux 的 `~/.local/share/agentdock-app`）。
 3. 后台启动解压后的 `AgentDock` / `AgentDock.exe`，等待本地控制面 `http://127.0.0.1:18322/api/health` 返回 200。
 4. 告诉我解压路径、进程启动状态，以及直接在浏览器打开 http://127.0.0.1:18322/ 进行初始化向导。
-```
-
-### 方式 C：让本地 Agent 自动把自己接入 AgentDock MCP
-
-```text
-我已经在本地运行了 AgentDock Desktop（控制面在 http://127.0.0.1:18322/）。
-请帮我把当前 Agent / IDE 的 MCP 配置接入 AgentDock：
-1. 通过本机调用 `POST http://127.0.0.1:18322/api/reveal-endpoints` 获取 `local_mcp`（如果尚未完成向导或 Secret 为空，请先提醒我去页面完成向导）。
-2. 根据我当前使用的工具写入对应的 MCP 配置：
-   - Cursor / Windsurf (`~/.cursor/mcp.json`): `mcpServers.agentdock.url`
-   - Antigravity (`mcp_config.json`): `mcpServers.agentdock.serverUrl`
-   - Gemini CLI (`~/.gemini/settings.json`): `mcpServers.agentdock.httpUrl`
-   - Claude Code CLI: 执行 `claude mcp add --transport http agentdock "<local_mcp>"`
-3. 禁止把真实 Secret 打印到公开日志或截图里；完成后验证 MCP 端点可连通。
 ```
 
 ---
@@ -169,7 +164,7 @@ python -m venv .venv
   - **控制面隔离**：Web 控制中心固定监听 `127.0.0.1:18322`，经 `LocalhostSecurityMiddleware` 校验 `Host` 与 `Origin`，防 DNS Rebinding 与跨站请求，且不通过隧道暴露。
   - **路径与删除护栏**：读操作灵活排查；所有写/改/删操作严格限制在 `AGENTDOCK_ROOTS` 白名单内（基于 `pathlib` 规范化层级判断）。`strict` 模式下拦截硬删除命令，强制改走 `recycle_delete` 移入系统回收站并保留写前快照与一键回滚。
   - **可选内核沙箱（Linux）**：支持 `AGENTDOCK_SANDBOX=bwrap`（Bubblewrap）挂载根目录只读、仅允许白名单目录写入。
-  - **桌面托管与断线自愈**：Linux 下可自动接管已有 `systemd --user` 单元；跨平台 Managed 模式下纯 Python 静默守护（Windows 使用 `CREATE_NO_WINDOW` + `pwsh` + `taskkill /T` + `HKCU\...\Run` 开机自启），异常断开时自动拉起并通过系统托盘弹窗通知。
+  - **桌面托管与 Web 一键更新**：Linux 下可自动接管已有 `systemd --user` 单元；跨平台 Managed 模式下纯 Python 静默守护（Windows 使用 `CREATE_NO_WINDOW` + `pwsh` + `taskkill /T` + `HKCU\...\Run` 开机自启），异常断开时自动拉起并通过系统托盘弹窗通知。支持在本地 Web 控制台直接检查 GitHub Releases、校验 `SHA256SUMS.txt` 并一键完成在线升级重启（兼容预编译包、Git 源码与 pip 安装三种形态）。
 
 ---
 
@@ -208,6 +203,7 @@ agentdock-desktop/
 │   ├── platform_compat.py  # Windows / Linux 进程树、Shell、自启与 cloudflared 下载适配
 │   ├── supervisor.py       # 跨平台进程托管、公网 /<SECRET>/healthz 探活与 Clash API 联动
 │   ├── tray.py             # PySide6 / PyQt5 / pystray 系统托盘与智能浏览器窗口路由
+│   ├── updater.py          # 跨平台版本检查、SHA256 校验与一键自更新编排
 │   ├── web_api.py          # 本地控制面 Starlette API 与 Host/Origin 安全中间件
 │   └── ui/index.html       # 单文件 Web 控制台（向导 + 仪表盘，字体与图标内嵌）
 ├── scripts/

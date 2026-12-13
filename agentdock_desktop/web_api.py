@@ -35,6 +35,8 @@ from .platform_compat import (
     set_autostart,
 )
 from .supervisor import AgentDockSupervisor, is_port_in_use, sync_legacy_env
+from . import __version__
+from .updater import UpdateManager, detect_install_mode, normalize_github_mirror
 
 _UI_PATH = pathlib.Path(__file__).resolve().parent / "ui" / "index.html"
 _ALLOWED_LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
@@ -204,13 +206,21 @@ def _apply_config_patch(cfg: AgentDockConfig, body: dict[str, Any]) -> tuple[Opt
         clash_group=str(body.get("clash_group", cfg.clash_group)).strip(),
         runtime_backend=str(body.get("runtime_backend", cfg.runtime_backend)).strip() or "auto",
         autostart=bool(body.get("autostart", cfg.autostart)),
+        update_prerelease=bool(body.get("update_prerelease", cfg.update_prerelease)),
+        github_mirror=normalize_github_mirror(str(body.get("github_mirror", cfg.github_mirror)).strip())
+        if "github_mirror" in body
+        else cfg.github_mirror,
     )
     return updated, None
 
 
-def create_control_app(supervisor: AgentDockSupervisor) -> Starlette:
+def create_control_app(
+    supervisor: AgentDockSupervisor,
+    updater: Optional[UpdateManager] = None,
+) -> Starlette:
     """Build local Starlette control plane ASGI app backed by AgentDockSupervisor."""
     csrf_token = secrets.token_urlsafe(24)
+    upd = updater or UpdateManager(supervisor)
 
     async def index(_request: Request) -> Response:
         if not _UI_PATH.is_file():
@@ -228,9 +238,12 @@ def create_control_app(supervisor: AgentDockSupervisor) -> Starlette:
         cfg = supervisor.cfg
         status = await asyncio.to_thread(supervisor.probe_status, True, True)
         cf = find_cloudflared()
+        inst = detect_install_mode()
         return JSONResponse({
             "ok": True,
             "csrf_token": csrf_token,
+            "version": __version__,
+            "install": inst,
             "os": "windows" if IS_WINDOWS else ("linux" if IS_LINUX else ("macos" if IS_MAC else sys.platform)),
             "default_workspace": str(get_default_workspace()),
             "has_legacy_env": legacy_env_path().is_file(),
@@ -380,6 +393,31 @@ def create_control_app(supervisor: AgentDockSupervisor) -> Starlette:
         picked = await asyncio.to_thread(_pick)
         return JSONResponse({"ok": bool(picked), "path": picked})
 
+    async def api_update_check(request: Request) -> JSONResponse:
+        raw_pre = request.query_params.get("prerelease")
+        inc_pre = None if raw_pre is None else raw_pre not in ("0", "false", "no")
+        try:
+            res = await asyncio.to_thread(upd.check_for_updates, inc_pre)
+            return JSONResponse(res)
+        except Exception as exc:
+            return JSONResponse({"ok": False, "error": f"检查更新失败：{exc}"})
+
+    async def api_update_apply(request: Request) -> JSONResponse:
+        body, err_res = await _read_json_dict(request, allow_empty=True)
+        if err_res is not None or body is None:
+            return err_res  # type: ignore[return-value]
+        inc_pre = body.get("include_prerelease")
+        if inc_pre is not None:
+            inc_pre = bool(inc_pre)
+        mirror = body.get("mirror")
+        if mirror is not None and not isinstance(mirror, str):
+            return JSONResponse({"ok": False, "error": "mirror 必须是字符串"}, status_code=400)
+        res = upd.start_update(include_prerelease=inc_pre, mirror=mirror)
+        return JSONResponse(res, status_code=200 if res.get("ok") else 409)
+
+    async def api_update_status(_request: Request) -> JSONResponse:
+        return JSONResponse({"ok": True, **upd.get_status()})
+
     routes = [
         Route("/", index, methods=["GET"]),
         Route("/api/health", api_health, methods=["GET"]),
@@ -395,6 +433,9 @@ def create_control_app(supervisor: AgentDockSupervisor) -> Starlette:
         Route("/api/logs", api_logs, methods=["GET"]),
         Route("/api/reveal-endpoints", api_reveal_endpoints, methods=["POST"]),
         Route("/api/browse-folder", api_browse_folder, methods=["POST"]),
+        Route("/api/update/check", api_update_check, methods=["GET"]),
+        Route("/api/update/apply", api_update_apply, methods=["POST"]),
+        Route("/api/update/status", api_update_status, methods=["GET"]),
     ]
     return Starlette(
         routes=routes,

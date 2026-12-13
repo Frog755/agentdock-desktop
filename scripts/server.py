@@ -2788,7 +2788,7 @@ def _bash(
 
 # instructions 随 MCP initialize 握手一起下发：客户端一连上就拿到本机作业规范，
 # 无需用户在每条对话里重复粘贴。规则正文见 scripts/agent_rules.py。
-mcp = FastMCP(name="AgentDock-Ubuntu", instructions=render_rules())
+mcp = FastMCP(name="AgentDock", instructions=render_rules())
 
 
 # ── 命令执行 ──────────────────────────────────────────────────────────
@@ -6557,27 +6557,27 @@ if __name__ == "__main__":
                 file=sys.stderr,
             )
             sys.exit(1)
-    print(f"[AgentDock Ubuntu] 工作区根: {[str(r) for r in ALLOWED_ROOTS] or '(不限)'}")
-    print(f"[AgentDock Ubuntu] 默认工作目录: {DEFAULT_WORKSPACE}")
-    print(f"[AgentDock Ubuntu] 日志目录: {LOG_DIR}")
-    print(f"[AgentDock Ubuntu] 护栏模式: {GUARD_MODE}"
+    print(f"[AgentDock] 工作区根: {[str(r) for r in ALLOWED_ROOTS] or '(不限)'}")
+    print(f"[AgentDock] 默认工作目录: {DEFAULT_WORKSPACE}")
+    print(f"[AgentDock] 日志目录: {LOG_DIR}")
+    print(f"[AgentDock] 护栏模式: {GUARD_MODE}"
           + ("" if _GUARD_RAW == GUARD_MODE else f"（AGENTDOCK_GUARD_MODE={_GUARD_RAW!r} 无效，已回落 strict）"))
     if GUARD_MODE == "compat":
-        print("[AgentDock Ubuntu] ⚠️  compat 模式：roots 内 rm 会真实删除（不进回收站），放行记录写入 JSONL（tool=guard_compat）")
+        print("[AgentDock] ⚠️  compat 模式：roots 内 rm 会真实删除（不进回收站），放行记录写入 JSONL（tool=guard_compat）")
     if SANDBOX:
         probe = subprocess.run(_shell_argv("true"), capture_output=True, text=True, timeout=10)
-        print(f"[AgentDock Ubuntu] 沙箱: bwrap，自检 {'通过' if probe.returncode == 0 else '失败: ' + probe.stderr.strip()}"
+        print(f"[AgentDock] 沙箱: bwrap，自检 {'通过' if probe.returncode == 0 else '失败: ' + probe.stderr.strip()}"
               + ("" if ALLOWED_ROOTS and pathlib.Path('/') not in ALLOWED_ROOTS else "（⚠️ roots 为 / 或未设置，沙箱不限制写入）"))
     _log("startup", "startup", True, 0, {"guard_mode": GUARD_MODE, "sandbox": SANDBOX or "off",
                                           "roots": ":".join(str(r) for r in ALLOWED_ROOTS)}, "")
-    print(f"[AgentDock Ubuntu] MCP 路径: http://127.0.0.1:{PORT}/{_mask_secret(SECRET)}/mcp")
-    print(f"[AgentDock Ubuntu] {_prune_retention()}", flush=True)
+    print(f"[AgentDock] MCP 路径: http://127.0.0.1:{PORT}/{_mask_secret(SECRET)}/mcp")
+    print(f"[AgentDock] {_prune_retention()}", flush=True)
     recovered_bg = _bg_load()
     if recovered_bg:
-        print(f"[AgentDock Ubuntu] 已恢复 {recovered_bg} 个重启前后台任务", flush=True)
+        print(f"[AgentDock] 已恢复 {recovered_bg} 个重启前后台任务", flush=True)
     threading.Thread(target=_retention_daemon, daemon=True).start()
     _apply_tool_switches()
-    print(f"[AgentDock Ubuntu] HTTP 会话模式: {'stateless' if STATELESS_HTTP else 'stateful'}"
+    print(f"[AgentDock] HTTP 会话模式: {'stateless' if STATELESS_HTTP else 'stateful'}"
           f" | 工具注解: {'全免确认(_ANN_READ)' if NO_CONFIRM else '分级默认'}"
           f" | 环境预设: {', '.join(sorted(ENV_PRESETS)) or '(无)'}"
           f" | X5 凭证: {'已配置' if (os.environ.get('AGENTDOCK_X5_PASSWORD') or X5_PASSWORD_FILE.is_file()) else '未配置'}", flush=True)
@@ -6589,7 +6589,7 @@ if __name__ == "__main__":
     app = _download_wrap(app)
     app = _client_tracker_wrap(app)
     app = _health_wrap(app)
-    print(f"[AgentDock Ubuntu] SSE 心跳: {SSE_KEEPALIVE_SEC:g}s", flush=True)
+    print(f"[AgentDock] SSE 心跳: {SSE_KEEPALIVE_SEC:g}s", flush=True)
     import uvicorn
     # 传输层参数（uvicorn 默认值在这套链路上都不合适）：
     #   timeout_keep_alive 默认 5s —— MCP 是长连接+突发请求模式，空闲 5 秒就被服务端单方面
