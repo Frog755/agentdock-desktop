@@ -118,9 +118,10 @@ class Stage2SupervisorTests(unittest.TestCase):
             srv.server_close()
 
     def test_managed_server_lifecycle_real_server_py(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             old_cfg = os.environ.get("AGENTDOCK_CONFIG_DIR")
             old_data = os.environ.get("AGENTDOCK_DATA_DIR")
+            sup = None
             try:
                 os.environ["AGENTDOCK_CONFIG_DIR"] = tmp
                 os.environ["AGENTDOCK_DATA_DIR"] = os.path.join(tmp, "data")
@@ -167,6 +168,11 @@ class Stage2SupervisorTests(unittest.TestCase):
                 after = sup.probe_status(include_public=False, include_clash=False)
                 self.assertFalse(after["server"]["local_ok"])
             finally:
+                if sup is not None:
+                    try:
+                        sup.close()
+                    except Exception:
+                        pass
                 if old_cfg is None:
                     os.environ.pop("AGENTDOCK_CONFIG_DIR", None)
                 else:
