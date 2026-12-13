@@ -34,6 +34,7 @@ jobs:
       - name: Run server guardrail & memory unit tests (Linux)
         if: matrix.os == 'ubuntu-latest'
         run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils
           python scripts/guard_test.py
           python scripts/exit_and_batch_test.py
           python scripts/read_budget_test.py
