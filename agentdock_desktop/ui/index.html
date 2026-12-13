@@ -1,0 +1,1094 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>AgentDock Control Center</title>
+<style>
+  :root {
+    --bg: #f8fafc;
+    --glass: rgba(255, 255, 255, 0.72);
+    --glass-strong: rgba(255, 255, 255, 0.86);
+    --border: rgba(15, 23, 42, 0.08);
+    --text: #0f172a;
+    --muted: #64748b;
+    --accent: #2563eb;
+    --accent2: #0ea5e9;
+    --green: #16a34a;
+    --yellow: #d97706;
+    --red: #dc2626;
+    --shadow-card: 0 14px 36px -6px rgba(15, 23, 42, 0.07), 0 2px 8px rgba(15, 23, 42, 0.035), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+    --shadow-btn: 0 4px 12px rgba(15, 23, 42, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --spring: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: #ffffff;
+    color: var(--text);
+    min-height: 100vh;
+    position: relative;
+    overflow-x: hidden;
+  }
+  .ambient {
+    position: fixed; inset: 0; z-index: -1; pointer-events: none; overflow: hidden;
+    background: linear-gradient(160deg, #ffffff 0%, #f5f8ff 52%, #f8fbff 100%);
+  }
+  .blob {
+    position: absolute; border-radius: 50%; filter: blur(72px); opacity: 0.55;
+    animation: floatSlow 16s ease-in-out infinite alternate;
+  }
+  .blob-1 { width: 460px; height: 460px; top: -120px; left: -90px; background: #dbeafe; }
+  .blob-2 { width: 420px; height: 420px; top: 40px; right: -100px; background: #e0e7ff; animation-delay: -5s; }
+  .blob-3 { width: 380px; height: 380px; bottom: -110px; left: 32%; background: #dcfce7; animation-delay: -9s; }
+  @keyframes floatSlow {
+    0% { transform: translate(0, 0) scale(1); }
+    100% { transform: translate(24px, 18px) scale(1.06); }
+  }
+  @keyframes panelEnter {
+    0% { opacity: 0; transform: translateY(12px) scale(0.988); }
+    100% { opacity: 1; transform: translateY(0) scale(1); }
+  }
+  @keyframes pulseGlow {
+    0%, 100% { transform: scale(1); opacity: 0.55; }
+    50% { transform: scale(1.75); opacity: 0; }
+  }
+  @keyframes ripplePop {
+    0% { transform: scale(0); opacity: 0.42; }
+    100% { transform: scale(3.2); opacity: 0; }
+  }
+
+  .container { max-width: 1120px; margin: 0 auto; padding: 26px 20px 54px; }
+
+  .topbar {
+    display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    padding: 14px 20px; border-radius: 20px;
+    background: var(--glass);
+    border: 1px solid var(--border);
+    box-shadow: var(--shadow-card);
+    backdrop-filter: blur(22px) saturate(185%);
+    -webkit-backdrop-filter: blur(22px) saturate(185%);
+    margin-bottom: 20px; flex-wrap: wrap;
+    animation: panelEnter 0.42s var(--spring) both;
+  }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .logo {
+    width: 40px; height: 40px; border-radius: 13px;
+    background: linear-gradient(135deg, #2563eb, #38bdf8);
+    box-shadow: 0 8px 18px rgba(37, 99, 235, 0.24), inset 0 1px 1px rgba(255,255,255,0.65);
+    display: grid; place-items: center; font-weight: 800; color: #ffffff; font-size: 18px;
+  }
+  .brand h1 { margin: 0; font-size: 18px; letter-spacing: -0.2px; color: #0f172a; }
+  .brand small { color: var(--muted); font-size: 12px; display: block; margin-top: 2px; }
+
+  .pill {
+    display: inline-flex; align-items: center; gap: 9px; padding: 7px 14px;
+    border-radius: 999px; font-size: 13px; font-weight: 600;
+    background: var(--glass-strong); border: 1px solid var(--border);
+    box-shadow: var(--shadow-btn);
+    backdrop-filter: blur(14px);
+  }
+  .dot-wrap { position: relative; width: 10px; height: 10px; display: grid; place-items: center; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: #94a3b8; position: relative; z-index: 2; }
+  .dot::after {
+    content: ""; position: absolute; inset: -2px; border-radius: 50%;
+    background: inherit; z-index: 1; opacity: 0;
+  }
+  .dot.green { background: var(--green); }
+  .dot.green::after { animation: pulseGlow 2.2s ease-out infinite; }
+  .dot.yellow { background: var(--yellow); }
+  .dot.yellow::after { animation: pulseGlow 1.5s ease-out infinite; }
+  .dot.red { background: var(--red); }
+  .dot.red::after { animation: pulseGlow 1.2s ease-out infinite; }
+
+  .grid { display: grid; grid-template-columns: repeat(12, 1fr); gap: 16px; }
+  .card {
+    background: var(--glass);
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    padding: 20px 22px;
+    box-shadow: var(--shadow-card);
+    backdrop-filter: blur(22px) saturate(185%);
+    -webkit-backdrop-filter: blur(22px) saturate(185%);
+    animation: panelEnter 0.45s var(--spring) both;
+  }
+  .card.delay-1 { animation-delay: 0.05s; }
+  .card.delay-2 { animation-delay: 0.1s; }
+  .card.delay-3 { animation-delay: 0.15s; }
+
+  .span-12 { grid-column: span 12; }
+  .span-7 { grid-column: span 7; }
+  .span-6 { grid-column: span 6; }
+  .span-5 { grid-column: span 5; }
+  .span-4 { grid-column: span 4; }
+  @media (max-width: 860px) {
+    .span-7, .span-6, .span-5, .span-4 { grid-column: span 12; }
+  }
+  h2 {
+    margin: 0 0 14px; font-size: 15px; font-weight: 700; color: #0f172a;
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  }
+  .muted { color: var(--muted); font-size: 13px; line-height: 1.5; }
+  .btn-row { display: flex; flex-wrap: wrap; gap: 9px; }
+
+  button, .tab, .radio-card, .node-chip {
+    position: relative; overflow: hidden;
+    transition: transform 0.22s var(--spring), box-shadow 0.22s var(--spring), background 0.2s ease, border-color 0.2s ease;
+  }
+  button {
+    cursor: pointer; border-radius: 12px;
+    border: 1px solid rgba(15, 23, 42, 0.09);
+    background: var(--glass-strong);
+    color: var(--text);
+    padding: 9px 15px; font-size: 13px; font-weight: 600;
+    box-shadow: var(--shadow-btn);
+    backdrop-filter: blur(12px);
+  }
+  button::after {
+    content: ""; position: absolute; top: 0; left: -120%; width: 70%; height: 100%;
+    background: linear-gradient(105deg, transparent, rgba(255,255,255,0.65), transparent);
+    transition: left 0.48s var(--spring);
+    pointer-events: none;
+  }
+  button:hover::after { left: 140%; }
+  button:hover {
+    border-color: rgba(37, 99, 235, 0.35);
+    transform: translateY(-1.5px);
+    box-shadow: 0 8px 20px rgba(37, 99, 235, 0.1), inset 0 1px 0 rgba(255,255,255,0.95);
+  }
+  button:active {
+    transform: translateY(0) scale(0.955);
+    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.06);
+  }
+  button:disabled { opacity: 0.48; cursor: not-allowed; transform: none; }
+  button.primary {
+    background: linear-gradient(135deg, #2563eb, #0ea5e9);
+    color: #ffffff; border: 1px solid rgba(255,255,255,0.35);
+    box-shadow: 0 8px 20px rgba(37, 99, 235, 0.26), inset 0 1px 0 rgba(255,255,255,0.45);
+  }
+  button.primary::after {
+    background: linear-gradient(105deg, transparent, rgba(255,255,255,0.34), transparent);
+  }
+  button.primary:hover {
+    box-shadow: 0 12px 26px rgba(37, 99, 235, 0.34), inset 0 1px 0 rgba(255,255,255,0.55);
+  }
+  button.good {
+    background: rgba(240, 253, 244, 0.82);
+    border-color: rgba(22, 163, 74, 0.25); color: #15803d;
+  }
+  button.good:hover { border-color: rgba(22, 163, 74, 0.5); box-shadow: 0 8px 20px rgba(22, 163, 74, 0.12); }
+  button.danger {
+    background: rgba(254, 242, 242, 0.82);
+    border-color: rgba(220, 38, 38, 0.22); color: #b91c1c;
+  }
+  button.danger:hover { border-color: rgba(220, 38, 38, 0.45); box-shadow: 0 8px 20px rgba(220, 38, 38, 0.12); }
+
+  .ripple {
+    position: absolute; border-radius: 50%; pointer-events: none;
+    background: rgba(37, 99, 235, 0.18);
+    animation: ripplePop 0.52s var(--spring) forwards;
+  }
+  button.primary .ripple { background: rgba(255, 255, 255, 0.35); }
+
+  input[type=text], input[type=password], input[type=number], select, textarea {
+    width: 100%; padding: 10px 13px; border-radius: 12px;
+    border: 1px solid rgba(15, 23, 42, 0.1);
+    background: rgba(255, 255, 255, 0.78);
+    backdrop-filter: blur(10px);
+    color: var(--text); font-size: 13px; outline: none; font-family: inherit;
+    box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.03);
+    transition: border-color 0.2s ease, box-shadow 0.2s ease, background 0.2s ease;
+  }
+  input:focus, select:focus, textarea:focus {
+    background: #ffffff;
+    border-color: rgba(37, 99, 235, 0.55);
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+  }
+  .mono { font-family: var(--mono); }
+  .field { margin-bottom: 14px; }
+  .field label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 6px; font-weight: 600; }
+  .kv {
+    display: flex; justify-content: space-between; align-items: center; gap: 12px;
+    padding: 9px 0; border-bottom: 1px dashed rgba(15, 23, 42, 0.08); font-size: 13px;
+  }
+  .kv:last-child { border-bottom: none; }
+  .kv span { color: var(--muted); }
+  .kv strong { color: #0f172a; font-weight: 600; text-align: right; }
+
+  .endpoint-box {
+    display: flex; align-items: center; gap: 8px; padding: 7px 10px;
+    background: rgba(255, 255, 255, 0.74);
+    border: 1px solid rgba(15, 23, 42, 0.08);
+    border-radius: 12px; margin-bottom: 10px;
+    backdrop-filter: blur(10px);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.9);
+  }
+  .endpoint-box code {
+    flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font-family: var(--mono); font-size: 12px; color: #1e293b; padding: 2px 4px;
+  }
+
+  .tabs {
+    display: inline-flex; gap: 6px; margin-bottom: 16px; padding: 5px;
+    border-radius: 999px; background: var(--glass);
+    border: 1px solid var(--border); box-shadow: var(--shadow-btn);
+    backdrop-filter: blur(18px);
+  }
+  .tab {
+    padding: 7px 16px; border-radius: 999px; font-size: 13px; font-weight: 600;
+    color: var(--muted); cursor: pointer; border: 1px solid transparent;
+  }
+  .tab:hover { color: var(--text); }
+  .tab:active { transform: scale(0.96); }
+  .tab.active {
+    background: #ffffff; color: #2563eb;
+    border-color: rgba(37, 99, 235, 0.14);
+    box-shadow: 0 3px 10px rgba(15, 23, 42, 0.07);
+  }
+
+  .log-box {
+    background: rgba(255, 255, 255, 0.85);
+    border: 1px solid rgba(15, 23, 42, 0.08);
+    border-radius: 14px; padding: 14px; height: 320px; overflow-y: auto;
+    font-family: var(--mono); font-size: 12px; line-height: 1.6;
+    white-space: pre-wrap; word-break: break-word; color: #1e293b;
+    box-shadow: inset 0 2px 6px rgba(15, 23, 42, 0.03);
+  }
+
+  .radio-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+  .radio-card {
+    border: 1px solid rgba(15, 23, 42, 0.08); border-radius: 15px; padding: 13px 15px;
+    cursor: pointer; background: rgba(255, 255, 255, 0.65);
+    backdrop-filter: blur(12px); box-shadow: var(--shadow-btn);
+  }
+  .radio-card:hover { transform: translateY(-1.5px); border-color: rgba(37, 99, 235, 0.35); background: rgba(255,255,255,0.86); }
+  .radio-card:active { transform: scale(0.975); }
+  .radio-card.selected {
+    border-color: #2563eb; background: rgba(239, 246, 255, 0.88);
+    box-shadow: 0 8px 22px rgba(37, 99, 235, 0.12), inset 0 1px 0 #ffffff;
+  }
+  .radio-card strong { display: block; font-size: 14px; margin-bottom: 4px; color: #0f172a; }
+
+  .stepper { display: flex; gap: 8px; margin-bottom: 18px; flex-wrap: wrap; }
+  .step-chip {
+    flex: 1; min-width: 120px; padding: 9px 13px; border-radius: 12px;
+    background: rgba(255,255,255,0.6); border: 1px solid rgba(15,23,42,0.07);
+    font-size: 12px; color: var(--muted); transition: 0.25s var(--spring);
+  }
+  .step-chip.active {
+    border-color: rgba(37, 99, 235, 0.45); color: #1d4ed8;
+    background: rgba(239, 246, 255, 0.9); font-weight: 700;
+    box-shadow: 0 4px 12px rgba(37, 99, 235, 0.1);
+  }
+  .step-chip.done {
+    border-color: rgba(22, 163, 74, 0.35); color: #15803d;
+    background: rgba(240, 253, 244, 0.85);
+  }
+
+  .alert { padding: 10px 13px; border-radius: 12px; font-size: 12px; margin-top: 8px; backdrop-filter: blur(8px); }
+  .alert.warn { background: rgba(254, 243, 199, 0.82); border: 1px solid rgba(217, 119, 6, 0.32); color: #92400e; }
+  .alert.err { background: rgba(254, 226, 226, 0.82); border: 1px solid rgba(220, 38, 38, 0.32); color: #991b1b; }
+  .alert.ok { background: rgba(220, 252, 231, 0.82); border: 1px solid rgba(22, 163, 74, 0.3); color: #166534; }
+
+  .node-chip {
+    display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; margin: 4px;
+    border-radius: 11px; border: 1px solid rgba(15,23,42,0.08);
+    background: rgba(255, 255, 255, 0.78); font-size: 12px; font-weight: 600;
+    color: #1e293b; cursor: pointer; box-shadow: var(--shadow-btn);
+  }
+  .node-chip:hover { transform: translateY(-1.5px); border-color: rgba(37, 99, 235, 0.35); }
+  .node-chip:active { transform: scale(0.95); }
+  .node-chip.active {
+    border-color: rgba(22, 163, 74, 0.45);
+    background: rgba(240, 253, 244, 0.92);
+    color: #15803d;
+    box-shadow: 0 6px 16px rgba(22, 163, 74, 0.12);
+  }
+  .node-chip small { color: var(--muted); font-weight: 500; }
+
+  .hidden { display: none !important; }
+  .toast {
+    position: fixed; right: 22px; bottom: 22px; z-index: 999;
+    background: rgba(255, 255, 255, 0.88);
+    backdrop-filter: blur(20px) saturate(180%);
+    border: 1px solid rgba(37, 99, 235, 0.25);
+    color: #0f172a; padding: 11px 18px; border-radius: 14px; font-size: 13px; font-weight: 600;
+    box-shadow: 0 14px 32px rgba(15, 23, 42, 0.12);
+    animation: panelEnter 0.28s var(--spring) both;
+  }
+  code { font-family: var(--mono); }
+</style>
+</head>
+<body>
+<div class="ambient">
+  <div class="blob blob-1"></div>
+  <div class="blob blob-2"></div>
+  <div class="blob blob-3"></div>
+</div>
+
+<div class="container">
+  <div class="topbar">
+    <div class="brand">
+      <div class="logo">A</div>
+      <div>
+        <h1>AgentDock Control Center</h1>
+        <small id="subHeader">正在检测运行环境...</small>
+      </div>
+    </div>
+    <div class="btn-row" style="align-items:center;">
+      <div class="pill">
+        <span class="dot-wrap"><span class="dot" id="statusDot"></span></span>
+        <span id="statusText">初始化中</span>
+      </div>
+      <button id="btnWizardTop" class="hidden" onclick="openWizard(true)">配置向导</button>
+    </div>
+  </div>
+
+  <!-- ================= ONBOARDING WIZARD ================= -->
+  <div id="wizardView" class="card hidden">
+    <div class="stepper">
+      <div class="step-chip" id="chip1">1. 环境体检</div>
+      <div class="step-chip" id="chip2">2. Secret 密钥</div>
+      <div class="step-chip" id="chip3">3. 工作区与权限</div>
+      <div class="step-chip" id="chip4">4. 公网隧道接入</div>
+    </div>
+
+    <div id="step1">
+      <h2>第 1 步 · 运行环境自检</h2>
+      <p class="muted">AgentDock 自动适配 Windows 与 Linux，并为您准备 MCP Server 与公网隧道组件。</p>
+      <div class="kv"><span>当前操作系统</span><strong id="wizOs">-</strong></div>
+      <div class="kv"><span>托管模式</span><strong id="wizBackend">-</strong></div>
+      <div class="kv"><span>默认服务端口 (MCP)</span><span><input type="number" id="wPort" value="8322" style="width:110px;display:inline-block;" /></span></div>
+      <div class="kv"><span>Cloudflare 隧道组件 (cloudflared)</span><strong id="wizCfStatus">-</strong></div>
+      <div id="wizLegacyNotice" class="alert ok hidden">检测到本机已有 AgentDock 历史配置与隧道域名，已为您自动预填参数，可直接核对完成。</div>
+      <div class="btn-row" style="margin-top:16px; justify-content: space-between;">
+        <button id="btnInstallCf" onclick="installCloudflared()">一键自动安装 cloudflared</button>
+        <button class="primary" onclick="goStep(2)">下一步：配置 Secret →</button>
+      </div>
+    </div>
+
+    <div id="step2" class="hidden">
+      <h2>第 2 步 · 选择访问密钥（Secret）</h2>
+      <p class="muted">Secret 直接构成远程连接地址 <code>/&lt;SECRET&gt;/mcp</code>，相当于网页端 AI 访问本机的唯一钥匙。你可以自由选择高强度随机串或自己记忆的固定串。</p>
+      <div class="radio-cards" style="margin-bottom:14px;">
+        <div class="radio-card" id="cardSecRandom" onclick="setSecretMode('random')">
+          <strong>🔐 高强度随机生成（推荐）</strong>
+          <span class="muted">自动生成 28 位随机字符，公网抗扫描与抗爆破能力最强。</span>
+        </div>
+        <div class="radio-card" id="cardSecCustom" onclick="setSecretMode('custom')">
+          <strong>✏️ 自定义固定 Secret</strong>
+          <span class="muted">填入便于记忆的固定字符串，方便长期在多个网页端保持固定网址不变。</span>
+        </div>
+      </div>
+      <div class="field">
+        <label>当前 Secret</label>
+        <div style="display:flex; gap:8px;">
+          <input type="text" id="wSecret" class="mono" placeholder="输入或生成 Secret..." oninput="validateSecretLive()" />
+          <button id="btnRegenSecret" onclick="genSecret(28)">随机生成 28 位</button>
+        </div>
+        <div id="secretFeedback"></div>
+      </div>
+      <div class="btn-row" style="justify-content: space-between;">
+        <button onclick="goStep(1)">← 上一步</button>
+        <button class="primary" onclick="nextFromStep2()">下一步：工作区与权限 →</button>
+      </div>
+    </div>
+
+    <div id="step3" class="hidden">
+      <h2>第 3 步 · 工作区目录与工具审批策略</h2>
+      <div class="field">
+        <label>默认工作区（相对路径基准目录）</label>
+        <div style="display:flex; gap:8px;">
+          <input type="text" id="wWorkspace" class="mono" />
+          <button onclick="browseFolder('wWorkspace')">选择文件夹</button>
+        </div>
+      </div>
+      <div class="field">
+        <label>允许访问的根目录列表（每行一个路径；留空则不限制）</label>
+        <textarea id="wRoots" rows="3" class="mono"></textarea>
+      </div>
+      <div class="field">
+        <label>工具执行确认策略</label>
+        <div class="radio-cards">
+          <div class="radio-card" id="cardConfirmStd" onclick="setNoConfirm(false)">
+            <strong>🛡️ 标准确认模式</strong>
+            <span class="muted">只读工具免确认；写入文件、运行命令会在 AI 客户端弹窗确认。</span>
+          </div>
+          <div class="radio-card" id="cardConfirmFree" onclick="setNoConfirm(true)">
+            <strong>⚡ 免确认极速模式（NO_CONFIRM）</strong>
+            <span class="muted">全工具标记只读注解，远程调用零弹窗中断，适合搭配无审批工作流。</span>
+          </div>
+        </div>
+      </div>
+      <div class="grid" style="margin-top:8px;">
+        <div class="span-6 field">
+          <label>防误删护栏模式</label>
+          <select id="wGuard">
+            <option value="strict">strict（推荐：拦截硬删，统一进系统回收站）</option>
+            <option value="compat">compat（白名单内放行常规 rm）</option>
+          </select>
+        </div>
+        <div class="span-6 field">
+          <label>开机自动启动桌面控制台</label>
+          <select id="wAutostart">
+            <option value="false">暂不开启</option>
+            <option value="true">开启（推荐，登录即驻留托盘）</option>
+          </select>
+        </div>
+      </div>
+      <div class="btn-row" style="justify-content: space-between;">
+        <button onclick="goStep(2)">← 上一步</button>
+        <button class="primary" onclick="goStep(4)">下一步：公网隧道 →</button>
+      </div>
+    </div>
+
+    <div id="step4" class="hidden">
+      <h2>第 4 步 · 公网隧道与网络容灾</h2>
+      <div class="radio-cards" style="margin-bottom:14px;">
+        <div class="radio-card" id="cardTunQuick" onclick="setTunnelMode('quick')">
+          <strong>🚀 零配置 Quick Tunnel</strong>
+          <span class="muted">无需域名与账号，自动生成临时 HTTPS 地址。</span>
+        </div>
+        <div class="radio-card" id="cardTunToken" onclick="setTunnelMode('named_token')">
+          <strong>🌐 固定域名（Tunnel Token）</strong>
+          <span class="muted">填入 Cloudflare Token + 固定域名，链接永久不变。</span>
+        </div>
+        <div class="radio-card" id="cardTunCfg" onclick="setTunnelMode('named_config')">
+          <strong>🔧 本地已有隧道配置</strong>
+          <span class="muted">自动读取 <code>~/.cloudflared/config.yml</code> 隧道与域名。</span>
+        </div>
+        <div class="radio-card" id="cardTunOff" onclick="setTunnelMode('off')">
+          <strong>💻 仅本机使用（不开公网）</strong>
+          <span class="muted">只在本机 127.0.0.1 跑 MCP，不启动外网穿透。</span>
+        </div>
+      </div>
+      <div id="tunTokenBox" class="field hidden">
+        <label>Cloudflare Tunnel Token</label>
+        <input type="password" id="wTunToken" class="mono" placeholder="eyJhIjoi..." />
+      </div>
+      <div id="tunNameBox" class="field hidden">
+        <label>Cloudflare 隧道名称 / UUID（可选）</label>
+        <input type="text" id="wTunName" class="mono" placeholder="例如 agentdock-ubuntu 或 UUID" />
+      </div>
+      <div id="tunDomainBox" class="field hidden">
+        <label>绑定的公网域名（例如 dock.example.com）</label>
+        <input type="text" id="wDomain" class="mono" placeholder="dock.example.com" />
+      </div>
+      <div class="grid">
+        <div class="span-6 field">
+          <label>隧道协议策略</label>
+          <select id="wProto">
+            <option value="auto">auto（推荐：HTTP/2 优先，失败自动切换）</option>
+            <option value="http2">http2（弱网/代理下最稳）</option>
+            <option value="quic">quic（直连低延迟）</option>
+          </select>
+        </div>
+        <div class="span-6 field">
+          <label>Clash / Mihomo 联动监控</label>
+          <select id="wClash">
+            <option value="true">自动检测本地 Clash 并支持面板切节点</option>
+            <option value="false">关闭 Clash 联动</option>
+          </select>
+        </div>
+      </div>
+      <div class="btn-row" style="justify-content: space-between; margin-top:10px;">
+        <button onclick="goStep(3)">← 上一步</button>
+        <div class="btn-row">
+          <button onclick="finishOnboarding(false)">仅保存配置</button>
+          <button class="primary" onclick="finishOnboarding(true)">完成配置并立即启动 🚀</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= MAIN DASHBOARD ================= -->
+  <div id="dashView" class="hidden">
+    <div class="tabs">
+      <div class="tab active" id="tabOverview" onclick="switchTab('overview')">总览与控制</div>
+      <div class="tab" id="tabLogs" onclick="switchTab('logs')">实时日志流</div>
+      <div class="tab" id="tabSettings" onclick="switchTab('settings')">参数设置</div>
+    </div>
+
+    <div id="panelOverview" class="grid">
+      <div class="card span-6 delay-1">
+        <h2>
+          <span>服务控制中心</span>
+          <span class="muted" id="backendBadge">-</span>
+        </h2>
+        <div class="kv"><span>MCP Server 状态</span><strong id="stServer">-</strong></div>
+        <div class="kv"><span>Cloudflare 隧道</span><strong id="stTunnel">-</strong></div>
+        <div class="kv"><span>看门狗守护</span><strong id="stWatchdog">-</strong></div>
+        <div class="kv"><span>工具审批模式</span><strong id="stConfirm">-</strong></div>
+        <div class="btn-row" style="margin-top:16px;">
+          <button class="good" onclick="doAction('start')">启动全部</button>
+          <button class="primary" onclick="doAction('restart-tunnel')">一键重启隧道</button>
+          <button onclick="doAction('restart-server')">重启 MCP</button>
+          <button onclick="doAction('restart')">全部重启</button>
+          <button class="danger" onclick="doAction('stop')">全部停止</button>
+        </div>
+      </div>
+
+      <div class="card span-6 delay-2">
+        <h2>
+          <span>MCP 接入地址</span>
+          <button onclick="toggleReveal()">👁️ 显示 / 遮罩</button>
+        </h2>
+        <div class="field">
+          <label>公网连接地址（填入 ChatGPT / Claude / Gemini 连接器）</label>
+          <div class="endpoint-box">
+            <code id="epPublic">未配置或正在生成...</code>
+            <button onclick="copyEndpoint('public')">复制</button>
+          </div>
+        </div>
+        <div class="field">
+          <label>本机直连地址（Antigravity / Cursor / 本地测试）</label>
+          <div class="endpoint-box">
+            <code id="epLocal">-</code>
+            <button onclick="copyEndpoint('local')">复制</button>
+          </div>
+        </div>
+        <div class="muted">提示：修改工具审批模式或 Secret 后，网页端 AI 连接器需点一次「刷新工具列表」即可同步生效。</div>
+      </div>
+
+      <div class="card span-12 delay-3" id="clashCard">
+        <h2>
+          <span>Clash / Mihomo 隧道代理联动</span>
+          <span class="muted" id="clashHeadline">检测中...</span>
+        </h2>
+        <div id="clashNodesArea" class="muted">未启用或未检测到本地 Clash 控制口。</div>
+      </div>
+    </div>
+
+    <div id="panelLogs" class="card hidden">
+      <h2>
+        <span>三合一实时日志</span>
+        <div class="btn-row">
+          <select id="logSource" onchange="loadLogs()" style="width:auto;">
+            <option value="all">全部日志</option>
+            <option value="tunnel">Tunnel (cloudflared)</option>
+            <option value="server">MCP Server</option>
+            <option value="watchdog">Watchdog</option>
+          </select>
+          <input type="text" id="logFilter" placeholder="关键词过滤..." oninput="renderLogs()" style="width:180px;" />
+          <button onclick="loadLogs()">立即刷新</button>
+        </div>
+      </h2>
+      <div class="log-box" id="logBox">加载中...</div>
+    </div>
+
+    <div id="panelSettings" class="card hidden">
+      <h2>
+        <span>运行参数设置</span>
+        <button onclick="openWizard(true)">重新运行初次引导向导</button>
+      </h2>
+      <div class="grid">
+        <div class="span-6 field">
+          <label>Secret（留空则保持当前密钥不变）</label>
+          <div style="display:flex; gap:8px;">
+            <input type="text" id="sSecret" class="mono" placeholder="保持不变，或输入新 Secret..." />
+            <button onclick="genSettingSecret()">随机 28 位</button>
+          </div>
+        </div>
+        <div class="span-6 field">
+          <label>工具免确认模式</label>
+          <select id="sNoConfirm">
+            <option value="true">开启（全工具免弹窗）</option>
+            <option value="false">关闭（按读写分级确认）</option>
+          </select>
+        </div>
+        <div class="span-6 field">
+          <label>公网域名（可选）</label>
+          <input type="text" id="sDomain" class="mono" placeholder="例如 dock.example.com" />
+        </div>
+        <div class="span-6 field">
+          <label>隧道模式 / 协议</label>
+          <div style="display:flex; gap:8px;">
+            <select id="sTunMode">
+              <option value="named_token">named_token</option>
+              <option value="named_config">named_config</option>
+              <option value="quick">quick</option>
+              <option value="off">off</option>
+            </select>
+            <select id="sTunProto">
+              <option value="auto">auto</option>
+              <option value="http2">http2</option>
+              <option value="quic">quic</option>
+            </select>
+          </div>
+        </div>
+        <div class="span-12 field">
+          <label>允许工作区根目录（每行一个）</label>
+          <textarea id="sRoots" rows="3" class="mono"></textarea>
+        </div>
+        <div class="span-6 field">
+          <label>开机自动启动桌面控制台</label>
+          <select id="sAutostart">
+            <option value="false">关闭</option>
+            <option value="true">开启</option>
+          </select>
+        </div>
+        <div class="span-6 field">
+          <label>Clash 联动 API</label>
+          <input type="text" id="sClashApi" class="mono" placeholder="http://127.0.0.1:9097" />
+        </div>
+      </div>
+      <div class="btn-row" style="margin-top:8px;">
+        <button class="primary" onclick="saveSettings(true)">保存并重启生效</button>
+        <button onclick="saveSettings(false)">仅保存不重启</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast hidden"></div>
+
+<script>
+const state = {
+  boot: null,
+  status: null,
+  secretMode: 'random',
+  noConfirm: false,
+  tunnelMode: 'quick',
+  revealed: false,
+  revealedEndpoints: null,
+  rawLogs: [],
+  activeTab: 'overview',
+  step: 1,
+};
+
+document.addEventListener('pointerdown', (e) => {
+  const target = e.target.closest('button, .tab, .radio-card, .node-chip');
+  if (!target || target.disabled) return;
+  const rect = target.getBoundingClientRect();
+  const size = Math.max(rect.width, rect.height) * 0.9;
+  const rip = document.createElement('span');
+  rip.className = 'ripple';
+  rip.style.width = rip.style.height = `${size}px`;
+  rip.style.left = `${e.clientX - rect.left - size / 2}px`;
+  rip.style.top = `${e.clientY - rect.top - size / 2}px`;
+  target.appendChild(rip);
+  rip.addEventListener('animationend', () => rip.remove());
+});
+
+function showToast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.remove('hidden');
+  clearTimeout(window._toastTimer);
+  window._toastTimer = setTimeout(() => el.classList.add('hidden'), 2800);
+}
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, {
+    headers: { 'Content-Type': 'application/json' },
+    ...opts,
+  });
+  return res.json();
+}
+
+async function init() {
+  const data = await api('/api/bootstrap');
+  state.boot = data;
+  state.status = data.status;
+  document.getElementById('subHeader').textContent = `${data.os.toUpperCase()} · 端口 ${data.config.port} · ${data.status.backend}`;
+  if (!data.config.onboarding_completed) {
+    openWizard();
+  } else {
+    openDashboard();
+  }
+  updateStatusUI(data.status, data.config);
+  setInterval(pollLoop, 4000);
+}
+
+function openWizard() {
+  document.getElementById('dashView').classList.add('hidden');
+  document.getElementById('wizardView').classList.remove('hidden');
+  document.getElementById('btnWizardTop').classList.add('hidden');
+  const b = state.boot;
+  const c = b.config;
+  document.getElementById('wizOs').textContent = b.os;
+  document.getElementById('wizBackend').textContent = b.status.backend;
+  document.getElementById('wPort').value = c.port || 8322;
+  document.getElementById('wizCfStatus').textContent = b.cloudflared.installed ? `✅ 已就绪 (${b.cloudflared.path})` : '⚠️ 未安装';
+  document.getElementById('btnInstallCf').classList.toggle('hidden', b.cloudflared.installed);
+  document.getElementById('wizLegacyNotice').classList.toggle('hidden', !b.has_legacy_env);
+
+  state.secretMode = c.secret_mode || 'random';
+  setSecretMode(state.secretMode);
+  if (!c.has_secret) {
+    genSecret(28);
+  } else {
+    document.getElementById('wSecret').placeholder = `已配置现有密钥 (${c.secret_masked})，留空保留`;
+    const fb = document.getElementById('secretFeedback');
+    fb.innerHTML = '';
+    const d = document.createElement('div');
+    d.className = 'alert ok';
+    d.textContent = `当前保留本机已有密钥（${c.secret_masked}），如需更换可直接重新生成或输入新值。`;
+    fb.appendChild(d);
+  }
+
+  document.getElementById('wWorkspace').value = c.workspace || b.default_workspace;
+  document.getElementById('wRoots').value = (c.roots || []).join('\n');
+  setNoConfirm(!!c.no_confirm);
+  document.getElementById('wGuard').value = c.guard_mode || 'strict';
+  document.getElementById('wAutostart').value = String(!!b.autostart_enabled);
+
+  setTunnelMode(c.tunnel_mode || 'quick');
+  document.getElementById('wTunName').value = c.tunnel_name || '';
+  document.getElementById('wDomain').value = c.public_domain || '';
+  document.getElementById('wProto').value = c.tunnel_protocol || 'auto';
+  document.getElementById('wClash').value = String(!!c.clash_enabled);
+
+  goStep(1);
+}
+
+function openDashboard() {
+  document.getElementById('wizardView').classList.add('hidden');
+  document.getElementById('dashView').classList.remove('hidden');
+  document.getElementById('btnWizardTop').classList.remove('hidden');
+  fillSettingsForm(state.boot.config);
+}
+
+function goStep(n) {
+  state.step = n;
+  for (let i = 1; i <= 4; i++) {
+    const el = document.getElementById(`step${i}`);
+    el.classList.toggle('hidden', i !== n);
+    if (i === n) {
+      el.style.animation = 'none';
+      el.offsetHeight;
+      el.style.animation = 'panelEnter 0.35s var(--spring) both';
+    }
+    const chip = document.getElementById(`chip${i}`);
+    chip.classList.toggle('active', i === n);
+    chip.classList.toggle('done', i < n);
+  }
+}
+
+function setSecretMode(mode) {
+  state.secretMode = mode;
+  document.getElementById('cardSecRandom').classList.toggle('selected', mode === 'random');
+  document.getElementById('cardSecCustom').classList.toggle('selected', mode === 'custom');
+  document.getElementById('btnRegenSecret').classList.toggle('hidden', mode !== 'random');
+  if (mode === 'random' && !document.getElementById('wSecret').value && !state.boot.config.has_secret) {
+    genSecret(28);
+  }
+}
+
+async function genSecret(len = 28) {
+  const res = await api('/api/secret/generate', { method: 'POST', body: JSON.stringify({ length: len }) });
+  if (res.ok) {
+    document.getElementById('wSecret').value = res.secret;
+    renderSecretFeedback(res.eval);
+  }
+}
+
+async function validateSecretLive() {
+  const sec = document.getElementById('wSecret').value;
+  if (!sec && state.boot.config.has_secret) return;
+  const res = await api('/api/secret/validate', { method: 'POST', body: JSON.stringify({ secret: sec }) });
+  if (res.ok) renderSecretFeedback(res.eval);
+}
+
+function renderSecretFeedback(ev) {
+  const box = document.getElementById('secretFeedback');
+  box.innerHTML = '';
+  if (!ev.valid) {
+    const div = document.createElement('div');
+    div.className = 'alert err';
+    div.textContent = ev.error;
+    box.appendChild(div);
+    return;
+  }
+  const okDiv = document.createElement('div');
+  okDiv.className = 'alert ok';
+  okDiv.textContent = `有效（长度 ${ev.length} 位 · 强度：${ev.strength.toUpperCase()}）`;
+  box.appendChild(okDiv);
+  for (const w of ev.warnings || []) {
+    const wDiv = document.createElement('div');
+    wDiv.className = 'alert warn';
+    wDiv.textContent = `⚠️ ${w}`;
+    box.appendChild(wDiv);
+  }
+}
+
+async function nextFromStep2() {
+  const sec = document.getElementById('wSecret').value.trim();
+  if (!sec && state.boot.config.has_secret) {
+    goStep(3);
+    return;
+  }
+  const res = await api('/api/secret/validate', { method: 'POST', body: JSON.stringify({ secret: sec }) });
+  if (!res.eval.valid) {
+    renderSecretFeedback(res.eval);
+    showToast(res.eval.error);
+    return;
+  }
+  goStep(3);
+}
+
+function setNoConfirm(v) {
+  state.noConfirm = v;
+  document.getElementById('cardConfirmStd').classList.toggle('selected', !v);
+  document.getElementById('cardConfirmFree').classList.toggle('selected', v);
+}
+
+function setTunnelMode(mode) {
+  state.tunnelMode = mode;
+  document.getElementById('cardTunQuick').classList.toggle('selected', mode === 'quick');
+  document.getElementById('cardTunToken').classList.toggle('selected', mode === 'named_token');
+  document.getElementById('cardTunCfg').classList.toggle('selected', mode === 'named_config');
+  document.getElementById('cardTunOff').classList.toggle('selected', mode === 'off');
+  document.getElementById('tunTokenBox').classList.toggle('hidden', mode !== 'named_token');
+  document.getElementById('tunNameBox').classList.toggle('hidden', mode !== 'named_config');
+  document.getElementById('tunDomainBox').classList.toggle('hidden', mode !== 'named_token' && mode !== 'named_config');
+}
+
+async function installCloudflared() {
+  const btn = document.getElementById('btnInstallCf');
+  btn.disabled = true;
+  btn.textContent = '正在下载 cloudflared...';
+  const res = await api('/api/cloudflared/install', { method: 'POST', body: '{}' });
+  btn.disabled = false;
+  if (res.ok) {
+    document.getElementById('wizCfStatus').textContent = `✅ 已安装 (${res.path})`;
+    btn.classList.add('hidden');
+    showToast('cloudflared 安装成功');
+  } else {
+    btn.textContent = '重试一键安装 cloudflared';
+    showToast(res.message || '安装失败');
+  }
+}
+
+async function browseFolder(targetId) {
+  const res = await api('/api/browse-folder', { method: 'POST', body: '{}' });
+  if (res.ok && res.path) {
+    document.getElementById(targetId).value = res.path;
+  } else {
+    showToast('当前环境未弹出系统选框，请直接粘贴路径');
+  }
+}
+
+async function finishOnboarding(startNow) {
+  const payload = {
+    onboarding_completed: true,
+    port: Number(document.getElementById('wPort').value || 8322),
+    secret_mode: state.secretMode,
+    secret: document.getElementById('wSecret').value.trim(),
+    workspace: document.getElementById('wWorkspace').value.trim(),
+    roots: document.getElementById('wRoots').value.split('\n').map(s => s.trim()).filter(Boolean),
+    no_confirm: state.noConfirm,
+    guard_mode: document.getElementById('wGuard').value,
+    autostart: document.getElementById('wAutostart').value === 'true',
+    tunnel_mode: state.tunnelMode,
+    tunnel_token: document.getElementById('wTunToken').value.trim(),
+    tunnel_name: document.getElementById('wTunName').value.trim(),
+    public_domain: document.getElementById('wDomain').value.trim(),
+    tunnel_protocol: document.getElementById('wProto').value,
+    clash_enabled: document.getElementById('wClash').value === 'true',
+    start_now: startNow,
+  };
+  const res = await api('/api/onboarding/complete', { method: 'POST', body: JSON.stringify(payload) });
+  if (!res.ok) {
+    showToast(res.error || '保存失败');
+    return;
+  }
+  showToast(startNow ? '配置已保存，正在拉起服务与隧道...' : '配置已保存');
+  await refreshAll();
+  openDashboard();
+}
+
+function fillSettingsForm(c) {
+  document.getElementById('sNoConfirm').value = String(!!c.no_confirm);
+  document.getElementById('sDomain').value = c.public_domain || '';
+  document.getElementById('sTunMode').value = c.tunnel_mode || 'quick';
+  document.getElementById('sTunProto').value = c.tunnel_protocol || 'auto';
+  document.getElementById('sRoots').value = (c.roots || []).join('\n');
+  document.getElementById('sAutostart').value = String(!!state.boot.autostart_enabled);
+  document.getElementById('sClashApi').value = c.clash_api || 'http://127.0.0.1:9097';
+}
+
+async function genSettingSecret() {
+  const res = await api('/api/secret/generate', { method: 'POST', body: JSON.stringify({ length: 28 }) });
+  if (res.ok) document.getElementById('sSecret').value = res.secret;
+}
+
+async function saveSettings(restartNow) {
+  const payload = {
+    onboarding_completed: true,
+    secret: document.getElementById('sSecret').value.trim(),
+    no_confirm: document.getElementById('sNoConfirm').value === 'true',
+    public_domain: document.getElementById('sDomain').value.trim(),
+    tunnel_mode: document.getElementById('sTunMode').value,
+    tunnel_protocol: document.getElementById('sTunProto').value,
+    roots: document.getElementById('sRoots').value.split('\n').map(s => s.trim()).filter(Boolean),
+    autostart: document.getElementById('sAutostart').value === 'true',
+    clash_api: document.getElementById('sClashApi').value.trim(),
+    restart_now: restartNow,
+  };
+  const res = await api('/api/config', { method: 'POST', body: JSON.stringify(payload) });
+  if (!res.ok) {
+    showToast(res.error || '保存失败');
+    return;
+  }
+  document.getElementById('sSecret').value = '';
+  state.revealed = false;
+  state.revealedEndpoints = null;
+  showToast(restartNow ? '配置已更新并触发重启' : '配置已保存');
+  await refreshAll();
+}
+
+function updateStatusUI(st, cfg) {
+  state.status = st;
+  const dot = document.getElementById('statusDot');
+  dot.className = 'dot ' + (st.overall === 'green' ? 'green' : st.overall === 'yellow' ? 'yellow' : st.overall === 'red' ? 'red' : '');
+  document.getElementById('statusText').textContent = st.headline;
+  document.getElementById('backendBadge').textContent = `模式: ${st.backend}`;
+
+  document.getElementById('stServer').textContent = st.server.local_ok
+    ? `在线 (PID ${st.server.pid || '-'}, ${st.server.latency_ms}ms)`
+    : (st.server.running ? '启动中 / 端口未就绪' : '已停止');
+  const conn = st.tunnel.ready_connections != null ? ` · ${st.tunnel.ready_connections}连接` : '';
+  const pub = st.tunnel.public_base ? (st.tunnel.public_ok ? ` · 公网200 (${st.tunnel.public_latency_ms}ms)` : ` · 公网(${st.tunnel.public_code || '探测中'})`) : '';
+  document.getElementById('stTunnel').textContent = st.tunnel.mode === 'off'
+    ? '已关闭（仅本机）'
+    : (st.tunnel.running ? `运行中 (${st.tunnel.protocol})${conn}${pub}` : '离线');
+  document.getElementById('stWatchdog').textContent = st.watchdog.running ? '守护中' : '未激活';
+  document.getElementById('stConfirm').textContent = cfg.no_confirm ? '⚡ 全免确认 (NO_CONFIRM=1)' : '🛡️ 分级确认';
+
+  if (state.revealed && state.revealedEndpoints) {
+    document.getElementById('epLocal').textContent = state.revealedEndpoints.local_mcp || '-';
+    document.getElementById('epPublic').textContent = state.revealedEndpoints.public_mcp || '暂无公网地址';
+  } else {
+    document.getElementById('epLocal').textContent = cfg.mcp_local_url_masked || '-';
+    const pubBase = st.tunnel.public_base;
+    document.getElementById('epPublic').textContent = pubBase
+      ? `${pubBase.replace(/\/$/, '')}/${cfg.secret_masked}/mcp`
+      : (st.tunnel.mode === 'quick' ? '启动隧道后将自动捕获 trycloudflare.com 地址' : '未设置公网域名');
+  }
+
+  const cl = st.clash || {};
+  const clashHead = document.getElementById('clashHeadline');
+  const clashArea = document.getElementById('clashNodesArea');
+  if (!cl.enabled) {
+    clashHead.textContent = '已禁用';
+    clashArea.textContent = '可在参数设置中开启 Clash 联动监控。';
+  } else if (!cl.reachable) {
+    clashHead.textContent = '未检测到运行中的 Clash/Mihomo API';
+    clashArea.textContent = '若您使用 Clash Verge，请确认其正在运行（支持本地 HTTP 或 Unix Socket）。';
+  } else {
+    clashHead.textContent = `策略组: ${cl.group || '-'} · 当前: ${cl.current || '-'}`;
+    if (cl.nodes && cl.nodes.length) {
+      clashArea.innerHTML = '';
+      for (const n of cl.nodes) {
+        const chip = document.createElement('span');
+        chip.className = n.name === cl.current ? 'node-chip active' : 'node-chip';
+        chip.textContent = n.name + ' ';
+        const sm = document.createElement('small');
+        sm.textContent = n.delay ? `${n.delay}ms` : '';
+        chip.appendChild(sm);
+        chip.addEventListener('click', () => switchClashNode(n.name));
+        clashArea.appendChild(chip);
+      }
+    } else {
+      clashArea.textContent = '已连接 Clash API，未匹配到代理节点组。';
+    }
+  }
+}
+
+async function switchClashNode(name) {
+  const res = await api('/api/clash/switch', { method: 'POST', body: JSON.stringify({ node: name }) });
+  showToast(res.ok ? `✅ ${res.message}` : `切换失败: ${res.error || res.message}`);
+  await refreshAll();
+}
+
+async function doAction(act) {
+  showToast('正在执行指令...');
+  const res = await api(`/api/action/${act}`, { method: 'POST', body: '{}' });
+  showToast(res.ok ? `✅ 执行完成 (${act})` : `❌ 失败: ${res.detail || res.error}`);
+  setTimeout(refreshAll, 800);
+}
+
+async function toggleReveal() {
+  if (!state.revealed) {
+    const res = await api('/api/reveal-endpoints', { method: 'POST', body: '{}' });
+    if (res.ok) {
+      state.revealedEndpoints = res;
+      state.revealed = true;
+    }
+  } else {
+    state.revealed = false;
+  }
+  updateStatusUI(state.status, state.boot.config);
+}
+
+async function copyEndpoint(which) {
+  const res = await api('/api/reveal-endpoints', { method: 'POST', body: '{}' });
+  const text = which === 'public' ? res.public_mcp : res.local_mcp;
+  if (!text) {
+    showToast('当前暂无可复制的公网地址');
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(text);
+    showToast('已复制完整 MCP 地址到剪贴板');
+  } catch {
+    showToast('复制失败，请先点击显示明文后手动复制');
+  }
+}
+
+function switchTab(tab) {
+  state.activeTab = tab;
+  ['overview', 'logs', 'settings'].forEach(t => {
+    const cap = t[0].toUpperCase() + t.slice(1);
+    document.getElementById(`tab${cap}`).classList.toggle('active', t === tab);
+    const panel = document.getElementById(`panel${cap}`);
+    panel.classList.toggle('hidden', t !== tab);
+    if (t === tab) {
+      panel.style.animation = 'none';
+      panel.offsetHeight;
+      panel.style.animation = 'panelEnter 0.36s var(--spring) both';
+    }
+  });
+  if (tab === 'logs') loadLogs();
+}
+
+async function loadLogs() {
+  const src = document.getElementById('logSource').value;
+  const res = await api(`/api/logs?source=${encodeURIComponent(src)}&lines=200`);
+  if (res.ok) {
+    state.rawLogs = res.lines || [];
+    renderLogs();
+  }
+}
+
+function renderLogs() {
+  const kw = document.getElementById('logFilter').value.trim().toLowerCase();
+  const filtered = kw ? state.rawLogs.filter(l => l.toLowerCase().includes(kw)) : state.rawLogs;
+  const box = document.getElementById('logBox');
+  box.textContent = filtered.join('\n') || '(暂无日志)';
+  box.scrollTop = box.scrollHeight;
+}
+
+async function refreshAll() {
+  const data = await api('/api/bootstrap');
+  state.boot = data;
+  updateStatusUI(data.status, data.config);
+  if (state.activeTab === 'logs') await loadLogs();
+}
+
+async function pollLoop() {
+  if (!state.boot || !state.boot.config.onboarding_completed) return;
+  try {
+    const res = await api('/api/status');
+    if (res.ok) updateStatusUI(res.status, state.boot.config);
+    if (state.activeTab === 'logs') await loadLogs();
+  } catch {}
+}
+
+init();
+</script>
+</body>
+</html>

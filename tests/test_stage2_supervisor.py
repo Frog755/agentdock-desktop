@@ -1,0 +1,148 @@
+"""Stage 2 tests: cross-platform supervisor, health probes, mock process lifecycle, logs."""
+
+from __future__ import annotations
+
+import os
+import pathlib
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from agentdock_desktop.config import AgentDockConfig
+from agentdock_desktop.supervisor import AgentDockSupervisor, _find_free_port, sync_legacy_env
+
+
+class _FakeHealthHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/healthz":
+            body = b'{"ok": true, "pid": 99999, "uptime_sec": 12.3}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        else:
+            self.send_response(404)
+            self.end_headers()
+
+    def log_message(self, format, *args):
+        return
+
+
+class Stage2SupervisorTests(unittest.TestCase):
+    def test_probe_against_mock_healthz_and_clash_off(self):
+        port = _find_free_port(28322)
+        srv = HTTPServer(("127.0.0.1", port), _FakeHealthHandler)
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        try:
+            cfg = AgentDockConfig(
+                onboarding_completed=True,
+                secret="TestSecretKey12345",
+                port=port,
+                tunnel_mode="off",
+                runtime_backend="managed",
+                clash_enabled=False,
+            )
+            sup = AgentDockSupervisor(cfg, enable_watchdog_loop=False)
+            snap = sup.probe_status(include_public=False, include_clash=False)
+            self.assertEqual(snap["backend"], "managed")
+            self.assertEqual(snap["overall"], "green")
+            self.assertTrue(snap["server"]["local_ok"])
+            self.assertEqual(snap["server"]["pid"], 99999)
+            self.assertIn(f"127.0.0.1:{port}/TestSecretKey12345/mcp", snap["endpoints"]["local_mcp"])
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+    def test_managed_server_lifecycle_real_server_py(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            old_cfg = os.environ.get("AGENTDOCK_CONFIG_DIR")
+            old_data = os.environ.get("AGENTDOCK_DATA_DIR")
+            try:
+                os.environ["AGENTDOCK_CONFIG_DIR"] = tmp
+                os.environ["AGENTDOCK_DATA_DIR"] = os.path.join(tmp, "data")
+                port = _find_free_port(28422)
+                cfg = AgentDockConfig(
+                    onboarding_completed=True,
+                    secret="Stage2ManagedSecret99",
+                    port=port,
+                    workspace=tmp,
+                    roots=[tmp],
+                    no_confirm=True,
+                    tunnel_mode="off",
+                    runtime_backend="managed",
+                )
+                sup = AgentDockSupervisor(cfg, enable_watchdog_loop=False)
+                res = sup.start_all()
+                self.assertTrue(res["ok"], res)
+                deadline = time.monotonic() + 12.0
+                healthy = False
+                snap = {}
+                while time.monotonic() < deadline:
+                    snap = sup.probe_status(include_public=False, include_clash=False)
+                    if snap["server"]["local_ok"]:
+                        healthy = True
+                        break
+                    time.sleep(0.3)
+                self.assertTrue(healthy, f"managed server failed to pass /healthz: {snap} logs={sup.get_logs('server', 30)}")
+                self.assertEqual(snap["overall"], "green")
+                logs = sup.get_logs("server", 50)
+                self.assertTrue(any("全免确认" in line or "MCP 路径" in line for line in logs), logs)
+                sup.stop_all()
+                time.sleep(0.4)
+                after = sup.probe_status(include_public=False, include_clash=False)
+                self.assertFalse(after["server"]["local_ok"])
+            finally:
+                if old_cfg is None:
+                    os.environ.pop("AGENTDOCK_CONFIG_DIR", None)
+                else:
+                    os.environ["AGENTDOCK_CONFIG_DIR"] = old_cfg
+                if old_data is None:
+                    os.environ.pop("AGENTDOCK_DATA_DIR", None)
+                else:
+                    os.environ["AGENTDOCK_DATA_DIR"] = old_data
+
+    def test_sync_legacy_env_preserves_custom_vars(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            old_cfg = os.environ.get("AGENTDOCK_CONFIG_DIR")
+            try:
+                os.environ["AGENTDOCK_CONFIG_DIR"] = tmp
+                env_path = pathlib.Path(tmp) / "env"
+                env_path.write_text(
+                    "# keep comment\n"
+                    "AGENTDOCK_SECRET=OldSecret\n"
+                    "AGENTDOCK_NO_CONFIRM=0\n"
+                    "AGENTDOCK_NETGUARD=on\n",
+                    encoding="utf-8",
+                )
+                cfg = AgentDockConfig(
+                    onboarding_completed=True,
+                    secret="NewFixedSecret1234",
+                    port=8322,
+                    workspace=tmp,
+                    roots=[tmp],
+                    no_confirm=True,
+                )
+                sync_legacy_env(cfg)
+                text = env_path.read_text(encoding="utf-8")
+                self.assertIn("# keep comment", text)
+                self.assertIn("AGENTDOCK_NETGUARD=on", text)
+                self.assertIn("AGENTDOCK_NO_CONFIRM=1", text)
+                self.assertIn("AGENTDOCK_SECRET=NewFixedSecret1234", text)
+            finally:
+                if old_cfg is None:
+                    os.environ.pop("AGENTDOCK_CONFIG_DIR", None)
+                else:
+                    os.environ["AGENTDOCK_CONFIG_DIR"] = old_cfg
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
