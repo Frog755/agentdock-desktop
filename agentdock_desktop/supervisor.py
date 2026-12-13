@@ -642,7 +642,7 @@ class AgentDockSupervisor:
         except Exception as e:
             return False, str(e)
 
-    def _probe_connected_clients(self) -> list[dict[str, Any]]:
+    def _probe_connected_clients(self, local_ok: bool = True) -> list[dict[str, Any]]:
         """Combine live /clients endpoint with recent agentdock-*.jsonl logs to detect AI platforms."""
         now = time.time()
         grouped: dict[str, dict[str, Any]] = {}
@@ -679,19 +679,20 @@ class AgentDockSupervisor:
                 cur["via_tunnel"] = cur["via_tunnel"] or via_tunnel
 
         # 1) Live in-memory tracker from server.py (/clients) if available
-        st, data, _ = _http_get_json(f"http://127.0.0.1:{self.cfg.port}/clients", timeout=1.0)
         live_seen_keys: set[str] = set()
-        if st == 200 and isinstance(data.get("clients"), list):
-            for item in data["clients"]:
-                ua = str(item.get("user_agent", "") or "")
-                cinfo = str(item.get("client_info", "") or "")
-                origin = str(item.get("origin", "") or "")
-                last_ts = float(item.get("last_seen", 0) or 0)
-                calls = int(item.get("calls", 1) or 1)
-                last_tool = str(item.get("last_tool", "") or "")
-                via_tunnel = bool(item.get("via_tunnel", False))
-                _merge(ua, cinfo, origin, last_ts, calls, last_tool, via_tunnel)
-                live_seen_keys.add(classify_mcp_client(ua, cinfo, origin)["id"])
+        if local_ok:
+            st, data, _ = _http_get_json(f"http://127.0.0.1:{self.cfg.port}/clients", timeout=0.8)
+            if st == 200 and isinstance(data.get("clients"), list):
+                for item in data["clients"]:
+                    ua = str(item.get("user_agent", "") or "")
+                    cinfo = str(item.get("client_info", "") or "")
+                    origin = str(item.get("origin", "") or "")
+                    last_ts = float(item.get("last_seen", 0) or 0)
+                    calls = int(item.get("calls", 1) or 1)
+                    last_tool = str(item.get("last_tool", "") or "")
+                    via_tunnel = bool(item.get("via_tunnel", False))
+                    _merge(ua, cinfo, origin, last_ts, calls, last_tool, via_tunnel)
+                    live_seen_keys.add(classify_mcp_client(ua, cinfo, origin)["id"])
 
         # 2) Recent JSONL audit logs (last 3 files) for historical / pre-restart visibility
         log_dirs = [repo_root() / "logs", get_data_dir() / "logs"]
@@ -759,7 +760,7 @@ class AgentDockSupervisor:
 
     def probe_status(self, include_public: bool = True, include_clash: bool = True) -> dict[str, Any]:
         backend = self.backend()
-        local_code, local_data, local_ms = _http_get_json(f"http://127.0.0.1:{self.cfg.port}/healthz", timeout=1.5)
+        local_code, local_data, local_ms = _http_get_json(f"http://127.0.0.1:{self.cfg.port}/healthz", timeout=0.8)
         local_ok = (local_code == 200 and bool(local_data.get("ok")))
 
         if backend == "systemd":
@@ -799,7 +800,7 @@ class AgentDockSupervisor:
             pub_ok = (pub_code == 200)
 
         clash_info = self._probe_clash() if include_clash else {"enabled": self.cfg.clash_enabled, "reachable": False, "group": "", "current": "", "nodes": []}
-        connected_clients = self._probe_connected_clients()
+        connected_clients = self._probe_connected_clients(local_ok=local_ok)
 
         # Overall health classification
         if not self.cfg.onboarding_completed:

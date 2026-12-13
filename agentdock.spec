@@ -3,13 +3,23 @@
 
 from PyInstaller.utils.hooks import collect_submodules
 
-hidden = collect_submodules("uvicorn") + collect_submodules("starlette") + [
-    "agent_rules",
-    "memory_store",
-    "trash_core",
-    "fastmcp",
-    "send2trash",
-]
+hidden = (
+    collect_submodules("uvicorn")
+    + collect_submodules("starlette")
+    + collect_submodules("fastmcp")
+    + collect_submodules("mcp")
+    + collect_submodules("pydantic")
+    + collect_submodules("httpx")
+    + collect_submodules("anyio")
+    + [
+        "agent_rules",
+        "memory_store",
+        "trash_core",
+        "send2trash",
+        "platformdirs",
+        "yaml",
+    ]
+)
 
 a = Analysis(
     ["agentdock_desktop/__main__.py"],

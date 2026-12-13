@@ -335,6 +335,8 @@ def build_server_env(cfg: AgentDockConfig) -> dict[str, str]:
         "AGENTDOCK_BACKUP_DIR": str(data_dir / "backups"),
         "AGENTDOCK_MEMORY_DIR": str(data_dir / "memory"),
         "PYTHONUNBUFFERED": "1",
+        "PYTHONIOENCODING": "utf-8",
+        "PYTHONUTF8": "1",
     })
     return env
 

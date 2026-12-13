@@ -264,6 +264,14 @@ def is_autostart_enabled() -> bool:
     return bool(p and p.is_file())
 
 
+def _default_launch_cmd(extra_args: str = "") -> str:
+    """Return OS-appropriate command to launch AgentDock Desktop (source vs PyInstaller frozen)."""
+    suffix = f" {extra_args.strip()}" if extra_args.strip() else ""
+    if getattr(sys, "frozen", False):
+        return f'"{sys.executable}"{suffix}'
+    return f'"{sys.executable}" -m agentdock_desktop{suffix}'
+
+
 def set_autostart(enabled: bool, exec_command: Optional[str] = None) -> tuple[bool, str]:
     """Enable or disable desktop login autostart across Windows and Linux."""
     if IS_WINDOWS:
@@ -273,7 +281,7 @@ def set_autostart(enabled: bool, exec_command: Optional[str] = None) -> tuple[bo
             key_path = r"Software\Microsoft\Windows\CurrentVersion\Run"
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path, 0, winreg.KEY_SET_VALUE) as key:
                 if enabled:
-                    cmd = exec_command or f'"{sys.executable}" -m agentdock_desktop --no-open'
+                    cmd = exec_command or _default_launch_cmd("--no-open")
                     winreg.SetValueEx(key, "AgentDockDesktop", 0, winreg.REG_SZ, cmd)
                 else:
                     try:
@@ -293,7 +301,7 @@ def set_autostart(enabled: bool, exec_command: Optional[str] = None) -> tuple[bo
         return True, "removed autostart desktop entry"
 
     p.parent.mkdir(parents=True, exist_ok=True)
-    cmd = exec_command or f'"{sys.executable}" -m agentdock_desktop --no-open'
+    cmd = exec_command or _default_launch_cmd("--no-open")
     content = (
         "[Desktop Entry]\n"
         "Type=Application\n"

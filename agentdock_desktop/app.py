@@ -11,6 +11,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.request
 
 import uvicorn
@@ -47,6 +48,7 @@ def install_linux_desktop_entry(python_exe: str | None = None) -> pathlib.Path:
     icon_path.write_text(_SVG_ICON, encoding="utf-8")
 
     py = python_exe or sys.executable
+    exec_line = f"{py}" if (python_exe is None and getattr(sys, "frozen", False)) else f"{py} -m agentdock_desktop"
     root = repo_root()
     desktop_file = apps_dir / "agentdock-desktop.desktop"
     content = (
@@ -57,7 +59,7 @@ def install_linux_desktop_entry(python_exe: str | None = None) -> pathlib.Path:
         "GenericName=AgentDock MCP Control Center\n"
         "Comment=Manage AgentDock MCP Server, Cloudflare Tunnel & Watchdog\n"
         f"Path={root}\n"
-        f"Exec={py} -m agentdock_desktop\n"
+        f"Exec={exec_line}\n"
         f"Icon={icon_path}\n"
         "Terminal=false\n"
         "Categories=Development;Utility;Network;\n"
@@ -72,12 +74,18 @@ def _probe_existing_control_plane(port: int) -> bool:
     if not is_port_in_use(port):
         return False
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    try:
-        with opener.open(f"http://127.0.0.1:{port}/api/status?public=0&clash=0", timeout=1.2) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-            return bool(data.get("ok"))
-    except Exception:
-        return False
+    for path in ("/api/health", "/api/status?public=0&clash=0"):
+        try:
+            with opener.open(f"http://127.0.0.1:{port}{path}", timeout=2.5) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+                return bool(data.get("ok"))
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                continue
+            return False
+        except Exception:
+            return False
+    return False
 
 
 def main(argv: list[str] | None = None) -> int:

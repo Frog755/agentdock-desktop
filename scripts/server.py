@@ -37,6 +37,14 @@ import struct
 import subprocess
 import sys
 import tarfile
+
+for _stream_name in ("stdout", "stderr"):
+    _stream = getattr(sys, _stream_name, None)
+    if _stream is not None and hasattr(_stream, "reconfigure"):
+        try:
+            _stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
 import tempfile
 import threading
 import time
@@ -2855,7 +2863,7 @@ def _resolve_trash_targets(head: str, spec: dict, cwd: pathlib.Path, roots) -> t
 _SHIM_DIR = pathlib.Path(__file__).resolve().parent
 TRASH_SHIM_BASH = _SHIM_DIR / "trash_shim.bash"
 TRASH_SHIM_PY = _SHIM_DIR / "trash_shim.py"
-RUNTIME_TRASH = AUTO_TRASH and TRASH_SHIM_BASH.is_file() and TRASH_SHIM_PY.is_file()
+RUNTIME_TRASH = (not _IS_WINDOWS) and AUTO_TRASH and TRASH_SHIM_BASH.is_file() and TRASH_SHIM_PY.is_file()
 # PATH 垫片：scripts/shim_bin 放在 PATH 最前，接住 xargs / find -exec / sh -c / python subprocess 等按 PATH 找到的 rm。
 # 代价：make clean、configure 等第三方脚本里的 rm 也会进回收站（每次多一次 Python 启动）。AGENTDOCK_PATH_SHIM=off 关闭。
 SHIM_BIN = _SHIM_DIR / "shim_bin"
@@ -3555,7 +3563,7 @@ def process(
                             time.sleep(0.1)
             except ProcessLookupError:
                 pass
-            gone = not pathlib.Path(f"/proc/{target}").exists() or not _bg_alive(target, entry)
+            gone = (not _bg_alive(target, entry)) if _IS_WINDOWS else (not pathlib.Path(f"/proc/{target}").exists() or not _bg_alive(target, entry))
             _idem_forget_pid(target)
             _bg_save()
             rc_after = proc.returncode if proc is not None else None

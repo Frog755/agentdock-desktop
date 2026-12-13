@@ -143,6 +143,9 @@ def create_control_app(supervisor: AgentDockSupervisor) -> Starlette:
             return HTMLResponse("<h1>UI missing</h1>", status_code=500)
         return HTMLResponse(_UI_PATH.read_text(encoding="utf-8"))
 
+    async def api_health(_request: Request) -> JSONResponse:
+        return JSONResponse({"ok": True, "service": "agentdock-control"})
+
     async def bootstrap(_request: Request) -> JSONResponse:
         cfg = supervisor.cfg
         status = await asyncio.to_thread(supervisor.probe_status, True, True)
@@ -287,6 +290,7 @@ def create_control_app(supervisor: AgentDockSupervisor) -> Starlette:
 
     routes = [
         Route("/", index, methods=["GET"]),
+        Route("/api/health", api_health, methods=["GET"]),
         Route("/api/bootstrap", bootstrap, methods=["GET"]),
         Route("/api/secret/generate", api_secret_generate, methods=["POST"]),
         Route("/api/secret/validate", api_secret_validate, methods=["POST"]),

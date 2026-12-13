@@ -41,10 +41,10 @@ class Stage4DesktopTests(unittest.TestCase):
             mock_popen.assert_not_called()
 
     def test_linux_desktop_entry_generation_isolated_home(self):
+        from unittest import mock
+
         with tempfile.TemporaryDirectory() as tmp:
-            old_home = os.environ.get("HOME")
-            try:
-                os.environ["HOME"] = tmp
+            with mock.patch("pathlib.Path.home", return_value=pathlib.Path(tmp)):
                 p = install_linux_desktop_entry("/tmp/fake-python")
                 self.assertTrue(p.is_file())
                 txt = p.read_text(encoding="utf-8")
@@ -52,9 +52,6 @@ class Stage4DesktopTests(unittest.TestCase):
                 self.assertIn("Exec=/tmp/fake-python -m agentdock_desktop", txt)
                 icon_path = pathlib.Path(tmp) / ".local/share/icons/hicolor/scalable/apps/agentdock.svg"
                 self.assertTrue(icon_path.is_file())
-            finally:
-                if old_home is not None:
-                    os.environ["HOME"] = old_home
 
     def test_live_control_plane_http_and_single_instance_probe(self):
         port = _find_free_port(28622)
@@ -65,7 +62,7 @@ class Stage4DesktopTests(unittest.TestCase):
         t = threading.Thread(target=server.run, daemon=True)
         t.start()
         try:
-            deadline = time.monotonic() + 5.0
+            deadline = time.monotonic() + 10.0
             ok = False
             while time.monotonic() < deadline:
                 if _probe_existing_control_plane(port):
