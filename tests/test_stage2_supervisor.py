@@ -66,6 +66,34 @@ class Stage2SupervisorTests(unittest.TestCase):
             self.assertTrue(snap["server"]["local_ok"])
             self.assertEqual(snap["server"]["pid"], 99999)
             self.assertIn(f"127.0.0.1:{port}/TestSecretKey12345/mcp", snap["endpoints"]["local_mcp"])
+
+            # Quick/off modes must not leak stale public_domain into probe endpoints
+            sup.update_config(AgentDockConfig(
+                onboarding_completed=True,
+                secret="TestSecretKey12345",
+                port=port,
+                tunnel_mode="off",
+                public_domain="stale.example.com",
+                runtime_backend="managed",
+                clash_enabled=False,
+            ))
+            snap_off = sup.probe_status(include_public=False, include_clash=False)
+            self.assertEqual(snap_off["tunnel"]["public_base"], "")
+            self.assertEqual(snap_off["endpoints"]["public_mcp"], "")
+
+            sup.update_config(AgentDockConfig(
+                onboarding_completed=True,
+                secret="TestSecretKey12345",
+                port=port,
+                tunnel_mode="quick",
+                public_domain="stale.example.com",
+                runtime_backend="managed",
+                clash_enabled=False,
+            ))
+            sup._live_quick_url = "https://abc-demo.trycloudflare.com"
+            snap_quick = sup.probe_status(include_public=False, include_clash=False)
+            self.assertEqual(snap_quick["tunnel"]["public_base"], "https://abc-demo.trycloudflare.com")
+            self.assertEqual(snap_quick["endpoints"]["public_mcp"], "https://abc-demo.trycloudflare.com/TestSecretKey12345/mcp")
         finally:
             srv.shutdown()
             srv.server_close()

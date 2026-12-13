@@ -779,11 +779,16 @@ class AgentDockSupervisor:
 
         ready_conns, tunnel_conns = self._probe_cloudflared_metrics() if tun_running else (None, [])
         with self._lock:
-            pub_base = self.cfg.public_domain.strip()
-            if pub_base and not pub_base.startswith(("http://", "https://")):
-                pub_base = f"https://{pub_base}"
-            if not pub_base and self._live_quick_url:
+            if self.cfg.tunnel_mode == "off":
+                pub_base = ""
+            elif self.cfg.tunnel_mode == "quick":
                 pub_base = self._live_quick_url
+            else:
+                pub_base = self.cfg.public_domain.strip()
+                if pub_base and not pub_base.startswith(("http://", "https://")):
+                    pub_base = f"https://{pub_base}"
+                if not pub_base and self._live_quick_url:
+                    pub_base = self._live_quick_url
 
         pub_code = 0
         pub_ms = 0.0

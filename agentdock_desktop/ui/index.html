@@ -249,7 +249,7 @@ details.more .inner{padding-top:10px;animation:rise .4s var(--ease)}
 .livebadge{display:inline-flex;align-items:center;gap:7px;font:500 12px/1 var(--f-ui);color:var(--mute)}
 .logbox{height:calc(100vh - 270px);min-height:360px;overflow:auto;background:#17171a;border-radius:18px;padding:14px;font:400 12px/1.75 var(--f-code);color:#d4d4d4}
 .ll{display:flex;gap:12px;padding:1px 6px;border-radius:4px}.ll:hover{background:rgba(255,255,255,.05)}
-.lt{color:#7a7a7a;flex:none}.ls{flex:none;width:44px;color:#9cdcfe}.lm{word-break:break-all}
+.lt{color:#7a7a7a;flex:none}.ls{flex:none;width:54px;color:#9cdcfe}.lm{word-break:break-all}
 .ll.ok .lm{color:#b5e8c8}.ll.warn .lm{color:#f1d08a}.ll.err .lm{color:#ff9a9e}
 
 /* ---------- buttons / forms ---------- */
@@ -737,13 +737,13 @@ body.scrolled .top::before{opacity:1;border-bottom-color:var(--line)}
   function mockBoot() {
     const cfg = {
       schema_version: 1, onboarding_completed: true, secret_mode: 'custom', secret: '', port: 8322, ctrl_port: 18322,
-      workspace: '/home/frog/ai_workspace/gpt_workspace', roots: ['/'], guard_mode: 'strict', no_confirm: true,
+      workspace: '/home/user/workspace', roots: ['/'], guard_mode: 'strict', no_confirm: true,
       stateless_http: true, max_chars: 16000, sandbox: '', tunnel_mode: 'named_config', tunnel_token: '',
-      tunnel_name: 'agentdock-ubuntu', public_domain: 'dock-ubuntu.example.cc', tunnel_protocol: 'auto',
+      tunnel_name: 'agentdock-tunnel', public_domain: 'dock.example.com', tunnel_protocol: 'auto',
       clash_enabled: true, clash_api: 'http://127.0.0.1:9097', clash_group: '', runtime_backend: 'systemd', autostart: false,
       secret_masked: 'demo••••••••2026', has_secret: true, has_tunnel_token: false,
       mcp_local_url_masked: 'http://127.0.0.1:8322/demo••••••••2026/mcp',
-      mcp_public_url_masked: 'https://dock-ubuntu.example.cc/demo••••••••2026/mcp',
+      mcp_public_url_masked: 'https://dock.example.com/demo••••••••2026/mcp',
     };
     const conn = (id, loc, city, ip) => ({ id, location: loc, city, ip, protocol: 'http2', connected_at: '2026-12-13T03:05:50Z' });
     const status = {
@@ -752,16 +752,16 @@ body.scrolled .top::before{opacity:1;border-bottom-color:var(--line)}
       tunnel: {
         running: true, mode: 'named_config', protocol: 'auto', ready_connections: 4,
         connections: [conn(0, 'sjc08', '圣何塞 (San Jose)', '198.41.200.53'), conn(1, 'sjc01', '圣何塞 (San Jose)', '198.41.192.37'), conn(2, 'sjc06', '圣何塞 (San Jose)', '198.41.192.227'), conn(3, 'sjc10', '圣何塞 (San Jose)', '198.41.200.113')],
-        public_base: 'https://dock-ubuntu.example.cc', public_ok: true, public_code: 200, public_latency_ms: 694.1, public_error: '',
+        public_base: 'https://dock.example.com', public_ok: true, public_code: 200, public_latency_ms: 694.1, public_error: '',
       },
       watchdog: { running: true },
       clash: {
-        enabled: true, reachable: true, api: 'unix:///run/clash-verge-service/verge-mihomo.sock', group: '🛸 AgentDock隧道', current: '🛸 隧道-AWS日本07',
+        enabled: true, reachable: true, api: 'http://127.0.0.1:9097', group: 'AgentDock Tunnel', current: 'Proxy-Tokyo-01',
         nodes: [
-          { name: '🛸 隧道-AWS日本07', delay: 88, type: 'Vless' }, { name: '🛸 隧道-香港专线HY2', delay: 322, type: 'Hysteria2' },
-          { name: '🛸 隧道-AWS日本09', delay: 0, type: 'Vless' }, { name: '🛸 隧道-圣何塞HY2', delay: 195, type: 'Hysteria2' },
-          { name: '🛸 隧道-FS美国HY2', delay: 219, type: 'Hysteria2' }, { name: '🛸 隧道-AWS新加坡04', delay: 0, type: 'Vless' },
-          { name: '🛸 隧道-FS新加坡VLESS', delay: 141, type: 'Vless' }, { name: 'GCP', delay: 222, type: 'Vless' },
+          { name: 'Proxy-Tokyo-01', delay: 88, type: 'Vless' }, { name: 'Proxy-HK-01', delay: 322, type: 'Hysteria2' },
+          { name: 'Proxy-Tokyo-02', delay: 0, type: 'Vless' }, { name: 'Proxy-US-SanJose', delay: 195, type: 'Hysteria2' },
+          { name: 'Proxy-US-West', delay: 219, type: 'Hysteria2' }, { name: 'Proxy-SG-01', delay: 0, type: 'Vless' },
+          { name: 'Proxy-SG-02', delay: 141, type: 'Vless' }, { name: 'DIRECT', delay: 222, type: 'Direct' },
         ],
       },
       clients: [
@@ -771,7 +771,7 @@ body.scrolled .top::before{opacity:1;border-bottom-color:var(--line)}
         { id: 'local_script', name: '本地脚本 / 探活', category: 'tool', badge: 'Local', calls: 122, last_tool: 'run_command', client_info: '', user_agent: 'python-httpx/0.27', via_tunnel: false, idle_sec: 3271, status: 'recent', last_seen_str: '12-13 11:05:57' },
       ],
     };
-    return { ok: true, os: 'linux', default_workspace: '/home/frog/ai_workspace', has_legacy_env: true, cloudflared: { installed: true, path: '/home/frog/.local/bin/cloudflared' }, port_in_use: true, autostart_enabled: false, config: cfg, status };
+    return { ok: true, os: 'linux', default_workspace: '/home/user/workspace', has_legacy_env: false, cloudflared: { installed: true, path: '/usr/local/bin/cloudflared' }, port_in_use: true, autostart_enabled: false, config: cfg, status };
   }
   const TOOLS = ['run_command', 'read_file', 'grep_files', 'edit_file', 'list_dir', 'write_file', 'memory', 'search_files'];
   function mockLogLines(n) {
@@ -784,7 +784,7 @@ body.scrolled .top::before{opacity:1;border-bottom-color:var(--line)}
       else if (r < 11) msg = 'INFO:     127.0.0.1:41330 - "GET /healthz HTTP/1.1" 200 OK';
       else if (r < 12) msg = 'WRN Connection terminated, retrying in 1s connIndex=2 location=sjc06';
       else msg = 'INF Registered tunnel connection connIndex=1 ip=198.41.192.37 location=sjc01 protocol=http2';
-      out.push(`12月 13 ${hh} frog ${r >= 11 ? 'cloudflared[1890209]' : 'python[1890173]'}: ${msg}`);
+      out.push(`12月 13 ${hh} host ${r >= 11 ? 'cloudflared[1890209]' : 'python[1890173]'}: ${msg}`);
     }
     return out;
   }
@@ -814,7 +814,7 @@ body.scrolled .top::before{opacity:1;border-bottom-color:var(--line)}
       return { ok: true, secret: s, eval: mockEval(s) };
     }
     if (path.startsWith('/api/secret/validate')) return { ok: true, eval: mockEval(body.secret) };
-    if (path.startsWith('/api/reveal-endpoints')) return { ok: true, secret: 'demo-secret-2026', local_mcp: 'http://127.0.0.1:8322/demo-secret-2026/mcp', public_mcp: 'https://dock-ubuntu.example.cc/demo-secret-2026/mcp' };
+    if (path.startsWith('/api/reveal-endpoints')) return { ok: true, secret: 'demo-secret-2026', local_mcp: 'http://127.0.0.1:8322/demo-secret-2026/mcp', public_mcp: 'https://dock.example.com/demo-secret-2026/mcp' };
     if (path.startsWith('/api/clash/switch')) { st.clash.current = body.node; return { ok: true, message: `已切换到 ${body.node}（演示）` }; }
     if (path.startsWith('/api/browse-folder')) return { ok: false, path: '' };
     return { ok: true, message: '演示模式：未真正执行' };
@@ -941,6 +941,7 @@ body.scrolled .top::before{opacity:1;border-bottom-color:var(--line)}
     setVal('wGuard', c.guard_mode || 'strict');
     setVal('wAutostart', String(!!b.autostart_enabled));
     AD.setTunnelMode(c.tunnel_mode || 'quick');
+    const wt = $('wTunToken'); if (wt) { wt.value = ''; wt.placeholder = c.has_tunnel_token ? '已配置，留空保持不变' : 'eyJhIjoi...'; }
     setVal('wTunName', c.tunnel_name || ''); setVal('wDomain', c.public_domain || '');
     setVal('wProto', c.tunnel_protocol || 'auto'); setVal('wClash', String(!!c.clash_enabled));
     AD.goStep(1);
@@ -1062,6 +1063,7 @@ body.scrolled .top::before{opacity:1;border-bottom-color:var(--line)}
     if (!S.revealed) { const res = await AD.post('/api/reveal-endpoints'); if (res.ok) { S.revealedEndpoints = res; S.revealed = true; } }
     else S.revealed = false;
     AD.renderEndpoints();
+    AD.renderSnippets();
   };
   async function copyText(text, okMsg) {
     try { await navigator.clipboard.writeText(text); AD.toast(okMsg, 'ok'); }
@@ -1086,8 +1088,9 @@ body.scrolled .top::before{opacity:1;border-bottom-color:var(--line)}
   };
   AD.renderSnippets = () => {
     const st = S.status, cfg = S.boot.config; const pubBase = st.tunnel.public_base;
-    const mp = pubBase ? `${pubBase.replace(/\/$/, '')}/${cfg.secret_masked}/mcp` : 'https://your-domain.com/<SECRET>/mcp';
-    const ml = cfg.mcp_local_url_masked || `http://127.0.0.1:${cfg.port}/<SECRET>/mcp`;
+    const rev = S.revealed && S.revealedEndpoints;
+    const mp = rev ? (S.revealedEndpoints.public_mcp || 'https://your-domain.com/<SECRET>/mcp') : (pubBase ? `${pubBase.replace(/\/$/, '')}/${cfg.secret_masked}/mcp` : 'https://your-domain.com/<SECRET>/mcp');
+    const ml = rev ? (S.revealedEndpoints.local_mcp || `http://127.0.0.1:${cfg.port}/<SECRET>/mcp`) : (cfg.mcp_local_url_masked || `http://127.0.0.1:${cfg.port}/<SECRET>/mcp`);
     $$('[data-snip]').forEach((el) => { el.textContent = AD.snippet(el.dataset.snip, (el.dataset.which || 'local') === 'public' ? mp : ml); });
   };
   AD.copySnippet = async (kind, which) => {
@@ -1126,7 +1129,11 @@ body.scrolled .top::before{opacity:1;border-bottom-color:var(--line)}
   AD.parseLog = (line) => {
     let time = '', src = '', msg = line;
     const m = line.match(/^(\S+\s+\d+\s+[\d:]{8})\s+\S+\s+([\w.-]+)(?:\[\d+\])?:\s*(.*)$/);
+    const mm = !m && line.match(/^\[(\w+)\]\s+\[([\d:]{8})\]\s*(.*)$/);
+    const ms = !m && !mm && line.match(/^\[([\d:]{8})\]\s*(.*)$/);
     if (m) { time = m[1].slice(-8); src = m[2]; msg = m[3]; }
+    else if (mm) { src = mm[1]; time = mm[2]; msg = mm[3]; }
+    else if (ms) { time = ms[1]; msg = ms[2]; }
     let tool = '', ok = null;
     if (msg.trim().startsWith('{')) {
       try { const j = JSON.parse(msg); if (j.tool) { tool = j.tool; ok = j.ok; msg = `${j.tool} ${j.ok === false ? '✗' : '✓'} ${j.duration_ms != null ? j.duration_ms + 'ms' : ''} · ${j.client || ''}`; } } catch (e) { /* keep raw */ }
@@ -1135,7 +1142,9 @@ body.scrolled .top::before{opacity:1;border-bottom-color:var(--line)}
     if (ok === false || /error|exception|traceback|failed|refused|\s5\d\d\s/i.test(msg)) level = 'err';
     else if (/warn|WRN|40[345]|retry|timeout|terminated/i.test(msg)) level = 'warn';
     else if (ok === true || /200 OK|202 Accepted|Registered|connected/i.test(msg)) level = 'ok';
-    if (src.startsWith('cloudflared')) src = 'tunnel'; else if (src.startsWith('python')) src = 'mcp';
+    if (src.startsWith('cloudflared')) src = 'tunnel';
+    else if (src.startsWith('python') || src === 'server') src = 'mcp';
+    else if (src.includes('watchdog')) src = 'wd';
     return { time, src, level, msg, tool };
   };
   AD.filteredLogs = () => { const kw = (val('logFilter') || '').trim().toLowerCase(); return kw ? S.rawLogs.filter((l) => l.toLowerCase().includes(kw)) : S.rawLogs; };
@@ -1266,7 +1275,7 @@ function buildPlats(on) {
   const g = AD.$('plats');
   const add = `<button class="sq add" onclick="go('connect')" style="animation-delay:${on.length * 60}ms"><span class="pl">${I('plus')}</span>接入新平台</button>`;
   if (!on.length) { g.innerHTML = `<div class="plat-empty">还没有 AI 平台连接过来。<br/>在 ChatGPT / Claude / Gemini / AWS Quick 中调用一次 AgentDock，它就会出现在这里。</div>${add}`; return; }
-  g.innerHTML = on.map((p, i) => `<button class="sq" data-id="${E(p.id)}" style="--pc:${p.color};--pbg:${p.bg};--pfg:${p.fg};animation-delay:${i * 60}ms" onclick="platDetail('${E(p.id)}')">
+  g.innerHTML = on.map((p, i) => `<button class="sq" data-id="${E(p.id)}" style="--pc:${p.color};--pbg:${p.bg};--pfg:${p.fg};animation-delay:${i * 60}ms" onclick="platDetail(this.dataset.id)">
       <div class="tp2"><span class="st"><span class="dot" data-f="dot"></span><span data-f="st">-</span></span><span class="vd">${E(p.vendor)}</span></div>
       <div class="lg"><span style="color:${LOGO_FG.includes(p.id) ? p.fg : p.color}">${AD.logo(p.id, 54)}</span></div>
       <div class="nm">${E(p.name)}</div>
@@ -1429,7 +1438,7 @@ AD.start({
   },
   onStatus(st, cfg) {
     const T = AD.totals(st); const lv = AD.levelOf(st); const cl = st.clash || {}; const t = st.tunnel; const conns = t.connections || [];
-    const SW = { green: '运行正常', yellow: '部分异常', red: '服务中断' };
+    const SW = { green: '运行正常', yellow: '部分异常', red: '服务中断', stopped: '已停止', setup: '等待配置' };
     AD.$('pillText').textContent = SW[st.overall] || '检测中';
     /* hero */
     AD.$('heroState').textContent = SW[st.overall] || '检测中…';
@@ -1437,7 +1446,7 @@ AD.start({
     AD.$('heroSub').innerHTML = [
       `<span><b>${T.seen}</b>个平台已连接${T.active ? `，<b>${T.active}</b>个正在使用` : ''}</span>`,
       t.public_latency_ms ? `<span>公网延迟<b>${Math.round(t.public_latency_ms)}</b>ms</span>` : '',
-      `<span>已运行<b>${AD.uptime(st.server.uptime_sec)}</b></span>`,
+      st.server.local_ok && st.server.uptime_sec != null ? `<span>已运行<b>${AD.uptime(st.server.uptime_sec)}</b></span>` : '',
       `<span>累计<b>${T.calls.toLocaleString()}</b>次调用</span>`].join('');
     const dot = (id, l) => { AD.$(id + 'dot').dataset.level = l; };
     dot('cAI', T.active ? 'green' : T.seen ? 'yellow' : 'gray'); AD.$('cAI').textContent = `${T.seen} 个`;
@@ -1477,7 +1486,8 @@ AD.start({
     AD.$('svDot').dataset.level = lv.server; AD.$('svState').textContent = st.server.local_ok ? '在线' : st.server.running ? '启动中' : '已停止';
     AD.$('svBackend').textContent = `${st.backend} 托管`;
     AD.$('svSub').textContent = `端口 ${st.server.port} · 看门狗${st.watchdog.running ? '守护中' : '未激活'} · ${cfg.no_confirm ? '免确认模式' : '分级确认'}`;
-    AD.$('svLat').innerHTML = N(st.server.latency_ms ?? '-', 'ms'); AD.$('svUp').textContent = AD.uptime(st.server.uptime_sec);
+    AD.$('svLat').innerHTML = st.server.local_ok && st.server.latency_ms != null ? N(st.server.latency_ms, 'ms') : '—';
+    AD.$('svUp').textContent = st.server.local_ok && st.server.uptime_sec != null ? AD.uptime(st.server.uptime_sec) : '—';
     AD.$('svMore').textContent = st.server.pid ? `PID ${st.server.pid}` : '-';
     const sd = `<div class="kv"><span>进程 PID</span><strong class="m">${E(st.server.pid || '-')}</strong></div><div class="kv"><span>本机探活</span><strong class="m">HTTP ${E(st.server.local_code || '-')}</strong></div><div class="kv"><span>看门狗</span><strong>${st.watchdog.running ? '守护中' : '未激活'}</strong></div><div class="kv"><span>cloudflared</span><strong>${st.cloudflared_installed ? '已安装' : '未安装'}</strong></div>`;
     if (AD.changed('sd', sd)) AD.$('svDetail').innerHTML = sd;
