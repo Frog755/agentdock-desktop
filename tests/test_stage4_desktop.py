@@ -44,6 +44,10 @@ class Stage4DesktopTests(unittest.TestCase):
         from unittest import mock
 
         with tempfile.TemporaryDirectory() as tmp:
+            desk = pathlib.Path(tmp) / "Desktop"
+            desk.mkdir()
+            fake_appimage = pathlib.Path(tmp) / "AgentDock-x86_64.AppImage"
+            fake_appimage.write_bytes(b"appimage")
             with mock.patch("pathlib.Path.home", return_value=pathlib.Path(tmp)):
                 p = install_linux_desktop_entry("/tmp/fake-python")
                 self.assertTrue(p.is_file())
@@ -52,6 +56,34 @@ class Stage4DesktopTests(unittest.TestCase):
                 self.assertIn("Exec=/tmp/fake-python -m agentdock_desktop", txt)
                 icon_path = pathlib.Path(tmp) / ".local/share/icons/hicolor/scalable/apps/agentdock.svg"
                 self.assertTrue(icon_path.is_file())
+                self.assertTrue((desk / "AgentDock.desktop").is_file())
+
+                with mock.patch.object(sys, "frozen", True, create=True), \
+                     mock.patch.dict(os.environ, {"APPIMAGE": str(fake_appimage), "APPDIR": ""}):
+                    p_ai = install_linux_desktop_entry(None)
+                    txt_ai = p_ai.read_text(encoding="utf-8")
+                    self.assertIn(f'Exec="{fake_appimage}"', txt_ai)
+
+    def test_windows_shortcut_command_generation_mocked(self):
+        from unittest import mock
+        from agentdock_desktop import platform_compat
+
+        with tempfile.TemporaryDirectory() as tmp:
+            desk = pathlib.Path(tmp) / "Desktop"
+            desk.mkdir()
+            appdata = pathlib.Path(tmp) / "AppData"
+            appdata.mkdir()
+            fake_run = mock.Mock(return_value=mock.Mock(returncode=0, stdout="", stderr=""))
+            with mock.patch.object(platform_compat, "IS_WINDOWS", True), \
+                 mock.patch.dict(os.environ, {"USERPROFILE": tmp, "APPDATA": str(appdata)}), \
+                 mock.patch("subprocess.run", fake_run):
+                ok, _msg, created = platform_compat.install_windows_shortcuts(target_exe="C:\\Apps\\AgentDock.exe")
+                self.assertTrue(ok)
+                self.assertEqual(len(created), 2)
+                self.assertIn("AgentDock.lnk", created[0])
+                cmd_str = " ".join(fake_run.call_args[0][0])
+                self.assertIn("CreateShortcut", cmd_str)
+                self.assertIn("AgentDock.lnk", cmd_str)
 
     def test_live_control_plane_http_and_single_instance_probe(self):
         port = _find_free_port(28622)

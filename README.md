@@ -101,29 +101,33 @@ AgentDock 专为 **网页端 AI** 赋予本机文件、终端与记忆操作能�
 7. 完成后向我汇报：安装路径、测试结果，并提示我打开 http://127.0.0.1:18322/ 完成 4 步初次配置向导。
 ```
 
-### 方式 B：直接下载 GitHub Release 预编译包部署（免配置 Python 环境）
+### 方式 B：直接下载 GitHub Release 安装包部署（免配置 Python 环境）
 
 ```text
-请帮我从 GitHub Releases 自动下载并部署最新版 AgentDock Desktop 预编译包：
-1. 查询仓库 Frog755/agentdock-desktop 的最新 Release（优先使用 `gh release` 或 GitHub Releases API）：
-   - Windows 下载 `AgentDock-windows-x64.zip`
-   - Linux x86_64 下载 `AgentDock-linux-x86_64.tar.gz`
-2. 解压到用户本地应用目录（例如 Windows 的 `%LOCALAPPDATA%\AgentDock`，Linux 的 `~/.local/share/agentdock-app`）。
-3. 后台启动解压后的 `AgentDock` / `AgentDock.exe`，等待本地控制面 `http://127.0.0.1:18322/api/health` 返回 200。
-4. 告诉我解压路径、进程启动状态，以及直接在浏览器打开 http://127.0.0.1:18322/ 进行初始化向导。
+请帮我从 GitHub Releases 自动下载并部署最新版 AgentDock Desktop：
+1. 查询仓库 Frog755/agentdock-desktop 的最新 Release：
+   - Windows 推荐下载安装程序 `AgentDock-Setup-x64.exe`（或便携包 `AgentDock-windows-x64.zip`）
+   - Linux x86_64 推荐下载 `AgentDock-x86_64.AppImage`（或便携包 `AgentDock-linux-x86_64.tar.gz`）
+2. 安装/解压到用户本地应用目录（例如 Windows 的 `%LOCALAPPDATA%\Programs\AgentDock`，Linux 的 `~/.local/bin/AgentDock-x86_64.AppImage`），确保创建桌面图标。
+3. 后台启动 `AgentDock` / `AgentDock.exe`，等待本地控制面 `http://127.0.0.1:18322/api/health` 返回 200。
+4. 告诉我安装路径、进程启动状态，以及直接在浏览器打开 http://127.0.0.1:18322/ 进行初始化向导。
 ```
 
 ---
 
 ## 快速开始
 
-### 方式一：下载预编译 Release 包
+### 方式一：下载安装包 / 便携包（推荐）
 
-前往 [Releases 页面](https://github.com/Frog755/agentdock-desktop/releases) 下载对应平台压缩包并解压运行：
+前往 [Releases 页面](https://github.com/Frog755/agentdock-desktop/releases) 下载对应平台安装文件：
 
-- **Windows (x64)**：`AgentDock-windows-x64.zip` → 解压后双击 `AgentDock.exe`
-  > 首次运行未签名的打包程序时，若 Windows SmartScreen 弹出提示，点击「更多信息 → 仍要运行」即可。
-- **Linux (x86_64)**：`AgentDock-linux-x86_64.tar.gz` → 解压后运行 `./AgentDock/AgentDock`
+- **Windows (x64)**：
+  - **安装程序（推荐）**：下载 `AgentDock-Setup-x64.exe` → 双击完成安装（无需管理员权限，自动创建**桌面图标**与开始菜单快捷方式，并支持后续 Web 一键更新）。
+  - **便携压缩包**：下载 `AgentDock-windows-x64.zip` → 解压后双击 `AgentDock.exe`（首次启动会自动在桌面生成快捷方式）。
+  > 首次运行未签名的程序时，若 Windows SmartScreen 弹出提示，点击「更多信息 → 仍要运行」即可。
+- **Linux (x86_64)**：
+  - **AppImage（推荐）**：下载 `AgentDock-x86_64.AppImage` → `chmod +x AgentDock-x86_64.AppImage && ./AgentDock-x86_64.AppImage`（首次运行自动注册桌面快捷方式，并支持 Web 一键整包升级）。
+  - **便携压缩包**：下载 `AgentDock-linux-x86_64.tar.gz` → 解压后运行 `./AgentDock/AgentDock`（或运行 `--install-desktop` 注册桌面图标）。
 
 ### 方式二：源码运行
 
@@ -149,7 +153,7 @@ python -m venv .venv
 |---|---|
 | `--no-open` | 仅后台启动服务与系统托盘，不自动弹出浏览器窗口 |
 | `--no-tray` | 无头模式运行（仅启动 `127.0.0.1:18322` Web 控制台与托管进程） |
-| `--install-desktop` | Linux 专用：将 `AgentDock` 图标与启动器注册到 `~/.local/share/applications/` |
+| `--install-desktop` | 自动创建桌面与应用菜单快捷方式（Windows 与 Linux 通用） |
 
 ---
 

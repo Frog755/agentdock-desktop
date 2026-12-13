@@ -278,6 +278,85 @@ def _default_launch_cmd(extra_args: str = "") -> str:
     return f'"{sys.executable}" -m agentdock_desktop{suffix}'
 
 
+def install_windows_shortcuts(
+    target_exe: Optional[str] = None,
+    create_desktop: bool = True,
+    create_start_menu: bool = True,
+) -> tuple[bool, str, list[str]]:
+    """Create Desktop and Start Menu .lnk shortcuts on Windows via WScript.Shell."""
+    if not IS_WINDOWS:
+        return False, "Windows shortcuts are only supported on Windows", []
+
+    frozen = bool(getattr(sys, "frozen", False))
+    exe = target_exe or sys.executable
+    if frozen:
+        target_path = exe
+        args = ""
+        work_dir = str(pathlib.Path(exe).resolve().parent)
+        icon_loc = f"{exe},0"
+    else:
+        pyw = pathlib.Path(exe).with_name("pythonw.exe")
+        target_path = str(pyw) if pyw.is_file() else exe
+        args = "-m agentdock_desktop"
+        work_dir = str(repo_root())
+        ico_file = pathlib.Path(__file__).resolve().parent / "assets" / "agentdock.ico"
+        icon_loc = str(ico_file) if ico_file.is_file() else f"{target_path},0"
+
+    created: list[str] = []
+    targets: list[pathlib.Path] = []
+    if create_desktop:
+        desktop_dir = pathlib.Path(os.environ.get("USERPROFILE", str(pathlib.Path.home()))) / "Desktop"
+        if desktop_dir.is_dir():
+            targets.append(desktop_dir / "AgentDock.lnk")
+    if create_start_menu:
+        appdata = os.environ.get("APPDATA", "")
+        if appdata:
+            sm_dir = pathlib.Path(appdata) / "Microsoft" / "Windows" / "Start Menu" / "Programs"
+            sm_dir.mkdir(parents=True, exist_ok=True)
+            targets.append(sm_dir / "AgentDock.lnk")
+
+    if not targets:
+        return False, "未找到桌面或开始菜单目录", []
+
+    def _ps_esc(val: str) -> str:
+        return val.replace("'", "''")
+
+    ps_lines = ["$ws = New-Object -ComObject WScript.Shell"]
+    for lnk in targets:
+        ps_lines.extend([
+            f"$s = $ws.CreateShortcut('{_ps_esc(str(lnk))}')",
+            f"$s.TargetPath = '{_ps_esc(target_path)}'",
+            f"$s.Arguments = '{_ps_esc(args)}'",
+            f"$s.WorkingDirectory = '{_ps_esc(work_dir)}'",
+            f"$s.IconLocation = '{_ps_esc(icon_loc)}'",
+            "$s.Description = 'AgentDock MCP Control Center'",
+            "$s.Save()",
+        ])
+        created.append(str(lnk))
+
+    pwsh = shutil.which("pwsh") or shutil.which("powershell.exe") or "powershell.exe"
+    try:
+        r = subprocess.run(
+            [pwsh, "-NoProfile", "-Command", "; ".join(ps_lines)],
+            capture_output=True,
+            text=True,
+            timeout=15.0,
+            **subprocess_kwargs(),
+        )
+        if r.returncode != 0:
+            return False, (r.stderr or r.stdout or "PowerShell shortcut creation failed").strip(), []
+        return True, f"已创建快捷方式: {', '.join(created)}", created
+    except Exception as exc:
+        return False, f"创建快捷方式失败: {exc}", []
+
+
+def has_windows_desktop_shortcut() -> bool:
+    if not IS_WINDOWS:
+        return False
+    desktop_dir = pathlib.Path(os.environ.get("USERPROFILE", str(pathlib.Path.home()))) / "Desktop"
+    return (desktop_dir / "AgentDock.lnk").is_file()
+
+
 def set_autostart(enabled: bool, exec_command: Optional[str] = None) -> tuple[bool, str]:
     """Enable or disable desktop login autostart across Windows and Linux."""
     if IS_WINDOWS:

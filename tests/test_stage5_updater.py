@@ -430,6 +430,27 @@ class Stage5UpdaterTests(unittest.TestCase):
             srv.shutdown()
             srv.server_close()
 
+    def test_appimage_mode_assets_and_changelog_section(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            img = pathlib.Path(tmp) / "AgentDock-x86_64.AppImage"
+            img.write_bytes(b"ELF-fake")
+            with mock.patch("agentdock_desktop.updater.IS_LINUX", True):
+                info = detect_install_mode(appimage_path=str(img))
+                self.assertEqual(info["mode"], "appimage")
+                self.assertTrue(info["can_auto_update"])
+                self.assertEqual(
+                    expected_asset_name(os_name="linux", machine="x86_64", install_mode="appimage"),
+                    "AgentDock-x86_64.AppImage",
+                )
+
+        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        self.assertIn("## v3.0.0-alpha.6", changelog)
+        self.assertIn("AgentDock-Setup-x64.exe", changelog)
+        self.assertIn("AgentDock-x86_64.AppImage", changelog)
+        self.assertTrue((ROOT / "agentdock_desktop" / "assets" / "agentdock.ico").is_file())
+        self.assertTrue((ROOT / "agentdock_desktop" / "assets" / "agentdock.png").is_file())
+        self.assertTrue((ROOT / "packaging" / "windows" / "agentdock.iss").is_file())
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -31,6 +31,7 @@ from .platform_compat import (
     IS_WINDOWS,
     find_cloudflared,
     get_default_workspace,
+    install_windows_shortcuts,
     is_autostart_enabled,
     set_autostart,
 )
@@ -419,6 +420,21 @@ def create_control_app(
     async def api_update_status(_request: Request) -> JSONResponse:
         return JSONResponse({"ok": True, **upd.get_status()})
 
+    async def api_desktop_shortcut(_request: Request) -> JSONResponse:
+        def _create() -> tuple[bool, str]:
+            if IS_WINDOWS:
+                ok, msg, _ = install_windows_shortcuts()
+                return ok, msg
+            if IS_LINUX:
+                from .app import install_linux_desktop_entry
+
+                p = install_linux_desktop_entry(create_desktop=True)
+                return True, f"已创建桌面与应用菜单图标: {p}"
+            return False, "当前操作系统暂不支持自动创建桌面快捷方式"
+
+        ok, msg = await asyncio.to_thread(_create)
+        return JSONResponse({"ok": ok, "message": msg}, status_code=200 if ok else 400)
+
     routes = [
         Route("/", index, methods=["GET"]),
         Route("/api/health", api_health, methods=["GET"]),
@@ -437,6 +453,7 @@ def create_control_app(
         Route("/api/update/check", api_update_check, methods=["GET"]),
         Route("/api/update/apply", api_update_apply, methods=["POST"]),
         Route("/api/update/status", api_update_status, methods=["GET"]),
+        Route("/api/desktop-shortcut", api_desktop_shortcut, methods=["POST"]),
     ]
     return Starlette(
         routes=routes,

@@ -1329,7 +1329,7 @@ function renderSettings(st, cfg) {
     { k: 'workspace', ic: 'folder', t: '工作区', main: cfg.workspace, mm: 1, sub: '默认工作目录（相对路径基准）',
       rows: [['允许根目录', (cfg.roots || []).join(' · ') || '不限制', 1], ['单次读取上限', `${(cfg.max_chars || 0).toLocaleString()} 字符`]] },
     { k: 'system', ic: 'cpu', t: '系统', main: `${st.backend} 托管`, sub: `${(boot.os || '').toUpperCase()} · 运行方式`,
-      rows: [['MCP 端口', cfg.port, 1], ['控制台端口', cfg.ctrl_port, 1], ['开机自启', tgHtml(boot.autostart_enabled, '已开启', '未开启'), 0, 1]] },
+      rows: [['MCP 端口', cfg.port, 1], ['控制台端口', cfg.ctrl_port, 1], ['开机自启', tgHtml(boot.autostart_enabled, '已开启', '未开启'), 0, 1], ['桌面图标', `<button class="btn line sm" style="padding:4px 10px;font-size:11.5px" onclick="createDesktopShortcut()">创建桌面快捷方式</button>`, 0, 1]] },
   ];
   const card = (g) => `<div class="box s6 sg"><div class="bh"><h4><span class="ic">${I(g.ic)}</span>${g.t}</h4><button class="btn ghost sm" onclick="openEdit('${g.k}')">${I('edit')}编辑</button></div>
     <div class="main"><b class="${g.mm ? 'm' : ''}" title="${E(g.main)}">${E(g.main)}</b><span>${E(g.sub)}</span></div>
@@ -1462,6 +1462,10 @@ async function saveEdit(restart) {
 }
 
 /* ---------- updates ---------- */
+async function createDesktopShortcut() {
+  const res = await AD.post('/api/desktop-shortcut', {});
+  AD.toast(res.ok ? `✅ ${res.message || '已创建桌面快捷方式'}` : `❌ ${res.message || res.error || '创建失败'}`, res.ok ? 'ok' : 'err');
+}
 function paintUpdateBadge(info) {
   const b = AD.$('updBadge'); if (!b) return;
   if (info && info.ok && info.has_update) {

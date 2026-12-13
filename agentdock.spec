@@ -2,6 +2,9 @@
 """PyInstaller spec for building AgentDock Desktop on Windows & Linux."""
 
 from PyInstaller.utils.hooks import collect_submodules
+import sys
+
+_ICON = "agentdock_desktop/assets/agentdock.ico" if sys.platform == "win32" else None
 
 hidden = (
     collect_submodules("uvicorn")
@@ -27,6 +30,7 @@ a = Analysis(
     binaries=[],
     datas=[
         ("agentdock_desktop/ui/index.html", "agentdock_desktop/ui"),
+        ("agentdock_desktop/assets", "agentdock_desktop/assets"),
         ("scripts", "scripts"),
     ],
     hiddenimports=hidden,
@@ -49,6 +53,7 @@ exe = EXE(
     strip=False,
     upx=True,
     console=False,
+    icon=_ICON,
 )
 coll = COLLECT(
     exe,

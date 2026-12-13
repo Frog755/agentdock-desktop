@@ -17,7 +17,15 @@ import urllib.request
 import uvicorn
 
 from .config import load_config
-from .platform_compat import IS_LINUX, is_autostart_enabled, repo_root, set_autostart
+from .platform_compat import (
+    IS_LINUX,
+    IS_WINDOWS,
+    get_data_dir,
+    install_windows_shortcuts,
+    is_autostart_enabled,
+    repo_root,
+    set_autostart,
+)
 from .supervisor import AgentDockSupervisor, _find_free_port, is_port_in_use
 from .tray import TrayController, detect_tray_backend, open_dashboard_window, send_desktop_notification
 from .updater import UpdateManager
@@ -38,19 +46,50 @@ _SVG_ICON = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
 """
 
 
-def install_linux_desktop_entry(python_exe: str | None = None) -> pathlib.Path:
-    """Install AgentDock Desktop launcher icon into ~/.local/share/applications/ on Linux."""
+def install_linux_desktop_entry(
+    python_exe: str | None = None,
+    create_desktop: bool = True,
+) -> pathlib.Path:
+    """Install AgentDock Desktop launcher icon into ~/.local/share/applications/ (and ~/Desktop if present) on Linux."""
     apps_dir = pathlib.Path.home() / ".local" / "share" / "applications"
     icons_dir = pathlib.Path.home() / ".local" / "share" / "icons" / "hicolor" / "scalable" / "apps"
+    png_dir = pathlib.Path.home() / ".local" / "share" / "icons" / "hicolor" / "256x256" / "apps"
     apps_dir.mkdir(parents=True, exist_ok=True)
     icons_dir.mkdir(parents=True, exist_ok=True)
+    png_dir.mkdir(parents=True, exist_ok=True)
+
+    assets_dir = pathlib.Path(__file__).resolve().parent / "assets"
+    svg_src = assets_dir / "agentdock.svg"
+    png_src = assets_dir / "agentdock.png"
 
     icon_path = icons_dir / "agentdock.svg"
-    icon_path.write_text(_SVG_ICON, encoding="utf-8")
+    icon_path.write_text(svg_src.read_text(encoding="utf-8") if svg_src.is_file() else _SVG_ICON, encoding="utf-8")
+    if png_src.is_file():
+        (png_dir / "agentdock.png").write_bytes(png_src.read_bytes())
 
-    py = python_exe or sys.executable
-    exec_line = f"{py}" if (python_exe is None and getattr(sys, "frozen", False)) else f"{py} -m agentdock_desktop"
-    root = repo_root()
+    appimage = os.environ.get("APPIMAGE", "").strip()
+    appdir = os.environ.get("APPDIR", "").strip()
+    is_own_appimage = False
+    if python_exe is None and getattr(sys, "frozen", False) and appimage and pathlib.Path(appimage).is_file():
+        if not appdir:
+            is_own_appimage = True
+        else:
+            try:
+                is_own_appimage = pathlib.Path(sys.executable).resolve().is_relative_to(pathlib.Path(appdir).resolve())
+            except Exception:
+                is_own_appimage = False
+
+    if is_own_appimage:
+        exec_line = f'"{appimage}"'
+        work_path = str(pathlib.Path(appimage).resolve().parent)
+    elif python_exe is None and getattr(sys, "frozen", False):
+        exec_line = f'"{sys.executable}"'
+        work_path = str(pathlib.Path(sys.executable).resolve().parent)
+    else:
+        py = python_exe or sys.executable
+        exec_line = f'"{py}" -m agentdock_desktop' if " " in py else f"{py} -m agentdock_desktop"
+        work_path = str(repo_root())
+
     desktop_file = apps_dir / "agentdock-desktop.desktop"
     content = (
         "[Desktop Entry]\n"
@@ -59,7 +98,7 @@ def install_linux_desktop_entry(python_exe: str | None = None) -> pathlib.Path:
         "Name=AgentDock\n"
         "GenericName=AgentDock MCP Control Center\n"
         "Comment=Manage AgentDock MCP Server, Cloudflare Tunnel & Watchdog\n"
-        f"Path={root}\n"
+        f"Path={work_path}\n"
         f"Exec={exec_line}\n"
         f"Icon={icon_path}\n"
         "Terminal=false\n"
@@ -68,7 +107,44 @@ def install_linux_desktop_entry(python_exe: str | None = None) -> pathlib.Path:
     )
     desktop_file.write_text(content, encoding="utf-8")
     os.chmod(desktop_file, 0o755)
+
+    if create_desktop:
+        user_desktop = pathlib.Path.home() / "Desktop"
+        if user_desktop.is_dir():
+            desk_copy = user_desktop / "AgentDock.desktop"
+            desk_copy.write_text(content, encoding="utf-8")
+            os.chmod(desk_copy, 0o755)
+
     return desktop_file
+
+
+def install_desktop_shortcut() -> tuple[bool, str]:
+    """Create Desktop & App Menu/Start Menu shortcuts on the current OS."""
+    if IS_WINDOWS:
+        ok, msg, _ = install_windows_shortcuts()
+        return ok, msg
+    if IS_LINUX:
+        try:
+            p = install_linux_desktop_entry(create_desktop=True)
+            return True, f"已安装应用菜单与桌面快捷方式: {p}"
+        except Exception as exc:
+            return False, f"创建桌面图标失败: {exc}"
+    return False, "当前操作系统暂不支持自动创建桌面快捷方式"
+
+
+def _ensure_first_run_desktop_shortcut() -> None:
+    """Create desktop shortcut once on first launch of packaged/AppImage builds."""
+    if not getattr(sys, "frozen", False):
+        return
+    try:
+        marker = get_data_dir() / ".desktop_shortcut_done"
+        if marker.is_file():
+            return
+        ok, _ = install_desktop_shortcut()
+        if ok:
+            marker.write_text("1", encoding="utf-8")
+    except Exception:
+        pass
 
 
 def _probe_existing_control_plane(port: int) -> bool:
@@ -109,12 +185,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.install_desktop:
-        if not IS_LINUX:
-            print("Desktop .desktop registration is Linux-only.")
-            return 0
-        p = install_linux_desktop_entry()
-        print(f"Installed desktop entry: {p}")
-        return 0
+        ok, msg = install_desktop_shortcut()
+        print(msg)
+        return 0 if ok else 1
+
+    _ensure_first_run_desktop_shortcut()
 
     cfg = load_config()
     ctrl_port = cfg.ctrl_port or 18322

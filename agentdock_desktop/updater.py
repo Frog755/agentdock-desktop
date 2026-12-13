@@ -113,11 +113,17 @@ def build_download_url(url: str, mirror: str = "") -> str:
     return f"{m}{url}"
 
 
-def expected_asset_name(os_name: Optional[str] = None, machine: Optional[str] = None) -> str:
-    """Return expected GitHub Release archive name for current OS/architecture."""
+def expected_asset_name(
+    os_name: Optional[str] = None,
+    machine: Optional[str] = None,
+    install_mode: str = "",
+) -> str:
+    """Return expected GitHub Release archive/binary name for current OS/architecture/mode."""
     plat = os_name or sys.platform
     arch = (machine or platform.machine()).lower()
     is_x64 = arch in ("x86_64", "amd64")
+    if install_mode == "appimage" and plat.startswith("linux") and is_x64:
+        return "AgentDock-x86_64.AppImage"
     if plat == "win32" and is_x64:
         return "AgentDock-windows-x64.zip"
     if plat.startswith("linux") and is_x64:
@@ -137,9 +143,44 @@ def _dir_is_writable(path: pathlib.Path) -> bool:
         return False
 
 
-def detect_install_mode(root: Optional[pathlib.Path] = None, frozen: Optional[bool] = None) -> dict[str, Any]:
-    """Detect how AgentDock Desktop is running: 'frozen' | 'git' | 'wheel'."""
+def detect_install_mode(
+    root: Optional[pathlib.Path] = None,
+    frozen: Optional[bool] = None,
+    appimage_path: Optional[str] = None,
+) -> dict[str, Any]:
+    """Detect how AgentDock Desktop is running: 'appimage' | 'frozen' | 'git' | 'wheel'."""
     is_frozen = bool(getattr(sys, "frozen", False)) if frozen is None else frozen
+    if appimage_path is not None:
+        appimage = appimage_path.strip()
+    elif is_frozen:
+        appimage = os.environ.get("APPIMAGE", "").strip()
+        appdir = os.environ.get("APPDIR", "").strip()
+        if appimage and appdir:
+            try:
+                if not pathlib.Path(sys.executable).resolve().is_relative_to(pathlib.Path(appdir).resolve()):
+                    appimage = ""
+            except Exception:
+                appimage = ""
+    else:
+        appimage = ""
+
+    if IS_LINUX and appimage and pathlib.Path(appimage).is_file():
+        img_file = pathlib.Path(appimage).resolve()
+        asset = expected_asset_name(install_mode="appimage")
+        writable = _dir_is_writable(img_file.parent)
+        reason = ""
+        if not asset:
+            reason = f"当前平台架构（{sys.platform}/{platform.machine()}）暂无 AppImage 构建"
+        elif not writable:
+            reason = f"AppImage 所在目录无写入权限（{img_file.parent}），请移至用户目录后重试"
+        return {
+            "mode": "appimage",
+            "label": "Linux AppImage",
+            "root": str(img_file),
+            "writable": writable,
+            "can_auto_update": bool(asset and writable),
+            "reason": reason,
+        }
     if is_frozen:
         install_dir = pathlib.Path(sys.executable).resolve().parent
         asset = expected_asset_name()
@@ -287,6 +328,7 @@ def select_target_release(
     releases: list[dict[str, Any]],
     current_version: str = __version__,
     include_prerelease: bool = True,
+    install_mode: str = "",
 ) -> Optional[dict[str, Any]]:
     """Pick newest eligible GitHub release from API payload."""
     candidates: list[dict[str, Any]] = []
@@ -309,7 +351,7 @@ def select_target_release(
     best = candidates[0]
     tag = str(best.get("tag_name") or "").strip()
     assets = best.get("assets") or []
-    wanted_asset = expected_asset_name()
+    wanted_asset = expected_asset_name(install_mode=install_mode)
 
     matched_asset: Optional[dict[str, Any]] = None
     checksum_asset: Optional[dict[str, Any]] = None
@@ -423,7 +465,22 @@ def _spawn_helper_and_exit(
 
     script_path = helper_dir / "apply_update.sh"
     quoted_cmd = " ".join(shlex.quote(c) for c in exe_cmd)
-    if mode == "frozen" and install_dir and payload_dir and backup_dir:
+    if mode == "appimage" and install_dir and payload_dir and backup_dir:
+        # install_dir holds target .AppImage path, payload_dir holds staged .AppImage path
+        work_dir = str(install_dir.parent)
+        swap_block = (
+            f"TARGET={shlex.quote(str(install_dir))}\n"
+            f"NEW_IMG={shlex.quote(str(payload_dir))}\n"
+            f"BAK={shlex.quote(str(backup_dir))}\n"
+            "cp -f \"$TARGET\" \"$BAK\" 2>/dev/null || true\n"
+            "if ! cp -f \"$NEW_IMG\" \"$TARGET\"; then\n"
+            "  cp -f \"$BAK\" \"$TARGET\" 2>/dev/null || true\n"
+            "  exit 1\n"
+            "fi\n"
+            "chmod +x \"$TARGET\" 2>/dev/null || true\n"
+        )
+        quoted_cmd = " ".join(shlex.quote(c) for c in [str(install_dir), *args])
+    elif mode == "frozen" and install_dir and payload_dir and backup_dir:
         work_dir = str(install_dir)
         swap_block = (
             f"INST={shlex.quote(str(install_dir))}\n"
@@ -628,6 +685,8 @@ class UpdateManager:
                             rel["prerelease"] = bool(manifest.get("prerelease", rel["prerelease"]))
                             if manifest.get("published_at"):
                                 rel["published_at"] = str(manifest["published_at"])
+                            if manifest.get("body"):
+                                rel["body"] = str(manifest["body"])
                             got_manifest = True
                     except Exception:
                         pass
@@ -728,6 +787,7 @@ class UpdateManager:
             releases,
             current_version=__version__,
             include_prerelease=use_pre,
+            install_mode=mode_info["mode"],
         )
         if selected is None:
             result = {
@@ -759,9 +819,10 @@ class UpdateManager:
         matched_asset = selected.get("matched_asset")
         can_auto = bool(mode_info["can_auto_update"])
         reason = mode_info["reason"]
-        if mode_info["mode"] == "frozen" and can_auto and not matched_asset:
+        if mode_info["mode"] in ("frozen", "appimage") and can_auto and not matched_asset:
             can_auto = False
-            reason = f"该 Release 暂未包含当前系统安装包（{expected_asset_name() or sys.platform}，若刚发版可能仍在构建中）"
+            wanted = expected_asset_name(install_mode=mode_info["mode"]) or sys.platform
+            reason = f"该 Release 暂未包含当前系统安装包（{wanted}，若刚发版可能仍在构建中）"
 
         result = {
             "ok": True,
@@ -847,7 +908,9 @@ class UpdateManager:
             tag = info["latest_tag"]
             self._set_status(target_version=tag)
 
-            if mode == "frozen":
+            if mode == "appimage":
+                self._update_appimage(info, mirror_prefix, dry_run=dry_run)
+            elif mode == "frozen":
                 self._update_frozen(info, mirror_prefix, dry_run=dry_run)
             elif mode == "git":
                 self._update_git(tag, dry_run=dry_run)
@@ -909,6 +972,53 @@ class UpdateManager:
 
         self.supervisor.stop_all()
         _spawn_helper_and_exit("frozen", install_dir=install_dir, payload_dir=payload_dir, backup_dir=backup_dir)
+        self._trigger_exit()
+
+    def _update_appimage(self, info: dict[str, Any], mirror_prefix: str, dry_run: bool = False) -> None:
+        tag = info["latest_tag"]
+        asset_name = info["asset_name"]
+        asset_url = build_download_url(info["asset_url"], mirror_prefix)
+        checksum_url = build_download_url(info["checksum_url"], mirror_prefix) if info.get("checksum_url") else ""
+
+        safe_tag = re.sub(r"[^A-Za-z0-9._-]+", "_", tag)
+        stage_root = get_data_dir() / "updates" / safe_tag
+        if stage_root.exists():
+            shutil.rmtree(stage_root, ignore_errors=True)
+        stage_root.mkdir(parents=True, exist_ok=True)
+        new_img = stage_root / asset_name
+
+        self._set_status(state="downloading", progress=10, message=f"正在下载 {asset_name}...")
+        self._download_file(asset_url, new_img)
+
+        if checksum_url:
+            self._set_status(state="verifying", progress=96, message="正在校验 SHA256 完整性...")
+            sums_path = stage_root / "SHA256SUMS.txt"
+            self._download_file(checksum_url, sums_path, timeout=30.0)
+            sums = parse_sha256sums(sums_path.read_text(encoding="utf-8", errors="replace"))
+            expected = sums.get(asset_name)
+            if not expected:
+                raise RuntimeError(f"SHA256SUMS.txt 中未找到 {asset_name} 的校验值")
+            if not verify_file_sha256(new_img, expected):
+                raise RuntimeError("SHA256 校验失败，已中止更新")
+
+        if new_img.stat().st_size < 1024:
+            raise RuntimeError("下载的 AppImage 文件异常过小")
+        os.chmod(new_img, 0o755)
+
+        target_img = pathlib.Path(info["install_root"])
+        backup_img = get_data_dir() / "updates" / f"backup-{safe_tag}.AppImage"
+        self._set_status(
+            state="restarting",
+            progress=99,
+            restart_required=True,
+            message=f"已就绪（{tag}），正在替换 AppImage 并重启...",
+        )
+        if dry_run:
+            self._set_status(state="done", progress=100, message=f"模拟 AppImage 更新就绪: {new_img}")
+            return
+
+        self.supervisor.stop_all()
+        _spawn_helper_and_exit("appimage", install_dir=target_img, payload_dir=new_img, backup_dir=backup_img)
         self._trigger_exit()
 
     def _update_git(self, tag: str, dry_run: bool = False) -> None:

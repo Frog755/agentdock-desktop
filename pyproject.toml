@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agentdock-desktop"
-version = "3.0.0a5"
+version = "3.0.0a6"
 description = "Cross-platform visual desktop control center and MCP bridge for Windows & Linux"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -36,5 +36,5 @@ agentdock_desktop = "agentdock_desktop"
 "agentdock_desktop._server" = "scripts"
 
 [tool.setuptools.package-data]
-agentdock_desktop = ["ui/*.html"]
+agentdock_desktop = ["ui/*.html", "assets/*"]
 "agentdock_desktop._server" = ["*.py", "*.bash", "shim_bin/*"]
