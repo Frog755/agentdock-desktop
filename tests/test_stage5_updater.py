@@ -444,6 +444,7 @@ class Stage5UpdaterTests(unittest.TestCase):
                 )
 
         changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        self.assertIn("## v3.0.0", changelog)
         self.assertIn("## v3.0.0-alpha.6", changelog)
         self.assertIn("AgentDock-Setup-x64.exe", changelog)
         self.assertIn("AgentDock-x86_64.AppImage", changelog)

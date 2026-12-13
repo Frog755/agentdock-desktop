@@ -1,5 +1,22 @@
 # AgentDock Desktop 更新日志
 
+## v3.0.0
+
+### 🎉 AgentDock Desktop 3.0 正式版发布
+AgentDock Desktop 专为 **ChatGPT / Claude / Gemini / AWS Quick** 等网页端 AI 提供安全受控的本地工作区、终端执行、记忆引擎与公网隧道控制中心。
+
+### ✨ 核心亮点
+- **开箱即用桌面安装包与品牌图标**：
+  - **Windows 安装程序 (`AgentDock-Setup-x64.exe`)**：标准图形化安装向导（免管理员权限，无 UAC 弹窗），自动创建**桌面图标**与开始菜单快捷方式，自带卸载程序并兼容在线热更新；同时提供 `AgentDock-windows-x64.zip` 便携版。
+  - **Linux AppImage (`AgentDock-x86_64.AppImage`)**：单文件即可运行，自动注册桌面快捷方式并支持 Web 一键整包升级；同时提供 `AgentDock-linux-x86_64.tar.gz` 便携版。
+- **Web 控制端一键在线更新（免登录零限流）**：
+  - 支持静态清单 `latest.json` 与 `releases.atom` 免登录零限流检测，提供「正式版 / 包含测试版」双通道、可选 GitHub 下载加速镜像与 `SHA256SUMS.txt` 校验，支持预编译包、AppImage、Git 源码与 pip 四种部署形态自动更新重启。
+- **聚焦网页端 AI 自定义连接器**：
+  - 完善 **ChatGPT**、**Claude**、**Gemini 网页版 (`gemini.google.com`)** 与 **AWS Quick** 自定义连接器分步指南；MCP 默认服务名称标准化为 `AgentDock`。
+- **桌面快捷方式一键补建**：打包版首次启动自动生成桌面快捷方式，也可在控制台「配置 → 系统」随时一键重建。
+
+---
+
 ## v3.0.0-alpha.6
 
 ### ✨ 新增与产品化升级
