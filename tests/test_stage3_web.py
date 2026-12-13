@@ -26,17 +26,59 @@ class Stage3WebApiTests(unittest.TestCase):
         app = create_control_app(sup)
         client = TestClient(app)
 
-        # Foreign Host rejected
+        # Foreign Host rejected, IPv6 [::1] Host allowed
         r1 = client.get("/api/bootstrap", headers={"Host": "evil.example.com"})
         self.assertEqual(r1.status_code, 403)
+        r_v6 = client.get("/api/health", headers={"Host": "[::1]:18322"})
+        self.assertEqual(r_v6.status_code, 200)
 
-        # Foreign Origin on POST rejected
-        r2 = client.post(
+        boot = client.get("/api/bootstrap").json()
+        csrf = boot["csrf_token"]
+        self.assertTrue(csrf)
+
+        # Foreign Origin and prefix-bypass Origins rejected even with valid CSRF token
+        for bad_origin in (
+            "https://evil.com",
+            "http://127.0.0.1.evil.example",
+            "http://localhost.evil.example",
+            "http://127.0.0.1:9999",
+            "null",
+        ):
+            r_bad = client.post(
+                "/api/secret/generate",
+                json={"length": 24},
+                headers={"Host": "127.0.0.1:18322", "Origin": bad_origin, "X-AgentDock-CSRF": csrf},
+            )
+            self.assertEqual(r_bad.status_code, 403, msg=f"expected 403 for Origin={bad_origin!r}")
+
+        # Browser Origin without CSRF token rejected; with matching Origin + CSRF allowed
+        r_nocsrf = client.post(
             "/api/secret/generate",
             json={"length": 24},
-            headers={"Host": "127.0.0.1:18322", "Origin": "https://evil.com"},
+            headers={"Host": "127.0.0.1:18322", "Origin": "http://127.0.0.1:18322"},
         )
-        self.assertEqual(r2.status_code, 403)
+        self.assertEqual(r_nocsrf.status_code, 403)
+
+        r_ok = client.post(
+            "/api/secret/generate",
+            json={"length": 24},
+            headers={"Host": "127.0.0.1:18322", "Origin": "http://127.0.0.1:18322", "X-AgentDock-CSRF": csrf},
+        )
+        self.assertEqual(r_ok.status_code, 200)
+
+        # Malformed JSON, JSON array, and invalid int fields return 400 (never 500)
+        r_bad_json = client.post(
+            "/api/config",
+            content="{not-json",
+            headers={"Content-Type": "application/json"},
+        )
+        self.assertEqual(r_bad_json.status_code, 400)
+
+        r_arr = client.post("/api/config", json=[1, 2, 3])
+        self.assertEqual(r_arr.status_code, 400)
+
+        r_bad_len = client.post("/api/secret/generate", json={"length": "abc"})
+        self.assertEqual(r_bad_len.status_code, 400)
 
     def test_onboarding_random_and_custom_secret_and_ui(self):
         with tempfile.TemporaryDirectory() as tmp:

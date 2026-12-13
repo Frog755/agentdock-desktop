@@ -8,6 +8,7 @@ import pathlib
 import secrets
 import shutil
 import string
+import sys
 from dataclasses import asdict, dataclass, field
 from typing import Any, Optional
 
@@ -281,14 +282,108 @@ def import_legacy_env(env_path: Optional[pathlib.Path] = None) -> Optional[Agent
     )
 
 
+def _coerce_bool(val: Any, default: bool) -> bool:
+    if isinstance(val, bool):
+        return val
+    if isinstance(val, str):
+        s = val.strip().lower()
+        if s in ("1", "true", "on", "yes"):
+            return True
+        if s in ("0", "false", "off", "no", ""):
+            return False
+    if isinstance(val, (int, float)):
+        return bool(val)
+    return default
+
+
+def _coerce_int(val: Any, default: int, lo: int, hi: int) -> int:
+    if isinstance(val, bool):
+        return default
+    try:
+        n = int(val)
+    except (TypeError, ValueError):
+        return default
+    return n if lo <= n <= hi else default
+
+
+def _sanitize_config_dict(raw: dict[str, Any]) -> AgentDockConfig:
+    """Coerce and sanitize loaded config.json values into a valid AgentDockConfig."""
+    workspace_raw = raw.get("workspace", "")
+    workspace = str(workspace_raw).strip() if isinstance(workspace_raw, str) else ""
+    if not workspace:
+        workspace = str(get_default_workspace())
+
+    roots_raw = raw.get("roots")
+    if isinstance(roots_raw, list):
+        roots = [str(r).strip() for r in roots_raw if isinstance(r, (str, pathlib.Path)) and str(r).strip()]
+    elif isinstance(roots_raw, str):
+        roots = [r.strip() for r in roots_raw.replace("\n", os.pathsep).split(os.pathsep) if r.strip()]
+    else:
+        roots = [workspace]
+    if not roots:
+        roots = [workspace]
+
+    guard_mode = str(raw.get("guard_mode", "strict") or "strict").strip().lower()
+    if guard_mode not in ("strict", "compat"):
+        guard_mode = "strict"
+
+    tunnel_mode = str(raw.get("tunnel_mode", "quick") or "quick").strip()
+    if tunnel_mode not in ("named_token", "named_config", "quick", "off"):
+        tunnel_mode = "quick"
+
+    tunnel_protocol = str(raw.get("tunnel_protocol", "auto") or "auto").strip()
+    if tunnel_protocol not in ("auto", "http2", "quic"):
+        tunnel_protocol = "auto"
+
+    secret_mode = str(raw.get("secret_mode", "random") or "random").strip()
+    if secret_mode not in ("random", "custom"):
+        secret_mode = "random"
+
+    runtime_backend = str(raw.get("runtime_backend", "auto") or "auto").strip()
+    if runtime_backend not in ("auto", "systemd", "managed"):
+        runtime_backend = "auto"
+
+    return AgentDockConfig(
+        schema_version=_coerce_int(raw.get("schema_version"), 1, 1, 10),
+        onboarding_completed=_coerce_bool(raw.get("onboarding_completed"), False),
+        secret_mode=secret_mode,
+        secret=str(raw.get("secret", "") or "").strip() if isinstance(raw.get("secret", ""), str) else "",
+        port=_coerce_int(raw.get("port"), 8322, 1024, 65535),
+        ctrl_port=_coerce_int(raw.get("ctrl_port"), 18322, 1024, 65535),
+        workspace=workspace,
+        roots=roots,
+        guard_mode=guard_mode,
+        no_confirm=_coerce_bool(raw.get("no_confirm"), False),
+        stateless_http=_coerce_bool(raw.get("stateless_http"), True),
+        max_chars=_coerce_int(raw.get("max_chars"), 16000, 1000, 200000),
+        sandbox=str(raw.get("sandbox", "") or "").strip() if isinstance(raw.get("sandbox", ""), str) else "",
+        tunnel_mode=tunnel_mode,
+        tunnel_token=str(raw.get("tunnel_token", "") or "").strip() if isinstance(raw.get("tunnel_token", ""), str) else "",
+        tunnel_name=str(raw.get("tunnel_name", "") or "").strip() if isinstance(raw.get("tunnel_name", ""), str) else "",
+        public_domain=str(raw.get("public_domain", "") or "").strip() if isinstance(raw.get("public_domain", ""), str) else "",
+        tunnel_protocol=tunnel_protocol,
+        clash_enabled=_coerce_bool(raw.get("clash_enabled"), False),
+        clash_api=(str(raw.get("clash_api", "") or "").strip() if isinstance(raw.get("clash_api", ""), str) else "") or "http://127.0.0.1:9097",
+        clash_group=str(raw.get("clash_group", "") or "").strip() if isinstance(raw.get("clash_group", ""), str) else "",
+        runtime_backend=runtime_backend,
+        autostart=_coerce_bool(raw.get("autostart"), False),
+    )
+
+
 def load_config() -> AgentDockConfig:
-    """Load config.json if present; else bootstrap from legacy env or return blank onboarding state."""
+    """Load config.json if present; recover safely on corruption/bad types."""
     p = config_file_path()
     if p.is_file():
-        raw = json.loads(p.read_text(encoding="utf-8"))
-        valid_fields = {f for f in AgentDockConfig.__dataclass_fields__}
-        filtered = {k: v for k, v in raw.items() if k in valid_fields}
-        cfg = AgentDockConfig(**filtered)
+        try:
+            raw = json.loads(p.read_text(encoding="utf-8"))
+            if not isinstance(raw, dict):
+                raise ValueError("config.json root must be a JSON object")
+            cfg = _sanitize_config_dict(raw)
+        except Exception as exc:
+            print(f"[AgentDock] warning: failed to parse {p}: {exc}; falling back to defaults", file=sys.stderr)
+            legacy = import_legacy_env()
+            return legacy if legacy is not None else AgentDockConfig(onboarding_completed=False)
+
         if cfg.tunnel_mode in ("named_config", "named_token") and not cfg.public_domain:
             cf_tunnel, cf_host = detect_cloudflared_yml(target_port=cfg.port)
             if cf_host:

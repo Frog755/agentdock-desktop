@@ -127,6 +127,34 @@ class Stage1ConfigTests(unittest.TestCase):
             self.assertEqual(tid, "11111111-2222-3333-4444-555555555555")
             self.assertEqual(host, "dock.example.com")
 
+    def test_load_config_recovers_from_corrupt_json_and_bad_types(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            old_cfg_env = os.environ.get("AGENTDOCK_CONFIG_DIR")
+            try:
+                os.environ["AGENTDOCK_CONFIG_DIR"] = tmp
+                cfg_path = config.config_file_path()
+
+                # 1) Corrupt JSON does not crash
+                cfg_path.write_text("{corrupt json", encoding="utf-8")
+                cfg_corrupt = config.load_config()
+                self.assertIsInstance(cfg_corrupt, config.AgentDockConfig)
+
+                # 2) Wrong field types are coerced safely
+                cfg_path.write_text(
+                    '{"onboarding_completed": "true", "port": "abc", "roots": "/tmp", "no_confirm": "yes"}',
+                    encoding="utf-8",
+                )
+                cfg_bad_types = config.load_config()
+                self.assertEqual(cfg_bad_types.port, 8322)
+                self.assertEqual(cfg_bad_types.roots, ["/tmp"])
+                self.assertTrue(cfg_bad_types.onboarding_completed)
+                self.assertTrue(cfg_bad_types.no_confirm)
+            finally:
+                if old_cfg_env is None:
+                    os.environ.pop("AGENTDOCK_CONFIG_DIR", None)
+                else:
+                    os.environ["AGENTDOCK_CONFIG_DIR"] = old_cfg_env
+
     def test_platform_compat_helpers(self):
         spec = platform_compat.cloudflared_download_spec()
         self.assertTrue(spec.url.startswith("https://github.com/cloudflare/cloudflared/releases/latest/download/"))

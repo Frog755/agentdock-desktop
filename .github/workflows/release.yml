@@ -2,8 +2,13 @@ name: Cross-Platform Test & Release
 
 on:
   push:
+    branches:
+      - main
     tags:
       - "v*"
+  pull_request:
+    branches:
+      - main
   workflow_dispatch:
 
 jobs:
@@ -12,19 +17,48 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
+        python-version: ["3.11", "3.12"]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
-      - name: Install dependencies
+          python-version: ${{ matrix.python-version }}
+      - name: Install package and dev dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install fastmcp uvicorn starlette send2trash platformdirs pydantic PyYAML httpx
+          pip install -e ".[dev]"
       - name: Run AgentDock Desktop unit tests
         run: |
           python -m unittest discover -s tests -p "test_stage*.py" -v
+      - name: Run server guardrail & memory unit tests (Linux)
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          python scripts/guard_test.py
+          python scripts/exit_and_batch_test.py
+          python scripts/read_budget_test.py
+          python scripts/memory_test.py
+          python scripts/v29_features_test.py
+      - name: Wheel build & non-editable install smoke check
+        if: matrix.python-version == '3.12'
+        shell: pwsh
+        run: |
+          pip wheel --no-deps --wheel-dir dist-wheel .
+          python -m venv --system-site-packages .wheel-venv
+          $whl = (Get-ChildItem dist-wheel/*.whl | Select-Object -First 1).FullName
+          if ($IsWindows) {
+            .wheel-venv/Scripts/pip install --no-deps --force-reinstall $whl
+            $py = (Resolve-Path .wheel-venv/Scripts/python.exe).Path
+          } else {
+            .wheel-venv/bin/pip install --no-deps --force-reinstall $whl
+            $py = (Resolve-Path .wheel-venv/bin/python).Path
+          }
+          Push-Location ([System.IO.Path]::GetTempPath())
+          try {
+            & $py -c "from agentdock_desktop.platform_compat import server_script_path; p = server_script_path(); print(p); assert p.is_file() and 'site-packages' in str(p), f'bad path: {p}'"
+          } finally {
+            Pop-Location
+          }
 
   package:
     needs: test

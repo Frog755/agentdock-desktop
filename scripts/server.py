@@ -124,7 +124,7 @@ DL_TOKEN_TTL = max(30, int(os.environ.get("AGENTDOCK_DL_TTL", "600")))
 #   以及「自动备份成功后」的 git reset --hard，其余硬删除照拦。会产生真实删除，必须显式开启。
 _GUARD_RAW = os.environ.get("AGENTDOCK_GUARD_MODE", "strict").strip().lower()
 GUARD_MODE = _GUARD_RAW if _GUARD_RAW in ("strict", "compat") else "strict"
-SERVER_VERSION = "2.9.0-batch2"
+SERVER_VERSION = "3.0.0a3"
 # bwrap：命令在 bubblewrap 里跑，/ 只读挂载，仅 roots 可写（内核级兜底）。默认关闭。
 # 写错的值按「开启」处理（fail-closed）：宁可多挡，不可静默失效。
 _SANDBOX_RAW = os.environ.get("AGENTDOCK_SANDBOX", "").strip().lower()
@@ -6539,7 +6539,24 @@ def _client_tracker_wrap(app):
     return wrapper
 
 
+def _mask_secret(sec: str) -> str:
+    s = (sec or "").strip()
+    if not s:
+        return "(unset)"
+    if len(s) <= 8:
+        return s[:2] + "•" * max(4, len(s) - 2)
+    return f"{s[:4]}{'•' * 8}{s[-4:]}"
+
+
 if __name__ == "__main__":
+    if not SECRET.strip() or SECRET.strip() == "change-me-to-a-long-random-string":
+        if os.environ.get("AGENTDOCK_ALLOW_DEFAULT_SECRET", "") != "1":
+            print(
+                "[AgentDock] 错误：未设置安全的 AGENTDOCK_SECRET，拒绝使用默认占位符启动。"
+                "请先设置强随机 AGENTDOCK_SECRET，或通过 AgentDock Desktop 完成向导配置。",
+                file=sys.stderr,
+            )
+            sys.exit(1)
     print(f"[AgentDock Ubuntu] 工作区根: {[str(r) for r in ALLOWED_ROOTS] or '(不限)'}")
     print(f"[AgentDock Ubuntu] 默认工作目录: {DEFAULT_WORKSPACE}")
     print(f"[AgentDock Ubuntu] 日志目录: {LOG_DIR}")
@@ -6553,7 +6570,7 @@ if __name__ == "__main__":
               + ("" if ALLOWED_ROOTS and pathlib.Path('/') not in ALLOWED_ROOTS else "（⚠️ roots 为 / 或未设置，沙箱不限制写入）"))
     _log("startup", "startup", True, 0, {"guard_mode": GUARD_MODE, "sandbox": SANDBOX or "off",
                                           "roots": ":".join(str(r) for r in ALLOWED_ROOTS)}, "")
-    print(f"[AgentDock Ubuntu] MCP 路径: http://127.0.0.1:{PORT}/{SECRET}/mcp")
+    print(f"[AgentDock Ubuntu] MCP 路径: http://127.0.0.1:{PORT}/{_mask_secret(SECRET)}/mcp")
     print(f"[AgentDock Ubuntu] {_prune_retention()}", flush=True)
     recovered_bg = _bg_load()
     if recovered_bg:

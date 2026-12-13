@@ -132,6 +132,11 @@ class Stage2SupervisorTests(unittest.TestCase):
                 self.assertEqual(snap["overall"], "green")
                 logs = sup.get_logs("server", 50)
                 self.assertTrue(any("全免确认" in line or "MCP 路径" in line for line in logs), logs)
+                # Raw secret must never leak into logs
+                all_logs = sup.get_logs("all", 100)
+                self.assertFalse(any("Stage2ManagedSecret99" in line for line in all_logs), all_logs)
+                sup._emit_log("tunnel", "connecting with --token super-secret-tunnel-token-12345")
+                self.assertFalse(any("super-secret-tunnel-token-12345" in line for line in sup.get_logs("tunnel", 20)))
                 sup.stop_all()
                 time.sleep(0.4)
                 after = sup.probe_status(include_public=False, include_clash=False)

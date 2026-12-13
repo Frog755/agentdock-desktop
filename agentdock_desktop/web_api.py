@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import hmac
 import os
 import pathlib
+import secrets
 import sys
 from typing import Any, Optional
+from urllib.parse import urlsplit
 
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
@@ -34,33 +37,100 @@ from .platform_compat import (
 from .supervisor import AgentDockSupervisor, is_port_in_use, sync_legacy_env
 
 _UI_PATH = pathlib.Path(__file__).resolve().parent / "ui" / "index.html"
-_LOCAL_ORIGINS = ("http://127.0.0.1", "http://localhost", "https://127.0.0.1", "https://localhost")
+_ALLOWED_LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+_ALLOWED_HOST_HEADERS = frozenset({"127.0.0.1", "localhost", "::1", "testserver"})
+
+
+def _parse_host_header(raw_host: str) -> tuple[Optional[str], Optional[int]]:
+    if not raw_host:
+        return None, None
+    try:
+        parsed = urlsplit(f"//{raw_host.strip()}")
+        if parsed.username is not None or parsed.password is not None:
+            return "", None
+        return (parsed.hostname or "").lower(), parsed.port
+    except ValueError:
+        return "", None
+
+
+def _is_valid_local_origin(origin: str, req_host: Optional[str], req_port: Optional[int]) -> bool:
+    raw = origin.strip()
+    if not raw or raw.lower() == "null":
+        return False
+    try:
+        parsed = urlsplit(raw)
+    except ValueError:
+        return False
+    if parsed.scheme not in ("http", "https"):
+        return False
+    if parsed.username is not None or parsed.password is not None:
+        return False
+    if parsed.path not in ("", "/") or parsed.query or parsed.fragment:
+        return False
+    hostname = (parsed.hostname or "").lower()
+    if hostname not in _ALLOWED_LOCAL_HOSTS:
+        return False
+    if req_host and req_host != "testserver" and req_port is not None:
+        origin_port = parsed.port if parsed.port is not None else (443 if parsed.scheme == "https" else 80)
+        if origin_port != req_port:
+            return False
+    return True
 
 
 class LocalhostSecurityMiddleware:
-    """Block non-localhost Host/Origin requests on control endpoints to prevent DNS rebinding / CSRF."""
+    """Block non-localhost Host/Origin/CSRF requests on control endpoints."""
 
-    def __init__(self, app):
+    def __init__(self, app, csrf_token: str = ""):
         self.app = app
+        self.csrf_token = csrf_token
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
 
         headers = {k.decode("latin1").lower(): v.decode("latin1") for k, v in scope.get("headers", [])}
-        host = headers.get("host", "").split(":")[0].lower()
-        if host and host not in ("127.0.0.1", "localhost", "testserver"):
+        req_host, req_port = _parse_host_header(headers.get("host", ""))
+        if req_host is not None and req_host not in _ALLOWED_HOST_HEADERS:
             res = JSONResponse({"ok": False, "error": "forbidden host"}, status_code=403)
             return await res(scope, receive, send)
 
         method = scope.get("method", "GET").upper()
-        origin = headers.get("origin", "")
-        if method in ("POST", "PUT", "DELETE", "PATCH") and origin:
-            if not any(origin.lower().startswith(prefix) for prefix in _LOCAL_ORIGINS):
+        if method in ("POST", "PUT", "DELETE", "PATCH"):
+            origin = headers.get("origin", "")
+            referer = headers.get("referer", "")
+            sec_fetch_site = headers.get("sec-fetch-site", "").strip().lower()
+
+            if sec_fetch_site and sec_fetch_site not in ("same-origin", "none"):
+                res = JSONResponse({"ok": False, "error": "forbidden cross-site request"}, status_code=403)
+                return await res(scope, receive, send)
+
+            if origin and not _is_valid_local_origin(origin, req_host, req_port):
                 res = JSONResponse({"ok": False, "error": "forbidden origin"}, status_code=403)
                 return await res(scope, receive, send)
 
+            # Enforce per-session CSRF token for browser-originated mutating calls
+            if (origin or referer or sec_fetch_site) and self.csrf_token:
+                supplied = headers.get("x-agentdock-csrf", "")
+                if not supplied or not hmac.compare_digest(supplied, self.csrf_token):
+                    res = JSONResponse({"ok": False, "error": "forbidden csrf token"}, status_code=403)
+                    return await res(scope, receive, send)
+
         return await self.app(scope, receive, send)
+
+
+async def _read_json_dict(request: Request, allow_empty: bool = False) -> tuple[Optional[dict[str, Any]], Optional[JSONResponse]]:
+    raw = await request.body()
+    if not raw.strip():
+        if allow_empty:
+            return {}, None
+        return None, JSONResponse({"ok": False, "error": "请求体不能为空，必须是 JSON 对象"}, status_code=400)
+    try:
+        data = await request.json()
+    except Exception:
+        return None, JSONResponse({"ok": False, "error": "请求体必须是合法 JSON"}, status_code=400)
+    if not isinstance(data, dict):
+        return None, JSONResponse({"ok": False, "error": "请求体必须是 JSON 对象"}, status_code=400)
+    return data, None
 
 
 def _apply_config_patch(cfg: AgentDockConfig, body: dict[str, Any]) -> tuple[Optional[AgentDockConfig], Optional[str]]:
@@ -85,7 +155,10 @@ def _apply_config_patch(cfg: AgentDockConfig, body: dict[str, Any]) -> tuple[Opt
         roots = [workspace]
 
     try:
-        port = int(body.get("port", cfg.port))
+        port_raw = body.get("port", cfg.port)
+        if isinstance(port_raw, bool):
+            return None, "端口必须是整数"
+        port = int(port_raw)
     except (TypeError, ValueError):
         return None, "端口必须是整数"
     if not (1024 <= port <= 65535):
@@ -137,11 +210,16 @@ def _apply_config_patch(cfg: AgentDockConfig, body: dict[str, Any]) -> tuple[Opt
 
 def create_control_app(supervisor: AgentDockSupervisor) -> Starlette:
     """Build local Starlette control plane ASGI app backed by AgentDockSupervisor."""
+    csrf_token = secrets.token_urlsafe(24)
 
     async def index(_request: Request) -> Response:
         if not _UI_PATH.is_file():
             return HTMLResponse("<h1>UI missing</h1>", status_code=500)
-        return HTMLResponse(_UI_PATH.read_text(encoding="utf-8"))
+        html = _UI_PATH.read_text(encoding="utf-8")
+        meta_tag = f'<meta name="ad-csrf" content="{csrf_token}" />\n</head>'
+        if "</head>" in html:
+            html = html.replace("</head>", meta_tag, 1)
+        return HTMLResponse(html)
 
     async def api_health(_request: Request) -> JSONResponse:
         return JSONResponse({"ok": True, "service": "agentdock-control"})
@@ -152,6 +230,7 @@ def create_control_app(supervisor: AgentDockSupervisor) -> Starlette:
         cf = find_cloudflared()
         return JSONResponse({
             "ok": True,
+            "csrf_token": csrf_token,
             "os": "windows" if IS_WINDOWS else ("linux" if IS_LINUX else ("macos" if IS_MAC else sys.platform)),
             "default_workspace": str(get_default_workspace()),
             "has_legacy_env": legacy_env_path().is_file(),
@@ -163,17 +242,26 @@ def create_control_app(supervisor: AgentDockSupervisor) -> Starlette:
         })
 
     async def api_secret_generate(request: Request) -> JSONResponse:
+        body, err_res = await _read_json_dict(request, allow_empty=True)
+        if err_res is not None or body is None:
+            return err_res  # type: ignore[return-value]
+        raw_len = body.get("length", 28)
+        if isinstance(raw_len, bool):
+            return JSONResponse({"ok": False, "error": "length 必须是整数"}, status_code=400)
         try:
-            body = await request.json()
-        except Exception:
-            body = {}
-        length = int(body.get("length", 28))
+            length = int(raw_len)
+        except (TypeError, ValueError):
+            return JSONResponse({"ok": False, "error": "length 必须是整数"}, status_code=400)
         sec = generate_secret(length)
         return JSONResponse({"ok": True, "secret": sec, "eval": evaluate_secret(sec)})
 
     async def api_secret_validate(request: Request) -> JSONResponse:
-        body = await request.json()
-        sec = str(body.get("secret", ""))
+        body, err_res = await _read_json_dict(request)
+        if err_res is not None or body is None:
+            return err_res  # type: ignore[return-value]
+        sec = body.get("secret", "")
+        if not isinstance(sec, str):
+            return JSONResponse({"ok": False, "error": "secret 必须是字符串"}, status_code=400)
         return JSONResponse({"ok": True, "eval": evaluate_secret(sec)})
 
     async def api_install_cloudflared(_request: Request) -> JSONResponse:
@@ -182,7 +270,9 @@ def create_control_app(supervisor: AgentDockSupervisor) -> Starlette:
         return JSONResponse({"ok": ok, "message": msg, "path": str(cf) if cf else ""})
 
     async def api_save_config(request: Request) -> JSONResponse:
-        body = await request.json()
+        body, err_res = await _read_json_dict(request)
+        if err_res is not None or body is None:
+            return err_res  # type: ignore[return-value]
         body.setdefault("onboarding_completed", True)
         if body.get("reset_onboarding"):
             cfg = load_config()
@@ -244,7 +334,9 @@ def create_control_app(supervisor: AgentDockSupervisor) -> Starlette:
         return JSONResponse(res)
 
     async def api_clash_switch(request: Request) -> JSONResponse:
-        body = await request.json()
+        body, err_res = await _read_json_dict(request)
+        if err_res is not None or body is None:
+            return err_res  # type: ignore[return-value]
         node = str(body.get("node", "")).strip()
         group = str(body.get("group", "")).strip()
         if not node:
@@ -306,5 +398,5 @@ def create_control_app(supervisor: AgentDockSupervisor) -> Starlette:
     ]
     return Starlette(
         routes=routes,
-        middleware=[Middleware(LocalhostSecurityMiddleware)],
+        middleware=[Middleware(LocalhostSecurityMiddleware, csrf_token=csrf_token)],
     )

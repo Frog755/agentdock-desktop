@@ -85,7 +85,7 @@ flowchart LR
 请帮我在当前电脑部署并启动 AgentDock Desktop，严格按以下步骤执行并在最后给我测试结果：
 1. 检查 git、python（要求 >=3.10）和当前操作系统（Windows 或 Linux）。
 2. 将仓库 https://github.com/Frog755/agentdock-desktop.git 克隆到一个合适的工作目录（若目录已存在则 git pull 更新到最新 main）。
-3. 在项目目录下创建虚拟环境 .venv，安装依赖：pip install -e . （以及 httpx 以便运行完整单测）。
+3. 在项目目录下创建虚拟环境 .venv，安装依赖：pip install -e ".[dev]"。
 4. 运行单元测试验证环境是否正常：python -m unittest discover -s tests -p "test_stage*.py" -v，确认全部通过。
 5. 如果是 Linux 桌面环境，顺便执行一次 `.venv/bin/python -m agentdock_desktop --install-desktop` 注册应用菜单图标。
 6. 以后台模式启动 AgentDock Desktop（`python -m agentdock_desktop --no-open`），确认本地控制面 http://127.0.0.1:18322/api/health 返回 {"ok": true}。
@@ -226,7 +226,7 @@ agentdock-desktop/
 
 ```bash
 # 运行全部桌面与服务端生命周期单元测试
-pip install httpx
+pip install -e ".[dev]"
 python -m unittest discover -s tests -p "test_stage*.py" -v
 
 # 使用 PyInstaller 本地打包（生成 dist/AgentDock/）

@@ -820,9 +820,13 @@ body.scrolled .top::before{opacity:1;border-bottom-color:var(--line)}
     return { ok: true, message: '演示模式：未真正执行' };
   }
 
+  AD.csrfToken = () => (S.boot && S.boot.csrf_token) || (document.querySelector('meta[name="ad-csrf"]') || {}).content || '';
   AD.api = async (path, opts = {}) => {
     if (S.demo) return mockApi(path, opts);
-    const r = await fetch(path, { headers: { 'Content-Type': 'application/json' }, ...opts });
+    const headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) };
+    const tok = AD.csrfToken();
+    if (tok) headers['X-AgentDock-CSRF'] = tok;
+    const r = await fetch(path, { ...opts, headers });
     return r.json();
   };
   AD.post = (path, body = {}) => AD.api(path, { method: 'POST', body: JSON.stringify(body) });

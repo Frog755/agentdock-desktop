@@ -24,6 +24,7 @@ from typing import Any, Callable, Optional
 from .config import (
     AgentDockConfig,
     build_server_env,
+    mask_secret,
     resolve_runtime_backend,
 )
 from .platform_compat import (
@@ -33,6 +34,7 @@ from .platform_compat import (
     get_bin_dir,
     get_config_dir,
     get_data_dir,
+    get_default_workspace,
     kill_process_tree,
     repo_root,
     server_script_path,
@@ -290,9 +292,20 @@ class AgentDockSupervisor:
     def backend(self) -> str:
         return resolve_runtime_backend(self.cfg)
 
+    def _redact_text(self, text: str) -> str:
+        out = text
+        sec = (self.cfg.secret or "").strip()
+        if len(sec) >= 4:
+            out = out.replace(sec, mask_secret(sec))
+        tok = (self.cfg.tunnel_token or "").strip()
+        if len(tok) >= 8:
+            out = out.replace(tok, mask_secret(tok))
+        out = re.sub(r"(--token(?:=|\s+))([^\s\"']+)", r"\1[REDACTED]", out)
+        return out
+
     def _emit_log(self, source: str, line: str) -> None:
         stamp = time.strftime("%H:%M:%S")
-        msg = f"[{stamp}] {line.rstrip()}"
+        msg = f"[{stamp}] {self._redact_text(line.rstrip())}"
         with self._lock:
             dq = self._logs.setdefault(source, collections.deque(maxlen=400))
             dq.append(msg)
@@ -344,9 +357,12 @@ class AgentDockSupervisor:
                 cmd = [sys.executable, "--run-mcp-server"]
             else:
                 cmd = [sys.executable, str(srv_path)]
+            work_dir = pathlib.Path(self.cfg.workspace) if self.cfg.workspace else get_default_workspace()
+            if not work_dir.is_dir():
+                work_dir = get_default_workspace()
             self._server_proc = subprocess.Popen(
                 cmd,
-                cwd=str(srv_path.parent.parent),
+                cwd=str(work_dir),
                 env=env,
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
@@ -453,19 +469,36 @@ class AgentDockSupervisor:
         except Exception as e:
             return 1, str(e)
 
+    def _wait_server_ready(self, timeout_sec: float = 6.0, check_proc: bool = True) -> bool:
+        deadline = time.monotonic() + timeout_sec
+        while time.monotonic() < deadline:
+            if check_proc:
+                with self._lock:
+                    proc = self._server_proc
+                if proc is not None and proc.poll() is not None:
+                    return False
+            code, data, _ = _http_get_json(f"http://127.0.0.1:{self.cfg.port}/healthz", timeout=0.6)
+            if code == 200 and bool(data.get("ok")):
+                return True
+            time.sleep(0.15)
+        return False
+
     def start_all(self) -> dict[str, Any]:
         self._wanted_running = True
         if self.backend() == "systemd":
             rc1, out1 = self._systemctl("start", "agentdock-server.service")
             rc2, out2 = self._systemctl("start", "agentdock-tunnel.service")
             self._systemctl("start", "agentdock-watchdog.timer")
-            ok = (rc1 == 0 and rc2 == 0)
-            self._emit_log("watchdog", f"systemd start_all ok={ok} ({out1}; {out2})")
-            return {"ok": ok, "backend": "systemd", "detail": f"{out1} {out2}".strip()}
+            ready = self._wait_server_ready(4.0, check_proc=False) if rc1 == 0 else False
+            ok = (rc1 == 0 and rc2 == 0 and ready)
+            self._emit_log("watchdog", f"systemd start_all ok={ok} ready={ready} ({out1}; {out2})")
+            return {"ok": ok, "backend": "systemd", "ready": ready, "detail": f"{out1} {out2}".strip()}
 
         ok1, msg1 = self._start_managed_server()
         ok2, msg2 = self._start_managed_tunnel()
-        return {"ok": ok1 and ok2, "backend": "managed", "detail": f"{msg1}; {msg2}"}
+        ready = self._wait_server_ready(6.0, check_proc=True) if ok1 else False
+        detail = f"{msg1}; {msg2}" + ("" if ready or not ok1 else "; server healthz pending/failed")
+        return {"ok": ok1 and ok2 and ready, "backend": "managed", "ready": ready, "detail": detail}
 
     def stop_all(self) -> dict[str, Any]:
         self._wanted_running = False
@@ -485,11 +518,13 @@ class AgentDockSupervisor:
     def restart_server(self) -> dict[str, Any]:
         if self.backend() == "systemd":
             rc, out = self._systemctl("restart", "agentdock-server.service", timeout=20.0)
-            self._emit_log("watchdog", f"systemd restart server rc={rc}")
-            return {"ok": rc == 0, "backend": "systemd", "detail": out or "restarted"}
+            ready = self._wait_server_ready(4.0, check_proc=False) if rc == 0 else False
+            self._emit_log("watchdog", f"systemd restart server rc={rc} ready={ready}")
+            return {"ok": rc == 0 and ready, "backend": "systemd", "ready": ready, "detail": out or "restarted"}
         self._stop_managed_proc("_server_proc")
         ok, msg = self._start_managed_server()
-        return {"ok": ok, "backend": "managed", "detail": msg}
+        ready = self._wait_server_ready(6.0, check_proc=True) if ok else False
+        return {"ok": ok and ready, "backend": "managed", "ready": ready, "detail": msg}
 
     def restart_tunnel(self) -> dict[str, Any]:
         if self.backend() == "systemd":
@@ -504,7 +539,8 @@ class AgentDockSupervisor:
         if self.backend() == "systemd":
             rc1, out1 = self._systemctl("restart", "agentdock-server.service", timeout=20.0)
             rc2, out2 = self._systemctl("restart", "agentdock-tunnel.service", timeout=20.0)
-            return {"ok": rc1 == 0 and rc2 == 0, "backend": "systemd", "detail": f"{out1} {out2}".strip()}
+            ready = self._wait_server_ready(4.0, check_proc=False) if rc1 == 0 else False
+            return {"ok": rc1 == 0 and rc2 == 0 and ready, "backend": "systemd", "ready": ready, "detail": f"{out1} {out2}".strip()}
         self._stop_managed_proc("_tunnel_proc")
         self._stop_managed_proc("_server_proc")
         return self.start_all()
@@ -881,7 +917,7 @@ class AgentDockSupervisor:
             if source == "watchdog":
                 st = get_config_dir() / "watchdog.status"
                 if st.is_file():
-                    return st.read_text(encoding="utf-8", errors="replace").splitlines()[-limit:]
+                    return [self._redact_text(x) for x in st.read_text(encoding="utf-8", errors="replace").splitlines()[-limit:]]
             unit_map = {
                 "server": ["agentdock-server.service"],
                 "tunnel": ["agentdock-tunnel.service"],
@@ -895,17 +931,17 @@ class AgentDockSupervisor:
             try:
                 r = subprocess.run(cmd, capture_output=True, text=True, timeout=3.0)
                 if r.returncode == 0 and r.stdout.strip():
-                    return r.stdout.splitlines()[-limit:]
+                    return [self._redact_text(x) for x in r.stdout.splitlines()[-limit:]]
             except Exception:
                 pass
 
         with self._lock:
             if source in self._logs:
-                return list(self._logs[source])[-limit:]
+                return [self._redact_text(x) for x in list(self._logs[source])[-limit:]]
             merged: list[str] = []
             for k in ("watchdog", "tunnel", "server"):
                 for item in self._logs[k]:
-                    merged.append(f"[{k}] {item}")
+                    merged.append(self._redact_text(f"[{k}] {item}"))
             return merged[-limit:]
 
     def install_cloudflared(self) -> tuple[bool, str]:

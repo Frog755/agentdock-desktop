@@ -30,8 +30,14 @@ def repo_root() -> pathlib.Path:
 
 
 def server_script_path() -> pathlib.Path:
-    """Return path to scripts/server.py."""
-    return repo_root() / "scripts" / "server.py"
+    """Return path to scripts/server.py (repo/PyInstaller or wheel-bundled fallback)."""
+    repo_srv = repo_root() / "scripts" / "server.py"
+    if repo_srv.is_file():
+        return repo_srv
+    pkg_srv = pathlib.Path(__file__).resolve().parent / "_server" / "server.py"
+    if pkg_srv.is_file():
+        return pkg_srv
+    return repo_srv
 
 
 def get_config_dir() -> pathlib.Path:
