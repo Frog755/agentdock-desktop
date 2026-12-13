@@ -8,7 +8,10 @@
 
 ## 核心特性
 
-- **纯白磨砂玻璃 Web 控制台 + 系统托盘（Option A）**
+- **标签页式 Web 控制台 + 系统托盘（Option A）**
+  - 概览 / 接入 / 服务与网络 / 日志 / 配置 五个标签页；概览首屏只看整体状态与已连接平台（按平台主题色展示的方形卡片），细节收进二级面板按需展开。
+  - 配置按模块分卡片，每张卡片有独立的编辑面板，只提交本模块的改动。
+  - 统一字体规范（Space Grotesk 标题与数字 / Inter 正文 / JetBrains Mono 代码与地址，字体内嵌、离线可用）与靛蓝紫渐变配色。
   - 原生跨平台系统托盘（`PySide6` / `PyQt5` / `pystray`），支持绿 / 黄 / 红实时状态灯与系统断线弹窗提醒。
   - 点击「打开控制台」优先在**已开启浏览器的新标签页**中打开；若当前无运行中的浏览器，自动以独立窗口拉起。
 - **开箱即用 4 步初次配置向导**
@@ -67,7 +70,7 @@ agentdock-desktop/
 │   ├── supervisor.py       # 跨平台进程托管、公网 /<SECRET>/healthz 探活与 Clash 联动
 │   ├── tray.py             # Qt / pystray 系统托盘、通知与智能浏览器窗口路由
 │   ├── web_api.py          # 仅绑定 127.0.0.1 的 Starlette 控制 API（含 Host/Origin 防护）
-│   └── ui/index.html       # 纯白磨砂玻璃 Web 引导向导与实时仪表盘
+│   └── ui/index.html       # 单文件 Web 控制台（配置向导 + 标签页仪表盘，字体内嵌）
 ├── scripts/
 │   ├── server.py           # 核心 FastMCP Server（含文件、命令、回收站护栏、memory 等工具）
 │   ├── agent_rules.py      # 跨平台 MCP 行为规范注入
