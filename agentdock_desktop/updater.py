@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import html as _html
 import json
 import os
 import pathlib
@@ -19,6 +20,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 import zipfile
 from typing import Any, Callable, Optional
 
@@ -33,6 +35,10 @@ from .platform_compat import (
 
 GITHUB_REPO = "Frog755/agentdock-desktop"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases?per_page=15"
+RELEASES_ATOM_URL = f"https://github.com/{GITHUB_REPO}/releases.atom"
+RELEASES_ASSETS_URL_TMPL = f"https://github.com/{GITHUB_REPO}/releases/expanded_assets/{{tag}}"
+RELEASES_LATEST_MANIFEST_URL = f"https://github.com/{GITHUB_REPO}/releases/latest/download/latest.json"
+RELEASES_TAG_MANIFEST_TMPL = f"https://github.com/{GITHUB_REPO}/releases/download/{{tag}}/latest.json"
 RELEASES_PAGE_URL = f"https://github.com/{GITHUB_REPO}/releases"
 
 _VERSION_RE = re.compile(
@@ -459,6 +465,64 @@ def _spawn_helper_and_exit(
     )
 
 
+def parse_releases_atom(xml_text: str) -> list[dict[str, Any]]:
+    """Parse GitHub releases.atom feed into GitHub-API-compatible release dicts."""
+    ns = {"atom": "http://www.w3.org/2005/Atom"}
+    root = ET.fromstring(xml_text)
+    out: list[dict[str, Any]] = []
+    for entry in root.findall("atom:entry", ns):
+        link_el = entry.find("atom:link", ns)
+        href = (link_el.attrib.get("href") or "") if link_el is not None else ""
+        tag = ""
+        if "/releases/tag/" in href:
+            tag = urllib.parse.unquote(href.rsplit("/releases/tag/", 1)[-1].strip("/"))
+        if not tag:
+            id_el = entry.find("atom:id", ns)
+            if id_el is not None and id_el.text and "/" in id_el.text:
+                tag = id_el.text.rsplit("/", 1)[-1].strip()
+        if not tag or parse_version(tag) == (0, 0, 0, 0, 0):
+            continue
+        title_el = entry.find("atom:title", ns)
+        upd_el = entry.find("atom:updated", ns)
+        cnt_el = entry.find("atom:content", ns)
+        raw_html = (cnt_el.text or "") if cnt_el is not None else ""
+        plain = re.sub(r"<br\s*/?>", "\n", raw_html, flags=re.IGNORECASE)
+        plain = re.sub(r"</p\s*>|</li\s*>", "\n", plain, flags=re.IGNORECASE)
+        plain = re.sub(r"<[^>]+>", "", plain)
+        plain = re.sub(r"\n{3,}", "\n\n", _html.unescape(plain)).strip()
+        out.append({
+            "tag_name": tag,
+            "name": (title_el.text or tag).strip() if title_el is not None else tag,
+            "prerelease": is_prerelease_version(tag),
+            "draft": False,
+            "published_at": (upd_el.text or "").strip() if upd_el is not None else "",
+            "body": plain,
+            "html_url": href or f"{RELEASES_PAGE_URL}/tag/{urllib.parse.quote(tag)}",
+            "assets": [],
+        })
+    return out
+
+
+def parse_expanded_assets_html(html_text: str, tag: str, base_origin: str = "https://github.com") -> list[dict[str, Any]]:
+    """Extract release asset download URLs from GitHub expanded_assets HTML fragment."""
+    assets: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    origin = base_origin.rstrip("/")
+    for m in re.finditer(r'href="([^"]*/releases/download/[^"]+)"', html_text or ""):
+        href = _html.unescape(m.group(1))
+        name = urllib.parse.unquote(href.rsplit("/", 1)[-1].split("?")[0])
+        if not name or name in seen:
+            continue
+        seen.add(name)
+        dl_url = href if href.startswith(("http://", "https://")) else f"{origin}{href}"
+        assets.append({
+            "name": name,
+            "size": 0,
+            "browser_download_url": dl_url,
+        })
+    return assets
+
+
 class UpdateManager:
     """Coordinates release checking, integrity verification, and self-updating."""
 
@@ -467,13 +531,25 @@ class UpdateManager:
         supervisor: Any,
         on_request_exit: Optional[Callable[[], None]] = None,
         releases_api_url: str = RELEASES_API_URL,
+        releases_atom_url: str = RELEASES_ATOM_URL,
+        assets_url_tmpl: str = RELEASES_ASSETS_URL_TMPL,
+        latest_manifest_url: str = RELEASES_LATEST_MANIFEST_URL,
+        tag_manifest_tmpl: str = RELEASES_TAG_MANIFEST_TMPL,
+        prefer_web: Optional[bool] = None,
     ) -> None:
         self.supervisor = supervisor
         self._on_request_exit = on_request_exit
         self.releases_api_url = releases_api_url
+        self.releases_atom_url = releases_atom_url
+        self.assets_url_tmpl = assets_url_tmpl
+        self.latest_manifest_url = latest_manifest_url
+        self.tag_manifest_tmpl = tag_manifest_tmpl
+        self.prefer_web = prefer_web
         self._lock = threading.RLock()
         self._job_thread: Optional[threading.Thread] = None
         self._last_check: Optional[dict[str, Any]] = None
+        self._last_check_ts: float = 0.0
+        self._last_check_pre: Optional[bool] = None
         self._status: dict[str, Any] = {
             "state": "idle",  # idle | checking | downloading | verifying | extracting | installing | restarting | done | error
             "progress": 0,
@@ -497,18 +573,110 @@ class UpdateManager:
         with self._lock:
             self._status.update(kwargs)
 
-    def _fetch_json(self, url: str, timeout: float = 12.0) -> Any:
+    def _fetch_text(self, url: str, accept: str, timeout: float = 12.0, use_gh_token: bool = False) -> str:
         ctx = ssl.create_default_context()
-        req = urllib.request.Request(
-            url,
-            headers={
-                "Accept": "application/vnd.github+json",
-                "User-Agent": f"AgentDock-Desktop/{__version__}",
-            },
-            method="GET",
-        )
+        hdrs = {
+            "Accept": accept,
+            "User-Agent": f"AgentDock-Desktop/{__version__}",
+        }
+        if use_gh_token:
+            tok = (os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or "").strip()
+            if tok:
+                hdrs["Authorization"] = f"Bearer {tok}"
+        req = urllib.request.Request(url, headers=hdrs, method="GET")
         with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
-            return json.loads(resp.read().decode("utf-8", errors="replace"))
+            return resp.read().decode("utf-8", errors="replace")
+
+    def _fetch_releases_via_web(self, include_prerelease: bool, mirror: str = "") -> list[dict[str, Any]]:
+        """Query GitHub releases without REST API quota via latest.json + releases.atom + expanded_assets."""
+        if not include_prerelease and self.latest_manifest_url:
+            try:
+                m_url = build_download_url(self.latest_manifest_url, mirror)
+                manifest = json.loads(self._fetch_text(m_url, "application/json", timeout=10.0))
+                if isinstance(manifest, dict) and manifest.get("tag_name"):
+                    manifest.setdefault("draft", False)
+                    manifest.setdefault("body", "")
+                    return [manifest]
+            except Exception:
+                pass
+
+        if not self.releases_atom_url:
+            raise RuntimeError("No releases.atom URL configured")
+
+        atom_url = build_download_url(self.releases_atom_url, mirror)
+        atom_xml = self._fetch_text(atom_url, "application/atom+xml,application/xml", timeout=12.0)
+        releases = parse_releases_atom(atom_xml)
+        releases.sort(key=lambda r: parse_version(str(r.get("tag_name") or "")), reverse=True)
+        parsed_atom = urllib.parse.urlsplit(self.releases_atom_url)
+        base_origin = f"{parsed_atom.scheme}://{parsed_atom.netloc}" if parsed_atom.scheme and parsed_atom.netloc else "https://github.com"
+
+        checked = 0
+        populated: list[dict[str, Any]] = []
+        for rel in releases:
+            if not include_prerelease and rel.get("prerelease"):
+                continue
+            tag = rel["tag_name"]
+            if checked < 4:
+                checked += 1
+                got_manifest = False
+                if self.tag_manifest_tmpl:
+                    try:
+                        tm_url = build_download_url(self.tag_manifest_tmpl.format(tag=urllib.parse.quote(tag)), mirror)
+                        manifest = json.loads(self._fetch_text(tm_url, "application/json", timeout=8.0))
+                        if isinstance(manifest, dict) and isinstance(manifest.get("assets"), list):
+                            rel["assets"] = manifest["assets"]
+                            rel["prerelease"] = bool(manifest.get("prerelease", rel["prerelease"]))
+                            if manifest.get("published_at"):
+                                rel["published_at"] = str(manifest["published_at"])
+                            got_manifest = True
+                    except Exception:
+                        pass
+                if not got_manifest and self.assets_url_tmpl:
+                    try:
+                        assets_url = build_download_url(self.assets_url_tmpl.format(tag=urllib.parse.quote(tag)), mirror)
+                        html_frag = self._fetch_text(assets_url, "text/html", timeout=10.0)
+                        rel["assets"] = parse_expanded_assets_html(html_frag, tag, base_origin=base_origin)
+                    except Exception:
+                        pass
+            if rel.get("assets"):
+                populated.append(rel)
+
+        # Prefer releases whose CI assets are already uploaded (avoid half-built tags)
+        return populated if populated else releases
+
+    def _fetch_releases(self, include_prerelease: bool) -> list[dict[str, Any]]:
+        cfg = self.supervisor.cfg
+        mirror = getattr(cfg, "github_mirror", "") or ""
+        has_token = bool((os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or "").strip())
+        custom_api = self.releases_api_url != RELEASES_API_URL
+        use_web_first = (not has_token and not custom_api) if self.prefer_web is None else self.prefer_web
+
+        # Use zero-quota unauthenticated web path by default unless token or custom API override is active
+        if use_web_first and (self.releases_atom_url or self.latest_manifest_url):
+            try:
+                return self._fetch_releases_via_web(include_prerelease, mirror=mirror)
+            except Exception:
+                pass
+
+        try:
+            raw = self._fetch_text(
+                self.releases_api_url,
+                "application/vnd.github+json",
+                timeout=12.0,
+                use_gh_token=True,
+            )
+            data = json.loads(raw)
+            if isinstance(data, list):
+                return data
+            raise ValueError("GitHub Releases API 返回格式异常")
+        except urllib.error.HTTPError as exc:
+            if exc.code not in (403, 429) or not self.releases_atom_url:
+                raise
+        except Exception:
+            if not self.releases_atom_url:
+                raise
+
+        return self._fetch_releases_via_web(include_prerelease, mirror=mirror)
 
     def _download_file(self, url: str, dest: pathlib.Path, timeout: float = 120.0) -> None:
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -541,14 +709,20 @@ class UpdateManager:
             tmp.unlink(missing_ok=True)
             raise
 
-    def check_for_updates(self, include_prerelease: Optional[bool] = None) -> dict[str, Any]:
+    def check_for_updates(self, include_prerelease: Optional[bool] = None, force: bool = False) -> dict[str, Any]:
         cfg = self.supervisor.cfg
         use_pre = bool(cfg.update_prerelease) if include_prerelease is None else bool(include_prerelease)
-        mode_info = detect_install_mode()
+        with self._lock:
+            if (
+                not force
+                and self._last_check is not None
+                and self._last_check_pre == use_pre
+                and (time.monotonic() - self._last_check_ts) < 300.0
+            ):
+                return dict(self._last_check)
 
-        releases = self._fetch_json(self.releases_api_url, timeout=12.0)
-        if not isinstance(releases, list):
-            raise ValueError("GitHub Releases API 返回格式异常")
+        mode_info = detect_install_mode()
+        releases = self._fetch_releases(use_pre)
 
         selected = select_target_release(
             releases,
@@ -578,6 +752,8 @@ class UpdateManager:
             }
             with self._lock:
                 self._last_check = result
+                self._last_check_ts = time.monotonic()
+                self._last_check_pre = use_pre
             return result
 
         matched_asset = selected.get("matched_asset")
@@ -585,7 +761,7 @@ class UpdateManager:
         reason = mode_info["reason"]
         if mode_info["mode"] == "frozen" and can_auto and not matched_asset:
             can_auto = False
-            reason = f"该 Release 未包含当前系统构建产物（{expected_asset_name() or sys.platform}）"
+            reason = f"该 Release 暂未包含当前系统安装包（{expected_asset_name() or sys.platform}，若刚发版可能仍在构建中）"
 
         result = {
             "ok": True,
@@ -613,6 +789,8 @@ class UpdateManager:
         }
         with self._lock:
             self._last_check = result
+            self._last_check_ts = time.monotonic()
+            self._last_check_pre = use_pre
         return result
 
     def start_update(
@@ -653,7 +831,7 @@ class UpdateManager:
         cfg = self.supervisor.cfg
         mirror_prefix = cfg.github_mirror if mirror is None else mirror
         try:
-            info = self.check_for_updates(include_prerelease=include_prerelease)
+            info = self.check_for_updates(include_prerelease=include_prerelease, force=True)
             if not info.get("has_update"):
                 self._set_status(
                     state="done",

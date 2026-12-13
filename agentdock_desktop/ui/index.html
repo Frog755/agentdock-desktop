@@ -1347,7 +1347,7 @@ function renderSettings(st, cfg) {
     <div class="bh"><h4><span class="ic">${I('refresh')}</span>版本与一键更新</h4>
       <div class="row">
         <button class="btn ghost sm" onclick="openEdit('update')">${I('sliders')}更新设置</button>
-        <button class="btn line sm" onclick="checkUpdatesUI(false)">${I('refresh')}检查更新</button>
+        <button class="btn line sm" onclick="checkUpdatesUI(false, true)">${I('refresh')}检查更新</button>
         <button class="btn primary sm" onclick="openUpdateSheet()">${upd && upd.has_update ? '立即更新' : '版本详情'}</button>
       </div>
     </div>
@@ -1471,10 +1471,10 @@ function paintUpdateBadge(info) {
     b.classList.add('hidden');
   }
 }
-async function checkUpdatesUI(silent = false) {
+async function checkUpdatesUI(silent = false, force = false) {
   if (!silent) AD.toast('正在检查 GitHub 最新版本...');
   try {
-    const res = await AD.api('/api/update/check');
+    const res = await AD.api(`/api/update/check${force ? '?force=1' : ''}`);
     AD.state.updateInfo = res;
     paintUpdateBadge(res);
     if (AD.state.status && AD.state.boot) renderSettings(AD.state.status, AD.state.boot.config);
@@ -1534,7 +1534,7 @@ async function openUpdateSheet() {
   });
 }
 async function refreshUpdateInSheet() {
-  const info = await checkUpdatesUI(false);
+  const info = await checkUpdatesUI(false, true);
   if (AD.$('drawer').classList.contains('open')) openUpdateSheet();
   return info;
 }

@@ -33,6 +33,8 @@ from agentdock_desktop.updater import (
     detect_install_mode,
     expected_asset_name,
     normalize_github_mirror,
+    parse_expanded_assets_html,
+    parse_releases_atom,
     parse_sha256sums,
     parse_version,
     safe_extract_archive,
@@ -284,6 +286,149 @@ class Stage5UpdaterTests(unittest.TestCase):
         self.assertNotIn("Cursor / Windsurf", html)
         self.assertNotIn("Gemini CLI（原生接入）", html)
         self.assertNotIn("Claude Code CLI", html)
+
+    def test_atom_fallback_when_github_api_rate_limited(self):
+        asset_name = expected_asset_name() or "AgentDock-linux-x86_64.tar.gz"
+        port = _find_free_port(28822)
+        base_url = f"http://127.0.0.1:{port}"
+        atom_xml = f"""<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <entry>
+    <id>tag:github.com,2008:Repository/1/v9.9.9</id>
+    <updated>2026-12-13T14:00:00Z</updated>
+    <link rel="alternate" type="text/html" href="{base_url}/releases/tag/v9.9.9"/>
+    <title>v9.9.9</title>
+    <content type="html">&lt;p&gt;Fallback release notes&lt;/p&gt;</content>
+  </entry>
+</feed>"""
+        assets_html = (
+            f'<a href="/Frog755/agentdock-desktop/releases/download/v9.9.9/{asset_name}">pkg</a>'
+            '<a href="/Frog755/agentdock-desktop/releases/download/v9.9.9/SHA256SUMS.txt">sums</a>'
+        )
+        parsed_atom = parse_releases_atom(atom_xml)
+        self.assertEqual(parsed_atom[0]["tag_name"], "v9.9.9")
+        self.assertEqual(parsed_atom[0]["body"], "Fallback release notes")
+        parsed_assets = parse_expanded_assets_html(assets_html, "v9.9.9", base_origin=base_url)
+        self.assertEqual([a["name"] for a in parsed_assets], [asset_name, "SHA256SUMS.txt"])
+
+        class _RateLimitedHandler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                if self.path.startswith("/api/releases"):
+                    body = b'{"message": "API rate limit exceeded"}'
+                    self.send_response(403)
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                elif self.path == "/releases.atom":
+                    raw = atom_xml.encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/atom+xml")
+                    self.send_header("Content-Length", str(len(raw)))
+                    self.end_headers()
+                    self.wfile.write(raw)
+                elif self.path.startswith("/expanded/"):
+                    raw = assets_html.encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(raw)))
+                    self.end_headers()
+                    self.wfile.write(raw)
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+
+            def log_message(self, format, *args):
+                return
+
+        srv = HTTPServer(("127.0.0.1", port), _RateLimitedHandler)
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        try:
+            cfg = AgentDockConfig(onboarding_completed=True, secret="AtomFallbackSecret99", tunnel_mode="off")
+            sup = AgentDockSupervisor(cfg, enable_watchdog_loop=False)
+            upd = UpdateManager(
+                sup,
+                releases_api_url=f"{base_url}/api/releases",
+                releases_atom_url=f"{base_url}/releases.atom",
+                assets_url_tmpl=f"{base_url}/expanded/{{tag}}",
+                latest_manifest_url=f"{base_url}/latest.json",
+                tag_manifest_tmpl=f"{base_url}/tag-manifest/{{tag}}",
+            )
+            res = upd.check_for_updates(force=True)
+            self.assertTrue(res["ok"])
+            self.assertTrue(res["has_update"])
+            self.assertEqual(res["latest_tag"], "v9.9.9")
+            self.assertEqual(res["asset_name"], asset_name)
+            self.assertTrue(res["has_checksum"])
+            self.assertIn("Fallback release notes", res["release_notes"])
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+    def test_stable_channel_uses_static_latest_json_without_api(self):
+        asset_name = expected_asset_name() or "AgentDock-linux-x86_64.tar.gz"
+        port = _find_free_port(28922)
+        base_url = f"http://127.0.0.1:{port}"
+        manifest = {
+            "tag_name": "v9.0.0",
+            "name": "v9.0.0",
+            "version": "9.0.0",
+            "prerelease": False,
+            "published_at": "2026-12-13T15:00:00Z",
+            "html_url": f"{base_url}/releases/tag/v9.0.0",
+            "assets": [
+                {
+                    "name": asset_name,
+                    "size": 12345,
+                    "browser_download_url": f"{base_url}/dl/{asset_name}",
+                },
+                {
+                    "name": "SHA256SUMS.txt",
+                    "size": 99,
+                    "browser_download_url": f"{base_url}/dl/SHA256SUMS.txt",
+                },
+            ],
+        }
+
+        class _StaticManifestHandler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                if self.path == "/latest.json":
+                    raw = json.dumps(manifest).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(raw)))
+                    self.end_headers()
+                    self.wfile.write(raw)
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+
+            def log_message(self, format, *args):
+                return
+
+        srv = HTTPServer(("127.0.0.1", port), _StaticManifestHandler)
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        try:
+            cfg = AgentDockConfig(onboarding_completed=True, secret="StaticManifestSecret99", tunnel_mode="off")
+            sup = AgentDockSupervisor(cfg, enable_watchdog_loop=False)
+            upd = UpdateManager(
+                sup,
+                releases_api_url=f"{base_url}/api-broken",
+                releases_atom_url=f"{base_url}/atom-broken",
+                assets_url_tmpl=f"{base_url}/expanded/{{tag}}",
+                latest_manifest_url=f"{base_url}/latest.json",
+                tag_manifest_tmpl=f"{base_url}/tag-manifest/{{tag}}",
+                prefer_web=True,
+            )
+            res = upd.check_for_updates(include_prerelease=False, force=True)
+            self.assertTrue(res["ok"])
+            self.assertTrue(res["has_update"])
+            self.assertEqual(res["latest_tag"], "v9.0.0")
+            self.assertEqual(res["asset_size"], 12345)
+            self.assertTrue(res["has_checksum"])
+        finally:
+            srv.shutdown()
+            srv.server_close()
 
 
 if __name__ == "__main__":

@@ -108,11 +108,46 @@ jobs:
         with:
           path: release-assets
           merge-multiple: true
-      - name: Generate SHA256SUMS.txt
+      - name: Generate SHA256SUMS.txt and latest.json manifest
         working-directory: release-assets
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+          REPO_SLUG: ${{ github.repository }}
         run: |
           sha256sum AgentDock-* > SHA256SUMS.txt
           cat SHA256SUMS.txt
+          python - <<'PY'
+          import datetime, hashlib, json, os, pathlib, re
+          tag = os.environ["TAG_NAME"]
+          repo = os.environ["REPO_SLUG"]
+          is_pre = bool(re.search(r"-(alpha|beta|rc|dev)", tag, re.I))
+          assets = []
+          for p in sorted(pathlib.Path(".").glob("AgentDock-*")):
+              sha = hashlib.sha256(p.read_bytes()).hexdigest()
+              assets.append({
+                  "name": p.name,
+                  "size": p.stat().st_size,
+                  "sha256": sha,
+                  "browser_download_url": f"https://github.com/{repo}/releases/download/{tag}/{p.name}",
+              })
+          sums = pathlib.Path("SHA256SUMS.txt")
+          assets.append({
+              "name": sums.name,
+              "size": sums.stat().st_size,
+              "sha256": hashlib.sha256(sums.read_bytes()).hexdigest(),
+              "browser_download_url": f"https://github.com/{repo}/releases/download/{tag}/SHA256SUMS.txt",
+          })
+          manifest = {
+              "tag_name": tag,
+              "name": tag,
+              "version": tag.lstrip("v"),
+              "prerelease": is_pre,
+              "published_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "html_url": f"https://github.com/{repo}/releases/tag/{tag}",
+              "assets": assets,
+          }
+          pathlib.Path("latest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+          PY
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:

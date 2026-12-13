@@ -396,8 +396,9 @@ def create_control_app(
     async def api_update_check(request: Request) -> JSONResponse:
         raw_pre = request.query_params.get("prerelease")
         inc_pre = None if raw_pre is None else raw_pre not in ("0", "false", "no")
+        force = request.query_params.get("force", "0") in ("1", "true", "yes")
         try:
-            res = await asyncio.to_thread(upd.check_for_updates, inc_pre)
+            res = await asyncio.to_thread(upd.check_for_updates, inc_pre, force)
             return JSONResponse(res)
         except Exception as exc:
             return JSONResponse({"ok": False, "error": f"检查更新失败：{exc}"})
