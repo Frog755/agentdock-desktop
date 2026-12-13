@@ -16,7 +16,14 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from agentdock_desktop.config import AgentDockConfig
-from agentdock_desktop.supervisor import AgentDockSupervisor, _find_free_port, sync_legacy_env
+from agentdock_desktop.supervisor import (
+    AgentDockSupervisor,
+    _EDGE_LOC_RE,
+    _REG_CONN_RE,
+    _edge_city,
+    _find_free_port,
+    sync_legacy_env,
+)
 
 
 class _FakeHealthHandler(BaseHTTPRequestHandler):
@@ -109,6 +116,26 @@ class Stage2SupervisorTests(unittest.TestCase):
                     os.environ.pop("AGENTDOCK_DATA_DIR", None)
                 else:
                     os.environ["AGENTDOCK_DATA_DIR"] = old_data
+
+    def test_parse_cloudflared_edge_locations_and_log_lines(self):
+        sample_metrics = (
+            'cloudflared_tunnel_ha_connections 4\n'
+            'cloudflared_tunnel_server_locations{connection_id="0",edge_location="sjc08"} 1\n'
+            'cloudflared_tunnel_server_locations{connection_id="1",edge_location="nrt04"} 1\n'
+            'cloudflared_tunnel_server_locations{connection_id="1",edge_location="hkg01"} 0\n'
+        )
+        hits = _EDGE_LOC_RE.findall(sample_metrics)
+        self.assertEqual(hits, [("0", "sjc08"), ("1", "nrt04")])
+        self.assertIn("圣何塞", _edge_city("sjc08"))
+        self.assertIn("东京", _edge_city("nrt04"))
+
+        log_line = "2026-12-13T03:05:50Z INF Registered tunnel connection connIndex=0 connection=abc ip=198.41.200.53 location=sjc08 protocol=http2"
+        m = _REG_CONN_RE.search(log_line)
+        self.assertIsNotNone(m)
+        self.assertEqual(m.group("idx"), "0")
+        self.assertEqual(m.group("ip"), "198.41.200.53")
+        self.assertEqual(m.group("loc"), "sjc08")
+        self.assertEqual(m.group("proto"), "http2")
 
     def test_sync_legacy_env_preserves_custom_vars(self):
         with tempfile.TemporaryDirectory() as tmp:

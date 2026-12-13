@@ -308,6 +308,61 @@
   }
   .node-chip small { color: var(--muted); font-weight: 500; }
 
+  .conn-toggle {
+    display: inline-flex; align-items: center; gap: 4px; margin-left: 8px;
+    padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 700;
+    background: rgba(239, 246, 255, 0.85); color: #2563eb;
+    border: 1px solid rgba(37, 99, 235, 0.22); cursor: pointer;
+    vertical-align: middle;
+  }
+  .conn-toggle:hover { background: rgba(219, 234, 254, 0.95); }
+  .conn-drawer {
+    margin: 8px 0 4px; padding: 10px; border-radius: 14px;
+    background: rgba(255, 255, 255, 0.62); border: 1px solid rgba(15, 23, 42, 0.07);
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 8px;
+    animation: panelEnter 0.28s var(--spring) both;
+  }
+  .conn-item {
+    padding: 9px 11px; border-radius: 11px;
+    background: rgba(255, 255, 255, 0.86); border: 1px solid rgba(22, 163, 74, 0.22);
+    box-shadow: 0 3px 10px rgba(15, 23, 42, 0.04);
+    font-size: 12px;
+  }
+  .conn-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
+  .conn-badge {
+    font-family: var(--mono); font-size: 11px; font-weight: 700; color: #15803d;
+    background: rgba(220, 252, 231, 0.85); padding: 2px 7px; border-radius: 999px;
+  }
+  .conn-meta { color: var(--muted); font-family: var(--mono); font-size: 11px; line-height: 1.45; }
+
+  .guide-pills { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+  .guide-pill {
+    padding: 8px 15px; border-radius: 999px; font-size: 13px; font-weight: 600;
+    background: rgba(255,255,255,0.72); border: 1px solid rgba(15,23,42,0.09);
+    color: var(--muted); cursor: pointer;
+  }
+  .guide-pill.active {
+    background: linear-gradient(135deg, #2563eb, #0ea5e9); color: #fff;
+    border-color: transparent; box-shadow: 0 6px 16px rgba(37,99,235,0.22);
+  }
+  .guide-steps { display: grid; gap: 10px; margin-bottom: 14px; }
+  .guide-step {
+    display: flex; gap: 12px; align-items: flex-start;
+    padding: 12px 14px; border-radius: 14px;
+    background: rgba(255,255,255,0.72); border: 1px solid rgba(15,23,42,0.07);
+    box-shadow: var(--shadow-btn);
+  }
+  .step-num {
+    flex-shrink: 0; width: 24px; height: 24px; border-radius: 8px;
+    background: rgba(37, 99, 235, 0.12); color: #2563eb;
+    display: grid; place-items: center; font-weight: 800; font-size: 12px;
+  }
+  .code-snippet {
+    background: rgba(255,255,255,0.88); border: 1px solid rgba(15,23,42,0.08);
+    border-radius: 12px; padding: 12px 14px; font-family: var(--mono); font-size: 12px;
+    color: #0f172a; overflow-x: auto; white-space: pre; line-height: 1.55; margin: 8px 0 0;
+  }
+
   .hidden { display: none !important; }
   .toast {
     position: fixed; right: 22px; bottom: 22px; z-index: 999;
@@ -507,6 +562,7 @@
   <div id="dashView" class="hidden">
     <div class="tabs">
       <div class="tab active" id="tabOverview" onclick="switchTab('overview')">总览与控制</div>
+      <div class="tab" id="tabGuides" onclick="switchTab('guides')">各平台接入教程</div>
       <div class="tab" id="tabLogs" onclick="switchTab('logs')">实时日志流</div>
       <div class="tab" id="tabSettings" onclick="switchTab('settings')">参数设置</div>
     </div>
@@ -518,7 +574,14 @@
           <span class="muted" id="backendBadge">-</span>
         </h2>
         <div class="kv"><span>MCP Server 状态</span><strong id="stServer">-</strong></div>
-        <div class="kv"><span>Cloudflare 隧道</span><strong id="stTunnel">-</strong></div>
+        <div class="kv">
+          <span>Cloudflare 隧道</span>
+          <strong style="display:inline-flex;align-items:center;flex-wrap:wrap;justify-content:flex-end;">
+            <span id="stTunnel">-</span>
+            <button id="btnToggleConns" class="conn-toggle hidden" onclick="toggleConnections()">0连接 ▾</button>
+          </strong>
+        </div>
+        <div id="connDrawer" class="conn-drawer hidden"></div>
         <div class="kv"><span>看门狗守护</span><strong id="stWatchdog">-</strong></div>
         <div class="kv"><span>工具审批模式</span><strong id="stConfirm">-</strong></div>
         <div class="btn-row" style="margin-top:16px;">
@@ -533,7 +596,10 @@
       <div class="card span-6 delay-2">
         <h2>
           <span>MCP 接入地址</span>
-          <button onclick="toggleReveal()">👁️ 显示 / 遮罩</button>
+          <div class="btn-row">
+            <button onclick="switchTab('guides')">📘 接入教程</button>
+            <button onclick="toggleReveal()">👁️ 显示 / 遮罩</button>
+          </div>
         </h2>
         <div class="field">
           <label>公网连接地址（填入 ChatGPT / Claude / Gemini 连接器）</label>
@@ -558,6 +624,64 @@
           <span class="muted" id="clashHeadline">检测中...</span>
         </h2>
         <div id="clashNodesArea" class="muted">未启用或未检测到本地 Clash 控制口。</div>
+      </div>
+    </div>
+
+    <div id="panelGuides" class="card hidden">
+      <h2>
+        <span>各 AI 平台添加自定义 MCP 连接器教程</span>
+        <div class="btn-row">
+          <button class="primary" onclick="copyEndpoint('public')">📋 复制公网 MCP URL</button>
+          <button onclick="copyEndpoint('local')">📋 复制本机 URL</button>
+        </div>
+      </h2>
+      <div class="guide-pills">
+        <button class="guide-pill active" id="gpChatgpt" onclick="selectGuide('chatgpt')">ChatGPT 网页端</button>
+        <button class="guide-pill" id="gpGemini" onclick="selectGuide('gemini')">Gemini (Web / CLI / Antigravity)</button>
+        <button class="guide-pill" id="gpClaude" onclick="selectGuide('claude')">Claude (网页端 / CLI)</button>
+        <button class="guide-pill" id="gpCursor" onclick="selectGuide('cursor')">Cursor / Windsurf</button>
+      </div>
+
+      <div id="guideChatgpt">
+        <div class="guide-steps">
+          <div class="guide-step"><div class="step-num">1</div><div><strong>开启开发者模式</strong><div class="muted">打开 ChatGPT 网页端（Plus / Pro / Team / Enterprise）→ 点击左下角头像 → <b>Settings（设置）</b> → <b>Apps / Connectors（连接器）</b> → <b>Advanced（高级）</b>，打开 <b>Developer Mode（开发者模式）</b>。</div></div></div>
+          <div class="guide-step"><div class="step-num">2</div><div><strong>新建自定义连接器</strong><div class="muted">返回 <b>Connectors</b> 页面，点击右上角 <b>Create（创建）</b> 新建自定义 MCP 连接器。</div></div></div>
+          <div class="guide-step"><div class="step-num">3</div><div><strong>填写名称、公网 URL 与鉴权方式</strong><div class="muted">名称填 <code>AgentDock</code>；<b>MCP Server URL</b> 粘贴上方的<b>公网 MCP URL</b>；<b>Authentication（鉴权）</b> 选择 <b>No authentication（无鉴权）</b>（高强度 Secret 已内置在路径中）。</div></div></div>
+          <div class="guide-step"><div class="step-num">4</div><div><strong>在对话中启用 & 工具变更后刷新</strong><div class="muted">勾选信任确认并保存；新建对话后在输入框下方 <code>+</code> / 工具栏勾选 <code>AgentDock</code> 即可直连本机。以后若切换了免确认模式或新增工具，只需回到连接器详情点一次 <b>Refresh</b>。</div></div></div>
+        </div>
+      </div>
+
+      <div id="guideGemini" class="hidden">
+        <div class="guide-steps">
+          <div class="guide-step"><div class="step-num">1</div><div><strong>Google Gemini CLI（推荐原生接入）</strong><div class="muted">编辑 <code>~/.gemini/settings.json</code>，将下方配置加入 <code>mcpServers</code>（本机用 <code>127.0.0.1</code> 延迟最低，远程设备填公网 URL）：</div>
+            <pre class="code-snippet" id="snipGeminiCli"></pre>
+            <div class="btn-row" style="margin-top:8px;"><button onclick="copySnippet('gemini-cli', 'local')">复制本机配置 JSON</button><button onclick="copySnippet('gemini-cli', 'public')">复制公网配置 JSON</button></div>
+          </div></div>
+          <div class="guide-step"><div class="step-num">2</div><div><strong>Google Antigravity（IDE / 桌面端）</strong><div class="muted">在 Antigravity 的 MCP 配置文件 <code>mcp_config.json</code> 中添加以下 <code>serverUrl</code> 条目，保存后刷新 MCP 面板即可生效：</div>
+            <pre class="code-snippet" id="snipAntigravity"></pre>
+            <div class="btn-row" style="margin-top:8px;"><button onclick="copySnippet('antigravity', 'local')">复制本机配置 JSON</button><button onclick="copySnippet('antigravity', 'public')">复制公网配置 JSON</button></div>
+          </div></div>
+          <div class="guide-step"><div class="step-num">3</div><div><strong>Gemini 网页端（gemini.google.com）说明</strong><div class="muted">官方 Gemini 个人网页端目前未像 ChatGPT/Claude 一样内置自定义远程 MCP URL 入口；若要在 Gemini 网页侧调用本机工具，可通过支持 Streamable HTTP MCP 的浏览器插件 / 本地代理网关，直接填入上方的<b>公网 MCP URL</b>（无额外 OAuth 头）。</div></div></div>
+        </div>
+      </div>
+
+      <div id="guideClaude" class="hidden">
+        <div class="guide-steps">
+          <div class="guide-step"><div class="step-num">1</div><div><strong>Claude 网页端（claude.ai）</strong><div class="muted">左下角头像 → <b>Settings（设置）</b> → <b>Connectors（连接器）</b> → 点击 <b>Add custom connector</b>；名称填 <code>AgentDock</code>，<b>Remote MCP server URL</b> 粘贴<b>公网 MCP URL</b>，高级鉴权留空直接保存。</div></div></div>
+          <div class="guide-step"><div class="step-num">2</div><div><strong>Claude Code CLI 一行命令接入</strong><div class="muted">在终端运行以下一行命令即可完成注册（支持公网或本机直连）：</div>
+            <pre class="code-snippet" id="snipClaudeCli"></pre>
+            <div class="btn-row" style="margin-top:8px;"><button onclick="copySnippet('claude-cli', 'public')">复制公网命令</button><button onclick="copySnippet('claude-cli', 'local')">复制本机命令</button></div>
+          </div></div>
+        </div>
+      </div>
+
+      <div id="guideCursor" class="hidden">
+        <div class="guide-steps">
+          <div class="guide-step"><div class="step-num">1</div><div><strong>Cursor / Windsurf 全局 MCP 配置</strong><div class="muted">打开 <b>Settings → Tools & Integrations / MCP → Add new global MCP server</b>（或编辑 <code>~/.cursor/mcp.json</code>），粘贴下方 JSON 保存即自动发现全部工具：</div>
+            <pre class="code-snippet" id="snipCursor"></pre>
+            <div class="btn-row" style="margin-top:8px;"><button onclick="copySnippet('cursor', 'local')">复制本机 JSON</button><button onclick="copySnippet('cursor', 'public')">复制公网 JSON</button></div>
+          </div></div>
+        </div>
       </div>
     </div>
 
@@ -655,6 +779,8 @@ const state = {
   revealedEndpoints: null,
   rawLogs: [],
   activeTab: 'overview',
+  activeGuide: 'chatgpt',
+  connsExpanded: false,
   step: 1,
 };
 
@@ -950,13 +1076,28 @@ function updateStatusUI(st, cfg) {
   document.getElementById('stServer').textContent = st.server.local_ok
     ? `在线 (PID ${st.server.pid || '-'}, ${st.server.latency_ms}ms)`
     : (st.server.running ? '启动中 / 端口未就绪' : '已停止');
-  const conn = st.tunnel.ready_connections != null ? ` · ${st.tunnel.ready_connections}连接` : '';
   const pub = st.tunnel.public_base ? (st.tunnel.public_ok ? ` · 公网200 (${st.tunnel.public_latency_ms}ms)` : ` · 公网(${st.tunnel.public_code || '探测中'})`) : '';
   document.getElementById('stTunnel').textContent = st.tunnel.mode === 'off'
     ? '已关闭（仅本机）'
-    : (st.tunnel.running ? `运行中 (${st.tunnel.protocol})${conn}${pub}` : '离线');
+    : (st.tunnel.running ? `运行中 (${st.tunnel.protocol})${pub}` : '离线');
+
+  const conns = st.tunnel.connections || [];
+  const connBtn = document.getElementById('btnToggleConns');
+  const connDrawer = document.getElementById('connDrawer');
+  if (st.tunnel.running && (st.tunnel.ready_connections != null || conns.length)) {
+    const cnt = st.tunnel.ready_connections != null ? st.tunnel.ready_connections : conns.length;
+    connBtn.classList.remove('hidden');
+    connBtn.textContent = `${cnt}连接 ${state.connsExpanded ? '▴' : '▾'}`;
+    renderConnections(conns);
+    connDrawer.classList.toggle('hidden', !state.connsExpanded);
+  } else {
+    connBtn.classList.add('hidden');
+    connDrawer.classList.add('hidden');
+  }
+
   document.getElementById('stWatchdog').textContent = st.watchdog.running ? '守护中' : '未激活';
   document.getElementById('stConfirm').textContent = cfg.no_confirm ? '⚡ 全免确认 (NO_CONFIRM=1)' : '🛡️ 分级确认';
+  renderGuideSnippets(st, cfg);
 
   if (state.revealed && state.revealedEndpoints) {
     document.getElementById('epLocal').textContent = state.revealedEndpoints.local_mcp || '-';
@@ -1039,9 +1180,110 @@ async function copyEndpoint(which) {
   }
 }
 
+function toggleConnections() {
+  state.connsExpanded = !state.connsExpanded;
+  if (state.status && state.boot) {
+    updateStatusUI(state.status, state.boot.config);
+  }
+}
+
+function renderConnections(conns) {
+  const drawer = document.getElementById('connDrawer');
+  drawer.innerHTML = '';
+  if (!conns.length) {
+    const empty = document.createElement('div');
+    empty.className = 'muted';
+    empty.textContent = '已建立隧道连接，暂未读取到单条边缘节点明细。';
+    drawer.appendChild(empty);
+    return;
+  }
+  for (const c of conns) {
+    const item = document.createElement('div');
+    item.className = 'conn-item';
+    const head = document.createElement('div');
+    head.className = 'conn-head';
+    const title = document.createElement('strong');
+    title.textContent = `通道 #${c.id} · ${c.location || '-'}`;
+    const badge = document.createElement('span');
+    badge.className = 'conn-badge';
+    badge.textContent = (c.protocol || 'active').toUpperCase();
+    head.appendChild(title);
+    head.appendChild(badge);
+    item.appendChild(head);
+
+    const meta = document.createElement('div');
+    meta.className = 'conn-meta';
+    const lines = [];
+    if (c.city) lines.push(`节点: ${c.city}`);
+    if (c.ip) lines.push(`边缘 IP: ${c.ip}`);
+    if (c.connected_at) lines.push(`注册于: ${c.connected_at.replace('T', ' ').replace('Z', ' UTC')}`);
+    meta.textContent = lines.join('\n') || 'Cloudflare HA 边缘通道在线';
+    meta.style.whiteSpace = 'pre-line';
+    item.appendChild(meta);
+    drawer.appendChild(item);
+  }
+}
+
+function selectGuide(name) {
+  state.activeGuide = name;
+  ['chatgpt', 'gemini', 'claude', 'cursor'].forEach(g => {
+    const cap = g[0].toUpperCase() + g.slice(1);
+    document.getElementById(`gp${cap}`).classList.toggle('active', g === name);
+    const box = document.getElementById(`guide${cap}`);
+    box.classList.toggle('hidden', g !== name);
+    if (g === name) {
+      box.style.animation = 'none';
+      box.offsetHeight;
+      box.style.animation = 'panelEnter 0.3s var(--spring) both';
+    }
+  });
+}
+
+function buildSnippetText(kind, url) {
+  if (kind === 'gemini-cli') {
+    return JSON.stringify({ mcpServers: { agentdock: { httpUrl: url } } }, null, 2);
+  }
+  if (kind === 'antigravity') {
+    return JSON.stringify({ mcpServers: { agentdock: { serverUrl: url } } }, null, 2);
+  }
+  if (kind === 'cursor') {
+    return JSON.stringify({ mcpServers: { agentdock: { url } } }, null, 2);
+  }
+  if (kind === 'claude-cli') {
+    return `claude mcp add --transport http agentdock "${url}"`;
+  }
+  return url;
+}
+
+function renderGuideSnippets(st, cfg) {
+  const pubBase = st.tunnel.public_base;
+  const maskedPub = pubBase ? `${pubBase.replace(/\/$/, '')}/${cfg.secret_masked}/mcp` : 'https://your-domain.com/<SECRET>/mcp';
+  const maskedLoc = cfg.mcp_local_url_masked || `http://127.0.0.1:${cfg.port}/<SECRET>/mcp`;
+  document.getElementById('snipGeminiCli').textContent = buildSnippetText('gemini-cli', maskedLoc);
+  document.getElementById('snipAntigravity').textContent = buildSnippetText('antigravity', maskedLoc);
+  document.getElementById('snipCursor').textContent = buildSnippetText('cursor', maskedLoc);
+  document.getElementById('snipClaudeCli').textContent = buildSnippetText('claude-cli', maskedPub);
+}
+
+async function copySnippet(kind, which) {
+  const res = await api('/api/reveal-endpoints', { method: 'POST', body: '{}' });
+  const url = which === 'public' ? res.public_mcp : res.local_mcp;
+  if (!url) {
+    showToast('当前暂无可用的公网地址，请先配置或启动隧道');
+    return;
+  }
+  const text = buildSnippetText(kind, url);
+  try {
+    await navigator.clipboard.writeText(text);
+    showToast('已复制完整配置（含真实密钥）到剪贴板');
+  } catch {
+    showToast('复制失败，请检查剪贴板权限');
+  }
+}
+
 function switchTab(tab) {
   state.activeTab = tab;
-  ['overview', 'logs', 'settings'].forEach(t => {
+  ['overview', 'guides', 'logs', 'settings'].forEach(t => {
     const cap = t[0].toUpperCase() + t.slice(1);
     document.getElementById(`tab${cap}`).classList.toggle('active', t === tab);
     const panel = document.getElementById(`panel${cap}`);

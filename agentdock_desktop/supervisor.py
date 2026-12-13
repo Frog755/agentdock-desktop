@@ -33,12 +33,49 @@ from .platform_compat import (
     get_bin_dir,
     get_config_dir,
     kill_process_tree,
+    repo_root,
     server_script_path,
     subprocess_kwargs,
 )
 
 _QUICK_TUNNEL_RE = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com\b")
 _READY_CONN_RE = re.compile(r"(?:readyConnections|ha_connections)\s+(\d+)")
+_EDGE_LOC_RE = re.compile(
+    r'cloudflared_tunnel_server_locations\{[^}]*connection_id="(\d+)"[^}]*edge_location="([^"]+)"[^}]*\}\s+1(?:\.0+)?\b'
+)
+_REG_CONN_RE = re.compile(
+    r"(?:(?P<ts>\d{4}-\d{2}-\d{2}T[\d:]+Z)\s+)?.*Registered tunnel connection\s+"
+    r"connIndex=(?P<idx>\d+).*?ip=(?P<ip>[^\s]+).*?location=(?P<loc>[^\s]+).*?protocol=(?P<proto>[^\s]+)"
+)
+_IATA_CITIES: dict[str, str] = {
+    "sjc": "圣何塞 (San Jose)",
+    "lax": "洛杉矶 (Los Angeles)",
+    "sea": "西雅图 (Seattle)",
+    "sfo": "旧金山 (San Francisco)",
+    "nrt": "东京成田 (Tokyo)",
+    "hnd": "东京羽田 (Tokyo)",
+    "kix": "大阪 (Osaka)",
+    "hkg": "香港 (Hong Kong)",
+    "sin": "新加坡 (Singapore)",
+    "tpe": "台北 (Taipei)",
+    "icn": "首尔 (Seoul)",
+    "fra": "法兰克福 (Frankfurt)",
+    "lhr": "伦敦 (London)",
+    "ams": "阿姆斯特丹 (Amsterdam)",
+    "cdg": "巴黎 (Paris)",
+    "ord": "芝加哥 (Chicago)",
+    "iad": "阿什本 (Ashburn)",
+    "ewr": "纽瓦克 (Newark)",
+    "dfw": "达拉斯 (Dallas)",
+    "syd": "悉尼 (Sydney)",
+}
+
+
+def _edge_city(location: str) -> str:
+    code = (location or "")[:3].lower()
+    return _IATA_CITIES.get(code, "")
+
+
 AlertCallback = Callable[[str, str, str], None]
 
 
@@ -206,6 +243,7 @@ class AgentDockSupervisor:
         self._tunnel_proc: Optional[subprocess.Popen] = None
         self._metrics_port: int = 20241
         self._live_quick_url: str = ""
+        self._conn_meta: dict[int, dict[str, str]] = {}
         self._wanted_running: bool = False
         self._stop_event = threading.Event()
         self._last_overall: str = ""
@@ -258,6 +296,15 @@ class AgentDockSupervisor:
                     if m:
                         with self._lock:
                             self._live_quick_url = m.group(0)
+                    cm = _REG_CONN_RE.search(text)
+                    if cm:
+                        with self._lock:
+                            self._conn_meta[int(cm.group("idx"))] = {
+                                "ip": cm.group("ip"),
+                                "location": cm.group("loc"),
+                                "protocol": cm.group("proto"),
+                                "connected_at": cm.group("ts") or time.strftime("%H:%M:%S"),
+                            }
         except Exception:
             pass
 
@@ -438,7 +485,34 @@ class AgentDockSupervisor:
         self._stop_managed_proc("_server_proc")
         return self.start_all()
 
-    def _probe_cloudflared_metrics(self) -> Optional[int]:
+    def _read_tunnel_log_conn_meta(self) -> dict[int, dict[str, str]]:
+        """Parse most recent Registered tunnel connection lines per connIndex from tunnel log."""
+        with self._lock:
+            meta: dict[int, dict[str, str]] = {k: dict(v) for k, v in self._conn_meta.items()}
+        log_candidates = [repo_root() / "logs" / "tunnel.log"]
+        for lp in log_candidates:
+            if not lp.is_file():
+                continue
+            try:
+                size = lp.stat().st_size
+                with open(lp, "rb") as fh:
+                    if size > 65536:
+                        fh.seek(size - 65536)
+                    tail = fh.read().decode("utf-8", errors="replace")
+                for line in tail.splitlines():
+                    cm = _REG_CONN_RE.search(line)
+                    if cm:
+                        meta[int(cm.group("idx"))] = {
+                            "ip": cm.group("ip"),
+                            "location": cm.group("loc"),
+                            "protocol": cm.group("proto"),
+                            "connected_at": cm.group("ts") or "",
+                        }
+            except OSError:
+                continue
+        return meta
+
+    def _probe_cloudflared_metrics(self) -> tuple[Optional[int], list[dict[str, Any]]]:
         ports = [self._metrics_port] if self.backend() == "managed" else [20241, 20242]
         for port in ports:
             opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -446,11 +520,27 @@ class AgentDockSupervisor:
                 with opener.open(f"http://127.0.0.1:{port}/metrics", timeout=1.0) as resp:
                     text = resp.read().decode("utf-8", errors="replace")
                 m = _READY_CONN_RE.search(text)
-                if m:
-                    return int(m.group(1))
+                count = int(m.group(1)) if m else None
+                meta_map = self._read_tunnel_log_conn_meta()
+                conns: list[dict[str, Any]] = []
+                for idx_s, loc in _EDGE_LOC_RE.findall(text):
+                    idx = int(idx_s)
+                    info = meta_map.get(idx, {})
+                    loc_match = (info.get("location") == loc)
+                    conns.append({
+                        "id": idx,
+                        "location": loc,
+                        "city": _edge_city(loc),
+                        "ip": info.get("ip", "") if loc_match else "",
+                        "protocol": info.get("protocol", "") if loc_match else "",
+                        "connected_at": info.get("connected_at", "") if loc_match else "",
+                    })
+                conns.sort(key=lambda x: x["id"])
+                if count is not None or conns:
+                    return (count if count is not None else len(conns)), conns
             except Exception:
                 continue
-        return None
+        return None, []
 
     def _resolve_clash_endpoint(self) -> Optional[str]:
         for cand in _clash_api_candidates(self.cfg.clash_api):
@@ -548,7 +638,7 @@ class AgentDockSupervisor:
                 srv_pid = (self._server_proc.pid if (self._server_proc and self._server_proc.poll() is None) else local_data.get("pid"))
                 wd_running = True
 
-        ready_conns = self._probe_cloudflared_metrics() if tun_running else None
+        ready_conns, tunnel_conns = self._probe_cloudflared_metrics() if tun_running else (None, [])
         with self._lock:
             pub_base = self.cfg.public_domain.strip()
             if pub_base and not pub_base.startswith(("http://", "https://")):
@@ -619,6 +709,7 @@ class AgentDockSupervisor:
                 "mode": self.cfg.tunnel_mode,
                 "protocol": self.cfg.tunnel_protocol,
                 "ready_connections": ready_conns,
+                "connections": tunnel_conns,
                 "public_base": pub_base,
                 "public_ok": pub_ok,
                 "public_code": pub_code,
