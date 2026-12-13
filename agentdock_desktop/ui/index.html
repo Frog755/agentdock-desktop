@@ -308,33 +308,6 @@
   }
   .node-chip small { color: var(--muted); font-weight: 500; }
 
-  .conn-toggle {
-    display: inline-flex; align-items: center; gap: 4px; margin-left: 8px;
-    padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 700;
-    background: rgba(239, 246, 255, 0.85); color: #2563eb;
-    border: 1px solid rgba(37, 99, 235, 0.22); cursor: pointer;
-    vertical-align: middle;
-  }
-  .conn-toggle:hover { background: rgba(219, 234, 254, 0.95); }
-  .conn-drawer {
-    margin: 8px 0 4px; padding: 10px; border-radius: 14px;
-    background: rgba(255, 255, 255, 0.62); border: 1px solid rgba(15, 23, 42, 0.07);
-    display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 8px;
-    animation: panelEnter 0.28s var(--spring) both;
-  }
-  .conn-item {
-    padding: 9px 11px; border-radius: 11px;
-    background: rgba(255, 255, 255, 0.86); border: 1px solid rgba(22, 163, 74, 0.22);
-    box-shadow: 0 3px 10px rgba(15, 23, 42, 0.04);
-    font-size: 12px;
-  }
-  .conn-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
-  .conn-badge {
-    font-family: var(--mono); font-size: 11px; font-weight: 700; color: #15803d;
-    background: rgba(220, 252, 231, 0.85); padding: 2px 7px; border-radius: 999px;
-  }
-  .conn-meta { color: var(--muted); font-family: var(--mono); font-size: 11px; line-height: 1.45; }
-
   .guide-pills { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
   .guide-pill {
     padding: 8px 15px; border-radius: 999px; font-size: 13px; font-weight: 600;
@@ -599,14 +572,7 @@
           <span class="muted" id="backendBadge">-</span>
         </h2>
         <div class="kv"><span>MCP Server 状态</span><strong id="stServer">-</strong></div>
-        <div class="kv">
-          <span>Cloudflare 隧道</span>
-          <strong style="display:inline-flex;align-items:center;flex-wrap:wrap;justify-content:flex-end;">
-            <span id="stTunnel">-</span>
-            <button id="btnToggleConns" class="conn-toggle hidden" onclick="toggleConnections()">0连接 ▾</button>
-          </strong>
-        </div>
-        <div id="connDrawer" class="conn-drawer hidden"></div>
+        <div class="kv"><span>Cloudflare 隧道</span><strong id="stTunnel">-</strong></div>
         <div class="kv"><span>看门狗守护</span><strong id="stWatchdog">-</strong></div>
         <div class="kv"><span>工具审批模式</span><strong id="stConfirm">-</strong></div>
         <div class="btn-row" style="margin-top:16px;">
@@ -645,8 +611,8 @@
 
       <div class="card span-12 delay-2" id="clientsCard">
         <h2>
-          <span>已接入的 AI 平台客户端 <small class="muted" id="clientsSummary" style="font-weight:500;margin-left:6px;"></small></span>
-          <button id="btnToggleScripts" onclick="toggleLocalScripts()">显示本地探活脚本</button>
+          <span>已接入的 AI 平台客户端</span>
+          <span class="muted" id="clientsSummary">-</span>
         </h2>
         <div id="clientsArea" class="muted">正在扫描近期连接的 AI 平台...</div>
       </div>
@@ -813,8 +779,6 @@ const state = {
   rawLogs: [],
   activeTab: 'overview',
   activeGuide: 'chatgpt',
-  connsExpanded: false,
-  showLocalScripts: false,
   step: 1,
 };
 
@@ -1115,20 +1079,6 @@ function updateStatusUI(st, cfg) {
     ? '已关闭（仅本机）'
     : (st.tunnel.running ? `运行中 (${st.tunnel.protocol})${pub}` : '离线');
 
-  const conns = st.tunnel.connections || [];
-  const connBtn = document.getElementById('btnToggleConns');
-  const connDrawer = document.getElementById('connDrawer');
-  if (st.tunnel.running && (st.tunnel.ready_connections != null || conns.length)) {
-    const cnt = st.tunnel.ready_connections != null ? st.tunnel.ready_connections : conns.length;
-    connBtn.classList.remove('hidden');
-    connBtn.textContent = `${cnt}条隧道通道 ${state.connsExpanded ? '▴' : '▾'}`;
-    renderConnections(conns);
-    connDrawer.classList.toggle('hidden', !state.connsExpanded);
-  } else {
-    connBtn.classList.add('hidden');
-    connDrawer.classList.add('hidden');
-  }
-
   document.getElementById('stWatchdog').textContent = st.watchdog.running ? '守护中' : '未激活';
   document.getElementById('stConfirm').textContent = cfg.no_confirm ? '⚡ 全免确认 (NO_CONFIRM=1)' : '🛡️ 分级确认';
   renderClients(st.clients || []);
@@ -1215,12 +1165,6 @@ async function copyEndpoint(which) {
   }
 }
 
-function toggleLocalScripts() {
-  state.showLocalScripts = !state.showLocalScripts;
-  document.getElementById('btnToggleScripts').textContent = state.showLocalScripts ? '隐藏本地探活脚本' : '显示本地探活脚本';
-  if (state.status) renderClients(state.status.clients || []);
-}
-
 function formatIdle(sec) {
   if (sec == null || sec >= 999999) return '未知';
   if (sec < 60) return `${sec}秒前`;
@@ -1236,15 +1180,14 @@ function renderClients(clients) {
   const activeCount = aiOnly.filter(c => c.status === 'active').length;
   summary.textContent = aiOnly.length ? `活跃 ${activeCount} · 近期识别 ${aiOnly.length} 个 AI 平台` : '暂无 AI 平台接入记录';
 
-  const visible = state.showLocalScripts ? clients : aiOnly;
   area.innerHTML = '';
-  if (!visible.length) {
+  if (!aiOnly.length) {
     area.className = 'muted';
     area.textContent = '近期尚未检测到 AI 平台调用；在 ChatGPT / Gemini / AWS Quick / Claude 中发起一次调用后会自动识别并显示在这里。';
     return;
   }
   area.className = 'clients-grid';
-  for (const c of visible) {
+  for (const c of aiOnly) {
     const card = document.createElement('div');
     card.className = c.status === 'active' ? 'client-card active' : 'client-card';
 
@@ -1276,50 +1219,6 @@ function renderClients(clients) {
     card.appendChild(ua);
 
     area.appendChild(card);
-  }
-}
-
-function toggleConnections() {
-  state.connsExpanded = !state.connsExpanded;
-  if (state.status && state.boot) {
-    updateStatusUI(state.status, state.boot.config);
-  }
-}
-
-function renderConnections(conns) {
-  const drawer = document.getElementById('connDrawer');
-  drawer.innerHTML = '';
-  if (!conns.length) {
-    const empty = document.createElement('div');
-    empty.className = 'muted';
-    empty.textContent = '已建立隧道连接，暂未读取到单条边缘节点明细。';
-    drawer.appendChild(empty);
-    return;
-  }
-  for (const c of conns) {
-    const item = document.createElement('div');
-    item.className = 'conn-item';
-    const head = document.createElement('div');
-    head.className = 'conn-head';
-    const title = document.createElement('strong');
-    title.textContent = `通道 #${c.id} · ${c.location || '-'}`;
-    const badge = document.createElement('span');
-    badge.className = 'conn-badge';
-    badge.textContent = (c.protocol || 'active').toUpperCase();
-    head.appendChild(title);
-    head.appendChild(badge);
-    item.appendChild(head);
-
-    const meta = document.createElement('div');
-    meta.className = 'conn-meta';
-    const lines = [];
-    if (c.city) lines.push(`节点: ${c.city}`);
-    if (c.ip) lines.push(`边缘 IP: ${c.ip}`);
-    if (c.connected_at) lines.push(`注册于: ${c.connected_at.replace('T', ' ').replace('Z', ' UTC')}`);
-    meta.textContent = lines.join('\n') || 'Cloudflare HA 边缘通道在线';
-    meta.style.whiteSpace = 'pre-line';
-    item.appendChild(meta);
-    drawer.appendChild(item);
   }
 }
 

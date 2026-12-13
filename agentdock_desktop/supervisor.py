@@ -820,8 +820,7 @@ class AgentDockSupervisor:
             if self.cfg.tunnel_mode == "off":
                 headline = f"仅本机运行 ({local_ms}ms)"
             elif pub_ok:
-                conn_txt = f" · {ready_conns}连接" if ready_conns is not None else ""
-                headline = f"全链路畅通 · 公网200 ({pub_ms}ms){conn_txt}"
+                headline = f"全链路畅通 · 公网200 ({pub_ms}ms)"
             else:
                 headline = f"运行中 · 本机正常 ({local_ms}ms)"
 
