@@ -17,6 +17,7 @@
 #   5. 回收站走 send2trash 的 Freedesktop 实现（~/.local/share/Trash）
 
 import base64
+import collections
 import contextlib
 import datetime as dt
 import difflib
@@ -1116,6 +1117,76 @@ class RemoteCommandTimeout(Exception):
     """固定 X5 SSH 目标上的远程命令执行超时。"""
 
 
+_SENSITIVE_ARG_KEYS = ("password", "passwd", "secret", "token", "private_key", "credential")
+_TOOL_TELEMETRY_LOCK = threading.Lock()
+_ACTIVE_TOOLS: dict[str, dict] = {}
+_RECENT_TOOLS: collections.deque = collections.deque(maxlen=60)
+
+
+def _safe_args_preview(args: dict) -> dict:
+    return {
+        k: ("[REDACTED]" if any(m in k.lower() for m in _SENSITIVE_ARG_KEYS) else _clip(v, 160))
+        for k, v in (args or {}).items()
+    }
+
+
+def _summarize_tool_args(tool: str, args: dict) -> str:
+    safe = _safe_args_preview(args)
+    if not safe:
+        return tool
+    if tool in ("read_file", "write_file", "edit_file", "list_dir", "recycle_delete", "view_image"):
+        target = safe.get("path") or safe.get("paths") or safe.get("action") or ""
+        extra = ""
+        if tool == "read_file" and (safe.get("offset") or safe.get("limit")):
+            off = safe.get("offset", 1)
+            lim = safe.get("limit", "")
+            extra = f" · L{off}" + (f"+{lim}" if lim else "")
+        return _clip(f"{target}{extra}".strip() or tool, 120)
+    if tool in ("run_command", "run_background", "ssh_x5"):
+        cmd = str(safe.get("command") or "").strip().replace("\n", " ")
+        return _clip(cmd or tool, 120)
+    if tool in ("grep_files", "search_files"):
+        pat = str(safe.get("pattern") or "")
+        root = str(safe.get("path") or safe.get("root") or ".")
+        return _clip(f"{pat} ({root})" if pat else root, 120)
+    if tool in ("computer_use", "memory", "process"):
+        act = str(safe.get("action") or "")
+        detail = safe.get("query") or safe.get("key") or safe.get("text") or safe.get("pid") or ""
+        if safe.get("x") is not None and safe.get("y") is not None:
+            detail = f"({safe['x']}, {safe['y']})"
+        return _clip(f"{act} {detail}".strip() or tool, 120)
+    parts = [f"{k}={v}" for k, v in list(safe.items())[:3] if v not in ("", None)]
+    return _clip(" · ".join(parts) or tool, 120)
+
+
+def _finish_tool_telemetry(
+    call_id: str,
+    tool: str,
+    client: str,
+    summary: str,
+    ok: bool,
+    ms: int,
+    safe_args: dict,
+    code: str | None = None,
+    rule: str | None = None,
+) -> None:
+    rec = {
+        "id": call_id,
+        "ts": time.time(),
+        "tool": tool,
+        "ok": ok,
+        "duration_ms": ms,
+        "client": client,
+        "summary": summary,
+        "args": safe_args,
+        "code": code or "",
+        "rule": rule or "",
+    }
+    with _TOOL_TELEMETRY_LOCK:
+        _ACTIVE_TOOLS.pop(call_id, None)
+        _RECENT_TOOLS.appendleft(rec)
+
+
 # ── 结构化日志 ────────────────────────────────────────────────────────
 def _log(session: str, tool: str, ok: bool, ms: int, args: dict, result: str, **extra) -> None:
     rec = {
@@ -1132,12 +1203,10 @@ def _log(session: str, tool: str, ok: bool, ms: int, args: dict, result: str, **
         if v not in (None, ""):
             rec[k] = _clip(v, 300) if isinstance(v, str) else v
     # 不把密码、令牌、密钥等认证材料写入本地 JSONL 日志。
-    sensitive_markers = ("password", "passwd", "secret", "token", "private_key", "credential")
-    safe_args = {
-        k: ("[REDACTED]" if any(marker in k.lower() for marker in sensitive_markers) else _clip(v))
+    rec["args"] = {
+        k: ("[REDACTED]" if any(marker in k.lower() for marker in _SENSITIVE_ARG_KEYS) else _clip(v))
         for k, v in args.items()
     }
-    rec["args"] = safe_args
     line = json.dumps(rec, ensure_ascii=False)
     try:
         with open(
@@ -1325,6 +1394,9 @@ def _path_suggestion(message: str) -> str:
 def _run(tool: str, session: str, args: dict, fn, idem: str = "", idem_paths=None):
     client = _client_tag()
     session_key, request_id = _caller_ids(session)
+    call_id = f"{int(time.time() * 1000)}-{secrets.token_hex(3)}"
+    summary = _summarize_tool_args(tool, args)
+    safe_args = _safe_args_preview(args)
     idem_key = ""
     # 没有请求 id（本地脚本 / 直接调用）就不做幂等：宁可重复执行，也不吞掉一次真实调用
     if idem and request_id and tool in _IDEMP_TOOLS:
@@ -1334,6 +1406,7 @@ def _run(tool: str, session: str, args: dict, fn, idem: str = "", idem_paths=Non
             cached = hit[0]
             _log(session, tool, True, 0, args, cached, code="IDEMPOTENT_HIT",
                  client=client, client_session=session_key, request_id=request_id)
+            _finish_tool_telemetry(call_id, tool, client, summary, True, 0, safe_args, code="IDEMPOTENT_HIT")
             ttl = _IDEMP_TTL if len(request_id) >= 8 else _IDEMP_SHORT_TTL
             return (f"[幂等命中：同一请求（id {request_id}）在 {int(ttl)} 秒内被重发，"
                     f"目标未变，未重复执行]\n" + cached)
@@ -1349,10 +1422,20 @@ def _run(tool: str, session: str, args: dict, fn, idem: str = "", idem_paths=Non
         )
         _log(session, tool, False, 0, args, msg, code="RATE_LIMITED", client=client,
              client_session=session_key, request_id=request_id)
+        _finish_tool_telemetry(call_id, tool, client, summary, False, 0, safe_args, code="RATE_LIMITED")
         return msg
 
     _GUARD_TLS.rule = None
     t0 = time.perf_counter()
+    with _TOOL_TELEMETRY_LOCK:
+        _ACTIVE_TOOLS[call_id] = {
+            "id": call_id,
+            "tool": tool,
+            "client": client,
+            "summary": summary,
+            "started_ts": time.time(),
+            "started_mono": t0,
+        }
     try:
         out = fn()
         ms = int((time.perf_counter() - t0) * 1000)
@@ -1360,6 +1443,7 @@ def _run(tool: str, session: str, args: dict, fn, idem: str = "", idem_paths=Non
         if isinstance(out, ToolResult):
             _log(session, tool, True, ms, args, "<ToolResult>", client=client,
                  client_session=session_key, request_id=request_id)
+            _finish_tool_telemetry(call_id, tool, client, summary, True, ms, safe_args)
             return out
         text = str(out)
         text = _clip_escaped(text, MAX_CHARS_DEFAULT, line_numbered=tool in ("read_file", "grep_files"))
@@ -1369,6 +1453,7 @@ def _run(tool: str, session: str, args: dict, fn, idem: str = "", idem_paths=Non
                 text = text + "\n" + hint
         _log(session, tool, True, ms, args, text, exit=_tail_exit(text),
              client=client, client_session=session_key, request_id=request_id)
+        _finish_tool_telemetry(call_id, tool, client, summary, True, ms, safe_args)
         if idem_key:
             _idem_put(idem_key, text, _fingerprint(idem_paths),
                       _IDEMP_TTL if len(request_id) >= 8 else _IDEMP_SHORT_TTL)
@@ -1391,6 +1476,7 @@ def _run(tool: str, session: str, args: dict, fn, idem: str = "", idem_paths=Non
     rule = getattr(_GUARD_TLS, "rule", None)
     _log(session, tool, False, ms, args, msg, code=code, rule=rule, client=client,
          client_session=session_key, request_id=request_id)
+    _finish_tool_telemetry(call_id, tool, client, summary, False, ms, safe_args, code=code, rule=rule)
     _GUARD_TLS.rule = None
     if code in ("DENIED",):
         _audit_failure(tool, args, msg, code, rule)
@@ -6479,7 +6565,26 @@ def _client_tracker_wrap(app):
                 return await app(scope, receive, send)
             with _CLIENT_TRACKER_LOCK:
                 items = sorted(_CLIENT_TRACKER.values(), key=lambda x: x["last_seen"], reverse=True)
-            body = json.dumps({"ok": True, "clients": items}, ensure_ascii=False).encode("utf-8")
+            now_mono = time.perf_counter()
+            with _TOOL_TELEMETRY_LOCK:
+                active_calls = [
+                    {
+                        "id": c["id"],
+                        "tool": c["tool"],
+                        "client": c["client"],
+                        "summary": c["summary"],
+                        "started_ts": c["started_ts"],
+                        "elapsed_ms": max(0, int((now_mono - c["started_mono"]) * 1000)),
+                    }
+                    for c in _ACTIVE_TOOLS.values()
+                ]
+                recent_calls = list(_RECENT_TOOLS)
+            body = json.dumps({
+                "ok": True,
+                "clients": items,
+                "active_calls": active_calls,
+                "recent_calls": recent_calls,
+            }, ensure_ascii=False).encode("utf-8")
             await send({
                 "type": "http.response.start",
                 "status": 200,

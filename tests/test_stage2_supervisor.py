@@ -36,6 +36,17 @@ class _FakeHealthHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
+        elif self.path == "/clients":
+            body = (
+                '{"ok": true, "clients": [{"user_agent": "Google", "calls": 2, "last_seen": 9999999999, "last_tool": "read_file"}], '
+                '"active_calls": [{"id": "a1", "tool": "run_command", "client": "Google", "summary": "echo TestSecretKey12345", "started_ts": 100.0, "elapsed_ms": 120}], '
+                '"recent_calls": [{"id": "r1", "ts": 9999999999, "tool": "read_file", "ok": true, "duration_ms": 15, "client": "Google", "summary": "README.md", "args": {"path": "README.md"}, "code": "", "rule": ""}]}'
+            ).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
         else:
             self.send_response(404)
             self.end_headers()
@@ -66,6 +77,14 @@ class Stage2SupervisorTests(unittest.TestCase):
             self.assertTrue(snap["server"]["local_ok"])
             self.assertEqual(snap["server"]["pid"], 99999)
             self.assertIn(f"127.0.0.1:{port}/TestSecretKey12345/mcp", snap["endpoints"]["local_mcp"])
+            # Tool telemetry from /clients is surfaced and secret-redacted
+            self.assertEqual(len(snap["active_calls"]), 1)
+            self.assertEqual(snap["active_calls"][0]["tool"], "run_command")
+            self.assertEqual(snap["active_calls"][0]["platform"]["id"], "gemini")
+            self.assertNotIn("TestSecretKey12345", snap["active_calls"][0]["summary"])
+            self.assertGreaterEqual(len(snap["tool_history"]), 1)
+            self.assertEqual(snap["tool_history"][0]["id"], "r1")
+            self.assertEqual(snap["tool_history"][0]["tool"], "read_file")
 
             # Quick/off modes must not leak stale public_domain into probe endpoints
             sup.update_config(AgentDockConfig(
@@ -130,6 +149,12 @@ class Stage2SupervisorTests(unittest.TestCase):
                     time.sleep(0.3)
                 self.assertTrue(healthy, f"managed server failed to pass /healthz: {snap} logs={sup.get_logs('server', 30)}")
                 self.assertEqual(snap["overall"], "green")
+                # Real server.py /clients exposes active_calls & recent_calls
+                from agentdock_desktop.supervisor import _http_get_json
+                c_code, c_data, _ = _http_get_json(f"http://127.0.0.1:{port}/clients", timeout=1.0)
+                self.assertEqual(c_code, 200)
+                self.assertIsInstance(c_data.get("active_calls"), list)
+                self.assertIsInstance(c_data.get("recent_calls"), list)
                 logs = sup.get_logs("server", 50)
                 self.assertTrue(any("全免确认" in line or "MCP 路径" in line for line in logs), logs)
                 # Raw secret must never leak into logs

@@ -91,28 +91,165 @@ svg.i{width:16px;height:16px;flex:none;stroke:currentColor;fill:none;stroke-widt
 .link:hover{border-bottom-color:var(--ink)}.link:hover svg{transform:translateX(2px)}
 .badge{display:inline-flex;align-items:center;gap:6px;font:500 11.5px/1 var(--f-ui);padding:5px 9px;border-radius:999px;background:var(--white);border:1px solid var(--line);color:var(--ink2);white-space:nowrap}
 
-/* ---------- overview hero ---------- */
-.hero{margin-top:8px;border-radius:24px;padding:28px 30px;position:relative;background:var(--ink);color:#fff;display:grid;grid-template-columns:1fr auto;gap:24px;align-items:center}
+/* ---------- overview hero (网关运行动画 + 条件链路诊断) ---------- */
+.hero{margin-top:8px;border-radius:24px;padding:22px 26px 24px;position:relative;background:var(--ink);color:#fff}
 .hero .glow{position:absolute;inset:0;border-radius:inherit;overflow:hidden;pointer-events:none}
 .hero .glow::before{content:"";position:absolute;width:520px;height:520px;right:-140px;top:-260px;border-radius:50%;background:radial-gradient(closest-side,color-mix(in srgb,var(--hc,#1fa463) 55%,transparent),transparent);opacity:.55;transition:background .6s}
 .hero .glow::after{content:"";position:absolute;width:380px;height:380px;left:30%;bottom:-300px;border-radius:50%;background:radial-gradient(closest-side,rgba(66,133,244,.35),transparent)}
 .hero>*{position:relative}
-.hs{display:flex;align-items:center;gap:14px}
-.hs .dot{width:12px;height:12px}
-.hs h2{margin:0;font:600 40px/1 var(--f-display);letter-spacing:-.03em}
-.hsub{margin-top:14px;font:400 14px/1.4 var(--f-ui);color:rgba(255,255,255,.66);display:flex;flex-wrap:wrap;gap:6px 22px}
-.hsub b{color:#fff;font:600 15px/1 var(--f-num);font-variant-numeric:tabular-nums;margin:0 2px}
-.chain{display:flex;align-items:center;margin-top:22px;flex-wrap:wrap;row-gap:10px}
-.cn{display:flex;align-items:center;gap:8px;padding:8px 12px;border-radius:11px;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.1);font:500 12.5px/1 var(--f-ui);white-space:nowrap}
-.cn em{font-style:normal;color:rgba(255,255,255,.55);font-weight:400}
-.cn .dot{width:7px;height:7px}
-.cl{width:24px;height:1.5px;background:repeating-linear-gradient(90deg,rgba(255,255,255,.55) 0 4px,transparent 4px 8px);background-size:16px 1.5px;animation:flow .8s linear infinite}
-.cl.dead{animation:none;opacity:.25}
-@keyframes flow{to{background-position:16px 0}}
-.hact{display:flex;gap:8px;align-items:center}
+.hero-top{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.hs{display:flex;align-items:center;gap:12px}
+.hs .dot{width:11px;height:11px}
+.hs h2{margin:0;font:600 34px/1 var(--f-display);letter-spacing:-.03em}
+.hsub{margin-top:10px;font:400 13px/1.4 var(--f-ui);color:rgba(255,255,255,.66);display:flex;flex-wrap:wrap;gap:4px 18px}
+.hsub b{color:#fff;font:600 14px/1 var(--f-num);font-variant-numeric:tabular-nums;margin:0 2px}
+.hact{display:flex;gap:8px;align-items:center;flex:none}
 .hero .btn{border-color:rgba(255,255,255,.22);background:rgba(255,255,255,.08);color:#fff}
 .hero .btn:hover{box-shadow:0 4px 0 rgba(255,255,255,.3)}
 .hero .btn.primary{background:#fff;color:var(--ink);border-color:#fff}
+
+/* --- Gateway Pipeline Stage --- */
+.gw-stage{position:relative;margin-top:18px;display:flex;align-items:center;gap:0;min-height:42px}
+.gw-plats{display:flex;flex-direction:column;gap:4px;flex:none;width:128px}
+.gw-pchip{
+  appearance:none;font:500 11.5px/1 var(--f-ui);color:rgba(255,255,255,.84);
+  width:100%;height:23px;padding:0 9px;border-radius:8px;
+  background:rgba(255,255,255,.065);border:1px solid rgba(255,255,255,.11);
+  display:flex;align-items:center;gap:6px;white-space:nowrap;cursor:pointer;
+  transition:border-color .3s,background .3s,box-shadow .3s,transform .3s var(--spring),color .25s;
+}
+.gw-pchip:hover{border-color:rgba(255,255,255,.28);background:rgba(255,255,255,.11);transform:translateX(2px)}
+.gw-pchip .dot{width:5.5px;height:5.5px}
+.gw-pchip .pico{display:grid;place-items:center;flex:none}
+.gw-pchip .pname{overflow:hidden;text-overflow:ellipsis}
+.gw-pchip.is-active{
+  color:#fff;
+  background:color-mix(in srgb,var(--pc,#6366f1) 22%,rgba(255,255,255,.09));
+  border-color:color-mix(in srgb,var(--pc,#6366f1) 78%,rgba(255,255,255,.22));
+  box-shadow:0 0 0 1px color-mix(in srgb,var(--pc,#6366f1) 25%,transparent),0 6px 16px -8px var(--pc,#6366f1);
+}
+.gw-pchip.is-empty{cursor:default;color:rgba(255,255,255,.5);justify-content:center}
+.gw-pchip.is-empty:hover{transform:none;border-color:rgba(255,255,255,.11);background:rgba(255,255,255,.065)}
+
+.gw-chain{display:flex;align-items:center;gap:5px;flex:none}
+.gw-hop{
+  height:38px;padding:0 10px;border-radius:11px;
+  background:rgba(255,255,255,.065);border:1px solid rgba(255,255,255,.11);
+  display:inline-flex;align-items:center;gap:6px;
+  font:500 12px/1 var(--f-ui);color:rgba(255,255,255,.88);white-space:nowrap;
+  transition:border-color .3s,box-shadow .3s,background .3s;
+}
+.gw-hop .dot{width:6px;height:6px}
+.gw-hop em{font-style:normal;color:rgba(255,255,255,.55);font-weight:400;font-family:var(--f-num)}
+.gw-hop.core{border-color:rgba(255,255,255,.20);background:linear-gradient(180deg,rgba(255,255,255,.11),rgba(255,255,255,.05))}
+.gw-hop.core.is-pulse{border-color:rgba(139,149,255,.78);box-shadow:0 0 0 2px rgba(99,102,241,.24),0 10px 24px -12px rgba(99,102,241,.85)}
+.gw-mini-mark{width:16px;height:16px;border-radius:5px;background:rgba(15,17,34,.85);border:1px solid rgba(255,255,255,.18);position:relative;flex:none}
+.gw-mini-mark i{position:absolute;width:4px;height:4px;border-radius:1px}
+.gw-mini-mark i:nth-child(1){background:#10a37f;left:3px;top:3px}
+.gw-mini-mark i:nth-child(2){background:#d97757;right:3px;top:3px}
+.gw-mini-mark i:nth-child(3){background:#4285f4;left:3px;bottom:3px}
+.gw-mini-mark i:nth-child(4){background:#ff9900;right:3px;bottom:3px}
+.gw-core-ms{font:600 11px/1 var(--f-num);padding:3px 6px;border-radius:999px;background:rgba(31,164,99,.22);color:#7cf0b2;border:1px solid rgba(31,164,99,.35)}
+.gw-core-ms.bad{background:rgba(229,72,77,.25);color:#ffb4b7;border-color:rgba(229,72,77,.45)}
+.gw-sep{width:10px;height:1.5px;background:rgba(255,255,255,.22);flex:none}
+
+.gw-tool{
+  appearance:none;text-align:left;font-family:var(--f-ui);color:#fff;
+  position:relative;flex:1;min-width:250px;height:38px;
+  padding:0 12px;border-radius:11px;cursor:pointer;overflow:hidden;
+  display:flex;align-items:center;gap:8px;
+  background:linear-gradient(135deg,rgba(255,255,255,.09),rgba(255,255,255,.045));
+  border:1px solid rgba(255,255,255,.14);
+  transition:border-color .3s,background .3s,box-shadow .3s,transform .3s var(--spring);
+}
+.gw-tool:hover{transform:translateY(-1px);border-color:rgba(165,172,255,.58);background:linear-gradient(135deg,rgba(255,255,255,.13),rgba(255,255,255,.07));box-shadow:0 12px 24px -16px rgba(0,0,0,.7)}
+.gw-tool.is-running{border-color:rgba(124,139,255,.78);box-shadow:0 0 0 1px rgba(124,139,255,.28),0 10px 24px -14px rgba(99,102,241,.85)}
+.gw-tool.is-done{border-color:rgba(31,164,99,.58)}.gw-tool.is-err{border-color:rgba(229,72,77,.65)}
+.gw-tool.is-running::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;background:linear-gradient(105deg,transparent 20%,rgba(139,149,255,.18) 50%,transparent 80%);background-size:220% 100%;animation:toolSweep 1.2s linear infinite}
+@keyframes toolSweep{from{background-position:120% 0}to{background-position:-120% 0}}
+.gw-tool-dot{flex:none;display:inline-flex;align-items:center;gap:5px;font:600 11px/1 var(--f-ui);color:rgba(255,255,255,.78);white-space:nowrap}
+.gw-tool-dot .dot{width:6px;height:6px}
+.gw-tool-badge{font:600 11.5px/1 var(--f-code);padding:4px 7px;border-radius:7px;background:rgba(99,102,241,.24);border:1px solid rgba(139,149,255,.35);color:#d7dcff;white-space:nowrap;flex:none}
+.gw-tool-badge[data-cat="read"]{background:rgba(56,189,248,.18);border-color:rgba(56,189,248,.35);color:#bae6fd}
+.gw-tool-badge[data-cat="exec"]{background:rgba(139,92,246,.24);border-color:rgba(167,139,250,.4);color:#e9d5ff}
+.gw-tool-badge[data-cat="edit"]{background:rgba(245,158,11,.2);border-color:rgba(251,191,36,.35);color:#fde68a}
+.gw-tool-badge[data-cat="cua"]{background:rgba(31,164,99,.22);border-color:rgba(52,211,153,.38);color:#a7f3d0}
+.gw-tool-plat{font:500 10.5px/1 var(--f-ui);padding:3px 6px;border-radius:5px;background:rgba(255,255,255,.10);color:rgba(255,255,255,.82);flex:none;white-space:nowrap}
+.gw-tool-txt{flex:1;min-width:0;font:400 12px/1 var(--f-code);color:rgba(255,255,255,.85);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gw-tool-dur{font:600 11.5px/1 var(--f-num);color:rgba(255,255,255,.78);white-space:nowrap;flex:none}
+.gw-tool-more{display:inline-flex;align-items:center;gap:2px;flex:none;font:500 11px/1 var(--f-ui);color:rgba(255,255,255,.58);padding-left:8px;border-left:1px solid rgba(255,255,255,.14);white-space:nowrap;transition:color .2s}
+.gw-tool:hover .gw-tool-more{color:#fff}
+
+.gw-track{position:relative;width:38px;height:32px;flex:none;display:flex;align-items:center;justify-content:center}
+.gw-line{width:100%;height:2px;background:repeating-linear-gradient(90deg,rgba(255,255,255,.32) 0 4px,transparent 4px 8px);background-size:16px 2px;transition:opacity .3s}
+.gw-track.flowing .gw-line{background:repeating-linear-gradient(90deg,var(--tc,rgba(140,152,255,.95)) 0 4px,transparent 4px 8px);background-size:16px 2px;animation:gwFlow .5s linear infinite}
+.gw-track.dead .gw-line{opacity:.22;animation:none}
+@keyframes gwFlow{to{background-position:16px 0}}
+
+.gw-shuttle{position:absolute;top:0;left:0;width:24px;height:24px;margin-left:-12px;margin-top:-12px;pointer-events:none;z-index:6;opacity:0;display:none;will-change:transform,opacity;filter:drop-shadow(0 3px 8px rgba(0,0,0,.5))}
+.gw-shuttle.visible{opacity:1;display:block}
+.gw-shuttle .wing{transform-origin:12px 12px}
+.gw-shuttle.flying .wing{animation:wingBeat .2s ease-in-out infinite alternate}
+@keyframes wingBeat{from{transform:scaleY(1) translateY(0)}to{transform:scaleY(.62) translateY(1.4px)}}
+.gw-ripple{position:absolute;width:24px;height:24px;border-radius:50%;border:2px solid var(--rc,#7d8bff);pointer-events:none;z-index:5;opacity:0;margin-left:-12px;margin-top:-12px}
+.gw-ripple.boom{animation:gwBoom .6s var(--ease) forwards}
+@keyframes gwBoom{0%{transform:scale(.4);opacity:.95}100%{transform:scale(2.2);opacity:0}}
+
+/* 条件链路异常提示（正常态完全隐藏） */
+.gw-alert{margin-top:14px;padding:9px 12px 9px 14px;border-radius:12px;display:flex;align-items:center;gap:10px;background:rgba(232,163,23,.13);border:1px solid rgba(232,163,23,.34);font:400 12.5px/1.35 var(--f-ui);color:rgba(255,255,255,.92);animation:rise .35s var(--ease) both}
+.gw-alert.is-red{background:rgba(229,72,77,.15);border-color:rgba(229,72,77,.38)}
+.gw-alert-msg{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gw-alert-msg strong{font-weight:600;color:#fff}
+.gw-alert-act{appearance:none;cursor:pointer;flex:none;display:inline-flex;align-items:center;gap:3px;padding:6px 11px;border-radius:8px;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.2);color:#fff;font:600 12px/1 var(--f-ui);white-space:nowrap;transition:background .2s,border-color .2s}
+.gw-alert-act:hover{background:rgba(255,255,255,.22);border-color:rgba(255,255,255,.38)}
+
+/* 二级历史调用 & 诊断面板样式 */
+.hist-kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:14px}
+.lat-box{background:var(--white);border:1px solid var(--line);border-radius:16px;padding:14px 16px;margin-bottom:16px}
+.lat-box-h{display:flex;justify-content:space-between;align-items:baseline;font-size:12px;margin-bottom:9px}
+.lat-box-h strong{font:600 13px/1 var(--f-display);color:var(--ink)}
+.lat-box-h span{color:var(--mute)}
+.lat-bar{height:8px;border-radius:999px;overflow:hidden;display:flex;gap:2px;background:rgba(23,23,26,.06)}
+.lat-bar i{display:block;height:100%;border-radius:999px;transition:width .4s var(--ease)}
+.lat-leg{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:10px;font-size:11.5px;color:var(--ink2)}
+.lat-leg span{display:inline-flex;align-items:center;gap:5px}
+.lat-leg i{width:7px;height:7px;border-radius:50%;display:inline-block}
+.hist-filters{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:14px}
+.fchips{display:flex;gap:5px;flex-wrap:wrap}
+.fchip{cursor:pointer;border:1px solid var(--line);background:var(--white);color:var(--ink2);padding:6px 11px;border-radius:999px;font:500 12px/1 var(--f-ui);transition:.2s}
+.fchip:hover{border-color:var(--acc-line);color:var(--acc-ink)}
+.fchip.on{background:var(--grad);color:#fff;border-color:transparent;box-shadow:0 4px 12px -6px rgba(99,102,241,.7)}
+.fsearch{flex:1;min-width:160px;padding:7px 12px;border-radius:999px;border:1px solid var(--line);background:var(--white);font:400 12.5px/1.2 var(--f-ui);color:var(--ink);outline:none}
+.fsearch:focus{border-color:var(--acc);box-shadow:0 0 0 3px rgba(99,102,241,.12)}
+.hist-list{display:grid;gap:8px}
+.hitem{background:var(--white);border:1px solid var(--line);border-radius:14px;padding:11px 14px;cursor:pointer;transition:border-color .2s,box-shadow .2s}
+.hitem:hover{border-color:var(--acc-line);box-shadow:0 6px 18px -14px rgba(99,102,241,.45)}
+.hitem.active-call{border-color:rgba(99,102,241,.55);background:linear-gradient(135deg,#f8f9ff,#fff)}
+.hitem-main{display:grid;grid-template-columns:26px auto 1fr auto auto;align-items:center;gap:10px}
+.hitem-ico{width:26px;height:26px;border-radius:8px;display:grid;place-items:center;background:rgba(23,23,26,.05)}
+.hitem-tool{font:600 12px/1 var(--f-code);padding:4px 8px;border-radius:7px;background:rgba(99,102,241,.09);color:var(--acc-ink);white-space:nowrap}
+.hitem-tool.err{background:#fde8e8;color:#a1252a}
+.hitem-desc{font:400 12.5px/1.35 var(--f-code);color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hitem-dur{font:600 12px/1 var(--f-num);white-space:nowrap}
+.hitem-dur.ok{color:#0f6b3e}.hitem-dur.err{color:#b42318}.hitem-dur.run{color:var(--acc-ink)}
+.hitem-time{font:400 11.5px/1 var(--f-ui);color:var(--mute);white-space:nowrap}
+.hitem-det{display:none;margin-top:10px;padding-top:10px;border-top:1px dashed var(--line);font-size:12px;color:var(--ink2);line-height:1.6}
+.hitem.open .hitem-det{display:block}
+.hitem-kv{display:grid;grid-template-columns:84px 1fr;gap:4px 10px}
+.hitem-kv span{color:var(--mute)}
+.hitem-kv code{background:rgba(23,23,26,.05);padding:1px 6px;border-radius:5px;font-size:11.5px;word-break:break-all}
+.diag-route{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:14px 16px;border-radius:16px;background:var(--white);border:1px solid var(--line);margin-bottom:14px}
+.diag-node{display:inline-flex;align-items:center;gap:6px;padding:6px 11px;border-radius:10px;background:rgba(23,23,26,.04);border:1px solid var(--line);font:500 12.5px/1 var(--f-ui)}
+.diag-node.bad{background:#fde8e8;border-color:#f3b0b2;color:#a1252a;font-weight:600}
+.diag-node.warn{background:#fff6e0;border-color:#f1d08a;color:#8a5a00;font-weight:600}
+.diag-node.ok{background:#e7f7ee;border-color:#9fd9b9;color:#0f6b3e}
+.diag-arrow{color:var(--faint);font-size:12px}
+.diag-card{background:var(--white);border:1px solid var(--line);border-radius:16px;padding:15px 17px;margin-bottom:12px}
+.diag-card h4{margin:0 0 10px;font:600 14px/1.2 var(--f-display);display:flex;align-items:center;gap:8px}
+.diag-list{margin:0;padding-left:18px;display:grid;gap:7px;font-size:13px;color:var(--ink2);line-height:1.55}
+.diag-choices{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.diag-cmd{background:#16182b;color:#dce0ff;border-radius:10px;padding:9px 11px;font:400 11.5px/1.5 var(--f-code);margin:8px 0 10px;word-break:break-all}
+.diag-prompt{background:rgba(99,102,241,.05);border:1px dashed rgba(99,102,241,.3);border-radius:10px;padding:9px 11px;font:400 11.5px/1.5 var(--f-code);color:var(--ink2);margin:8px 0 10px;max-height:92px;overflow:auto;white-space:pre-wrap}
 .menuwrap{position:relative}
 .menu{position:absolute;right:0;top:calc(100% + 8px);min-width:210px;background:var(--white);color:var(--ink);border:1px solid var(--line);border-radius:16px;padding:6px;box-shadow:0 24px 50px -20px rgba(0,0,0,.35);opacity:0;transform:translateY(-6px) scale(.97);transform-origin:top right;pointer-events:none;transition:.3s var(--spring);z-index:40}
 .menu.open{opacity:1;transform:none;pointer-events:auto}
@@ -122,6 +259,365 @@ svg.i{width:16px;height:16px;flex:none;stroke:currentColor;fill:none;stroke-widt
 .menu button.dz,.menu button.dz svg{color:#b42318}
 .menu hr{border:0;border-top:1px solid var(--line);margin:4px 6px}
 .menu .mh{font:600 11px/1 var(--f-ui);letter-spacing:.06em;color:var(--faint);padding:8px 12px 6px;text-transform:uppercase}
+
+/* ---------- gateway pipeline animation + history & diagnostics drawers ---------- */
+const TOOL_CAT = {
+  read_file: 'read', list_dir: 'read', grep_files: 'read', search_files: 'read', view_image: 'read', get_system_info: 'read',
+  run_command: 'exec', run_background: 'exec', ssh_x5: 'exec', process: 'exec',
+  write_file: 'edit', edit_file: 'edit', apply_patch: 'edit', recycle_delete: 'edit', git_restore: 'edit', memory: 'edit',
+  computer_use: 'cua',
+};
+let GW_BOOTED = false;
+let GW_SEEN_IDS = new Set();
+let GW_FLIGHTS = 0;
+let GW_HIST_FILTER = 'all';
+let GW_HIST_KW = '';
+
+function gwStageCenter(el) {
+  const stg = AD.$('gwStage').getBoundingClientRect();
+  const r = el.getBoundingClientRect();
+  return { x: r.left - stg.left + r.width / 2, y: r.top - stg.top + r.height / 2, topY: r.top - stg.top, leftX: r.left - stg.left, rightX: r.right - stg.left };
+}
+function gwBoom(pt, color) {
+  const rip = AD.$('gwRipple');
+  if (!rip || !pt || window.innerWidth <= 1080) return;
+  rip.style.left = pt.x + 'px'; rip.style.top = pt.y + 'px';
+  rip.style.setProperty('--rc', color);
+  rip.classList.remove('boom'); void rip.offsetWidth; rip.classList.add('boom');
+}
+function gwTween(el, from, to, ms, color, done) {
+  if (!el || window.innerWidth <= 1080) { done && done(); return; }
+  el.style.setProperty('--sc', color);
+  const t0 = performance.now();
+  function frame(now) {
+    const p = Math.min(1, (now - t0) / ms);
+    const e = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
+    const x = from.x + (to.x - from.x) * e;
+    const arcDir = to.x >= from.x ? -1 : 1;
+    const y = from.y + (to.y - from.y) * e + Math.sin(p * Math.PI) * 14 * arcDir;
+    const tilt = (to.x >= from.x ? 1 : -1) * Math.cos(p * Math.PI) * -10;
+    el.style.transform = `translate3d(${x.toFixed(1)}px,${y.toFixed(1)}px,0) rotate(${tilt.toFixed(1)}deg)`;
+    if (p < 1) requestAnimationFrame(frame); else done && done();
+  }
+  requestAnimationFrame(frame);
+}
+function gwLaunchFlight(platId, isOk = true, inFlight = false) {
+  const tmpl = AD.$('gwShuttle'), stage = AD.$('gwStage'), core = AD.$('gwCore'), toolBox = AD.$('gwTool');
+  if (!tmpl || !stage || !core || !toolBox || window.innerWidth <= 1080 || document.hidden) return;
+  const plat = AD.platform(platId);
+  const srcChip = stage.querySelector(`[data-gw-plat="${CSS.escape(platId)}"]`) || AD.$('gwPlats');
+  if (!srcChip || !srcChip.getBoundingClientRect().width) return;
+
+  const pSrc = gwStageCenter(srcChip), pCore = gwStageCenter(core), pTool = gwStageCenter(toolBox);
+  const entrySrc = { x: pSrc.rightX - 2, y: pSrc.y };
+  const topCore = { x: pCore.x, y: pCore.topY - 3 };
+  const entryTool = { x: pTool.leftX - 4, y: pTool.y };
+  const botCore = { x: pCore.x, y: pCore.topY + 41 };
+
+  const flyer = tmpl.cloneNode(true);
+  flyer.removeAttribute('id'); flyer.classList.add('visible', 'flying');
+  stage.appendChild(flyer);
+  GW_FLIGHTS += 1;
+  AD.$('gwTrack1').style.setProperty('--tc', plat.color); AD.$('gwTrack1').classList.add('flowing');
+  AD.$('gwTrack2').style.setProperty('--tc', isOk ? '#7d8bff' : '#e5484d'); AD.$('gwTrack2').classList.add('flowing');
+  core.classList.add('is-pulse');
+
+  gwTween(flyer, entrySrc, topCore, 380, plat.color, () => {
+    gwBoom(topCore, plat.color);
+    setTimeout(() => {
+      gwTween(flyer, topCore, entryTool, 320, isOk ? '#7d8bff' : '#e5484d', () => {
+        gwBoom(entryTool, isOk ? '#1fa463' : '#e5484d');
+        setTimeout(() => {
+          const ack = isOk ? '#1fa463' : '#e5484d';
+          gwTween(flyer, entryTool, botCore, 260, ack, () => {
+            gwBoom(botCore, ack);
+            gwTween(flyer, botCore, entrySrc, 340, ack, () => {
+              gwBoom(entrySrc, ack);
+              flyer.remove();
+              GW_FLIGHTS = Math.max(0, GW_FLIGHTS - 1);
+              if (GW_FLIGHTS === 0) {
+                AD.$('gwTrack1').classList.remove('flowing');
+                AD.$('gwTrack2').classList.remove('flowing');
+                core.classList.remove('is-pulse');
+              }
+            });
+          });
+        }, inFlight ? 520 : 180);
+      });
+    }, 90);
+  });
+}
+
+function diagnoseLink(st, cfg) {
+  if (!st || st.overall === 'green' || st.overall === 'setup') return null;
+  const t = st.tunnel || {}, sv = st.server || {}, cl = st.clash || {};
+  const isSysd = st.backend === 'systemd';
+  const curNode = (cl.current || '').replace(/^[^\w\u4e00-\u9fa5]+\s*/, '');
+  const port = sv.port || (cfg && cfg.port) || 8322;
+
+  if (st.overall === 'stopped') {
+    return {
+      level: 'red',
+      shortHint: '<strong>AgentDock 服务未启动</strong> · 本地 MCP 与公网隧道均处于停止状态',
+      route: [{ name: 'AI 平台', state: 'warn', label: '等待服务' }, { name: 'Cloudflare 隧道', state: 'bad', label: '已停止' }, { name: 'AgentDock MCP', state: 'bad', label: '已停止' }],
+      causes: ['服务被手动停止，或开机尚未自动拉起', '可点击下方一键启动全部服务恢复运行'],
+      actionName: 'start', actionLabel: '启动全部服务',
+      cmd: isSysd ? 'systemctl --user start agentdock-server agentdock-tunnel' : `agentdock-desktop --port ${port}`,
+      prompt: `AgentDock 当前整体处于 stopped 状态（backend=${st.backend}, port=${port}）。请帮我检查服务启动状态并恢复运行。`,
+    };
+  }
+  if (!sv.local_ok) {
+    return {
+      level: 'red',
+      shortHint: `<strong>本机 MCP 网关无响应</strong> · 端口 ${port} 探活失败，本地服务可能未启动或异常退出`,
+      route: [{ name: 'AI 平台', state: 'ok', label: '等待响应' }, { name: 'Cloudflare 隧道', state: t.running ? 'warn' : 'bad', label: t.running ? '回源失败' : '未运行' }, { name: 'AgentDock MCP', state: 'bad', label: `127.0.0.1:${port} 无响应` }],
+      causes: [`agentdock-server 进程未就绪或意外退出（port ${port}）`, `本机 ${port} 端口被其他进程占用导致监听冲突`, '运行依赖缺失或配置文件异常触发启动报错'],
+      actionName: 'restart-server', actionLabel: '重启 MCP Server',
+      cmd: isSysd ? 'systemctl --user restart agentdock-server && journalctl --user -u agentdock-server -n 30 --no-pager' : `ss -ltnp | grep ${port}`,
+      prompt: `AgentDock 本机 MCP 网关 (127.0.0.1:${port}) 无响应（backend=${st.backend}, server.running=${!!sv.running}, code=${sv.local_code || 0}）。请帮我检查进程日志与端口占用情况并修复。`,
+    };
+  }
+  if (t.mode !== 'off' && !t.running) {
+    return {
+      level: 'red',
+      shortHint: '<strong>Cloudflare 隧道未运行</strong> · 本机 MCP 正常，但网页端 AI 无法通过公网连入',
+      route: [{ name: 'AI 平台', state: 'warn', label: '无法直连' }, { name: 'Cloudflare 隧道', state: 'bad', label: '进程离线' }, { name: 'AgentDock MCP', state: 'ok', label: `本机 ${sv.latency_ms}ms` }],
+      causes: ['cloudflared 隧道进程已退出或尚未安装', `隧道凭证配置（mode=${t.mode}）失效或网络不可达`],
+      actionName: 'restart-tunnel', actionLabel: '重启 Cloudflare 隧道',
+      cmd: isSysd ? 'systemctl --user restart agentdock-tunnel && journalctl --user -u agentdock-tunnel -n 30 --no-pager' : 'cloudflared tunnel list',
+      prompt: `AgentDock 本机 MCP 正常 (${sv.latency_ms}ms)，但 Cloudflare 隧道未运行（mode=${t.mode}, cloudflared_installed=${!!st.cloudflared_installed}）。请帮我排查隧道启动失败原因。`,
+    };
+  }
+  if (t.mode !== 'off' && (t.ready_connections === 0 || (t.connections && t.connections.length === 0))) {
+    return {
+      level: 'yellow',
+      shortHint: `<strong>Cloudflare 边缘连接建立中或断开</strong> · 可能是${curNode ? `出口节点（${curNode}）波动` : '代理/网络切换'}导致暂未注册连接`,
+      route: [{ name: 'AI 平台', state: 'ok', label: '等待接入' }, { name: 'Cloudflare 隧道', state: 'bad', label: '0 条边缘连接' }, { name: 'AgentDock MCP', state: 'ok', label: `本机 ${sv.latency_ms}ms` }],
+      causes: [curNode ? `当前代理出口（${curNode}）延迟过高或断流，cloudflared 无法连上边缘节点` : '本地网络刚发生切换，隧道正在退避重连中', '防火墙或代理规则拦截了 Cloudflare 边缘通信端口 (7844)', `可尝试切换隧道协议（当前 ${t.protocol || 'auto'}）为 http2`],
+      actionName: 'restart-tunnel', actionLabel: '重启 Cloudflare 隧道',
+      cmd: isSysd ? 'journalctl --user -u agentdock-tunnel -n 30 --no-pager' : 'cloudflared --version',
+      prompt: `AgentDock 本机 MCP 正常 (127.0.0.1:${port}, ${sv.latency_ms}ms)，但 Cloudflare 隧道当前 0 条边缘连接（mode=${t.mode}, protocol=${t.protocol}, clash=${curNode || 'off'}）。请帮我检查隧道日志与网络出口连通性。`,
+    };
+  }
+  return {
+    level: st.overall === 'red' ? 'red' : 'yellow',
+    shortHint: `<strong>公网域名探活异常 (HTTP ${t.public_code || '超时'})</strong> · 本机 MCP 与隧道边缘在线，但公网回源未返回 200`,
+    route: [{ name: 'AI 平台', state: 'warn', label: `HTTP ${t.public_code || '超时'}` }, { name: 'Cloudflare 隧道', state: 'warn', label: `${t.ready_connections ?? 0} 条连接` }, { name: 'AgentDock MCP', state: 'ok', label: `本机 ${sv.latency_ms}ms` }],
+    causes: ['Cloudflare Zero Trust Dashboard 中的 Public Hostname 指向端口与本机端口不一致', '公网域名解析或 HTTPS 证书尚未生效，或代理出口回环超时', t.public_error ? `最近探活错误：${t.public_error}` : '公网探测耗时超过 4 秒触发超时'],
+    actionName: 'restart-tunnel', actionLabel: '重启隧道重试',
+    cmd: `curl -i http://127.0.0.1:${port}/healthz`,
+    prompt: `AgentDock 本机 MCP 正常 (${sv.latency_ms}ms) 且隧道有 ${t.ready_connections ?? 0} 条连接，但公网探活异常（HTTP ${t.public_code || 'timeout'}, err=${t.public_error || '-'}）。请帮我核对 Cloudflare 隧道路由指向端口 ${port} 与域名解析。`,
+  };
+}
+
+function renderGateway(st, cfg, on, T, lv) {
+  const activeCalls = st.active_calls || [];
+  const toolHistory = st.tool_history || [];
+  const busyPlatIds = new Set(activeCalls.map((c) => (c.platform && c.platform.id) || '').filter(Boolean));
+  on.forEach((p) => { if (p.client && p.client.status === 'active') busyPlatIds.add(p.id); });
+
+  const platsBox = AD.$('gwPlats');
+  if (platsBox) {
+    const shown = on.slice(0, 4);
+    const sig = shown.map((p) => `${p.id}:${busyPlatIds.has(p.id) ? 1 : 0}:${p.client.status}`).join('|');
+    if (AD.changed('gwPlats', sig)) {
+      platsBox.innerHTML = shown.length ? shown.map((p) => {
+        const act = busyPlatIds.has(p.id);
+        const icoCol = (p.id === 'chatgpt' || p.id === 'aws_quick' || p.id === 'cursor') ? '#fff' : p.color;
+        return `<button type="button" class="gw-pchip ${act ? 'is-active' : ''}" data-gw-plat="${E(p.id)}" style="--pc:${p.color}" onclick="platDetail('${E(p.id)}')" title="查看 ${E(p.name)} 连接详情">
+          <span class="dot" data-level="${act ? 'green' : p.client.status === 'recent' ? 'yellow' : 'gray'}"></span>
+          <span class="pico">${AD.logo(p.id, 13).replace(/currentColor/g, icoCol)}</span>
+          <span class="pname">${E(p.name)}</span>
+        </button>`;
+      }).join('') : '<div class="gw-pchip is-empty">暂无平台接入</div>';
+    }
+  }
+
+  const t = st.tunnel || {}, conns = t.connections || [];
+  AD.$('cCFdot').dataset.level = lv.tunnel;
+  AD.$('cCF').textContent = t.mode === 'off' ? '关闭' : t.running ? `${t.ready_connections ?? conns.length}连` : '离线';
+  const svEl = AD.$('cSV');
+  svEl.textContent = st.server.local_ok ? `${st.server.latency_ms}ms` : '离线';
+  svEl.classList.toggle('bad', !st.server.local_ok);
+  AD.$('gwTrack1').classList.toggle('dead', t.mode !== 'off' && lv.tunnel !== 'green');
+  AD.$('gwTrack2').classList.toggle('dead', lv.server !== 'green');
+
+  /* 当前工具卡 & 动画触发 */
+  const toolEl = AD.$('gwTool');
+  const curCall = activeCalls[0] || null;
+  const lastCall = toolHistory[0] || null;
+  const shown = curCall || lastCall;
+  AD.$('histCountPill').textContent = (T.calls || toolHistory.length).toLocaleString();
+
+  if (curCall) {
+    toolEl.classList.remove('is-done', 'is-err'); toolEl.classList.add('is-running');
+    AD.$('gwToolDot').dataset.level = 'yellow';
+    AD.$('gwToolStateTxt').textContent = activeCalls.length > 1 ? `执行中 · ${activeCalls.length}并发` : '执行中';
+    AD.$('gwToolName').textContent = curCall.tool;
+    AD.$('gwToolName').dataset.cat = TOOL_CAT[curCall.tool] || 'exec';
+    AD.$('gwToolPlat').textContent = (curCall.platform && curCall.platform.name) || 'MCP';
+    AD.$('gwToolPlat').classList.remove('hidden');
+    AD.$('gwToolDesc').textContent = curCall.summary || curCall.tool;
+    AD.$('gwToolDur').textContent = `${curCall.elapsed_ms || 0}ms…`;
+  } else if (lastCall) {
+    toolEl.classList.remove('is-running');
+    toolEl.classList.toggle('is-done', !!lastCall.ok); toolEl.classList.toggle('is-err', !lastCall.ok);
+    AD.$('gwToolDot').dataset.level = lastCall.ok ? 'green' : 'red';
+    AD.$('gwToolStateTxt').textContent = lastCall.ok ? '最近' : '拦截';
+    AD.$('gwToolName').textContent = lastCall.tool;
+    AD.$('gwToolName').dataset.cat = TOOL_CAT[lastCall.tool] || 'read';
+    AD.$('gwToolPlat').textContent = (lastCall.platform && lastCall.platform.name) || 'MCP';
+    AD.$('gwToolPlat').classList.remove('hidden');
+    AD.$('gwToolDesc').textContent = lastCall.summary || lastCall.tool;
+    AD.$('gwToolDur').textContent = `${lastCall.duration_ms ?? 0}ms`;
+  } else {
+    toolEl.classList.remove('is-running', 'is-done', 'is-err');
+    AD.$('gwToolDot').dataset.level = 'gray';
+    AD.$('gwToolStateTxt').textContent = '待命';
+    AD.$('gwToolName').textContent = '—';
+    AD.$('gwToolPlat').classList.add('hidden');
+    AD.$('gwToolDesc').textContent = '等待 AI 平台发起 MCP 工具调用';
+    AD.$('gwToolDur').textContent = '';
+  }
+
+  /* 仅当轮询期间出现新的工具调用时发射飞梭动画（首次初始化不触发历史爆发） */
+  const incoming = [
+    ...activeCalls.map((c) => ({ id: c.id, platId: (c.platform && c.platform.id) || 'local_script', ok: true, inFlight: true })),
+    ...toolHistory.slice(0, 3).map((c) => ({ id: c.id, platId: (c.platform && c.platform.id) || 'local_script', ok: c.ok !== false, inFlight: false })),
+  ];
+  if (!GW_BOOTED) {
+    incoming.forEach((x) => GW_SEEN_IDS.add(x.id));
+    GW_BOOTED = true;
+  } else {
+    const fresh = incoming.filter((x) => x.id && !GW_SEEN_IDS.has(x.id));
+    incoming.forEach((x) => GW_SEEN_IDS.add(x.id));
+    if (GW_SEEN_IDS.size > 300) GW_SEEN_IDS = new Set(incoming.map((x) => x.id));
+    fresh.slice(0, 2).forEach((x, idx) => setTimeout(() => gwLaunchFlight(x.platId, x.ok, x.inFlight), idx * 180));
+  }
+
+  /* 条件异常提示（健康时彻底隐藏） */
+  const diag = diagnoseLink(st, cfg);
+  const alertBox = AD.$('gwAlert');
+  if (!diag) {
+    alertBox.classList.add('hidden'); alertBox.classList.remove('is-red');
+  } else {
+    AD.$('gwAlertDot').dataset.level = diag.level;
+    AD.$('gwAlertMsg').innerHTML = diag.shortHint;
+    alertBox.classList.toggle('is-red', diag.level === 'red');
+    alertBox.classList.remove('hidden');
+  }
+}
+
+function renderHistorySheetBody() {
+  const st = AD.state.status || {};
+  const t = st.tunnel || {}, cl = st.clash || {}, sv = st.server || {};
+  const list = [...(st.active_calls || []).map((c) => ({ ...c, ok: true, active: true, duration_ms: c.elapsed_ms || 0, time_str: '执行中' })), ...(st.tool_history || [])];
+  const okCnt = list.filter((x) => x.ok !== false).length;
+  const rate = list.length ? Math.round((okCnt / list.length) * 100) : 100;
+  const avgTool = list.length ? Math.round(list.reduce((a, b) => a + (b.duration_ms || 0), 0) / list.length) : 0;
+  const T = AD.totals(st);
+
+  const pubMs = Math.round(t.public_latency_ms || 0);
+  const mcpMs = +(sv.latency_ms || 1.5);
+  const toolMs = list[0] ? (list[0].duration_ms || 0) : 0;
+  const totMs = Math.max(1, pubMs + mcpMs + toolMs);
+  const pct = (val) => Math.max(4, Math.round((val / totMs) * 100));
+
+  const platOptions = [['all', '全部'], ...AD.mergePlatforms(st.clients || [], true).filter((p) => p.client).map((p) => [p.id, p.name])];
+  const filtered = list.filter((item) => {
+    const pid = (item.platform && item.platform.id) || '';
+    if (GW_HIST_FILTER !== 'all' && pid !== GW_HIST_FILTER) return false;
+    if (GW_HIST_KW && !(String(item.tool) + ' ' + String(item.summary || '') + ' ' + JSON.stringify(item.args || {})).toLowerCase().includes(GW_HIST_KW)) return false;
+    return true;
+  });
+
+  AD.$('sheetSub').textContent = `最近 ${list.length} 条记录 · 累计 ${T.calls.toLocaleString()} 次调用 · 点击条目查看参数与状态`;
+  AD.$('sheetBody').innerHTML = `
+    <div class="hist-kpis">
+      <div class="tile"><span>累计工具调用</span><b>${T.calls.toLocaleString()}</b></div>
+      <div class="tile"><span>近期成功率</span><b>${rate}<small>%</small></b></div>
+      <div class="tile"><span>平均工具耗时</span><b>${avgTool}<small>ms</small></b></div>
+    </div>
+    ${list.length ? `<div class="lat-box">
+      <div class="lat-box-h"><strong>最近链路耗时参考（${E(list[0].tool)}）</strong><span>${pubMs ? `探活+工具约 <b class="num">${(pubMs + toolMs).toFixed(0)}ms</b>` : `本机执行 <b class="num">${toolMs}ms</b>`}</span></div>
+      <div class="lat-bar">${pubMs ? `<i style="width:${pct(pubMs)}%;background:#f38020" title="公网 RTT"></i>` : ''}<i style="width:${pct(mcpMs)}%;background:#10a37f" title="MCP 网关"></i><i style="width:${pct(toolMs)}%;background:#3b82f6" title="工具执行"></i></div>
+      <div class="lat-leg">${pubMs ? `<span><i style="background:#f38020"></i>公网 RTT ${pubMs}ms</span>` : ''}<span><i style="background:#10a37f"></i>MCP 网关 ${mcpMs}ms</span><span><i style="background:#3b82f6"></i>工具执行 ${toolMs}ms</span></div>
+    </div>` : ''}
+    <div class="hist-filters">
+      <div class="fchips">${platOptions.map(([k, lbl]) => `<button class="fchip ${GW_HIST_FILTER === k ? 'on' : ''}" data-fp="${E(k)}">${E(lbl)}</button>`).join('')}</div>
+      <input class="fsearch" id="histSearch" type="search" placeholder="搜索工具名 / 路径 / 命令…" value="${E(GW_HIST_KW)}" />
+    </div>
+    <div class="hist-list">${filtered.map((item, idx) => {
+      const pid = (item.platform && item.platform.id) || 'local_script';
+      const p = AD.platform(pid);
+      const pName = (item.platform && item.platform.name) || p.name;
+      const icoCol = LOGO_FG.includes(pid) ? '#17171a' : p.color;
+      return `<div class="hitem ${idx === 0 && item.active ? 'active-call' : ''}" onclick="this.classList.toggle('open')">
+        <div class="hitem-main">
+          <div class="hitem-ico" style="color:${icoCol}">${AD.logo(pid, 15)}</div>
+          <span class="hitem-tool ${item.ok === false ? 'err' : ''}">${E(item.tool)}</span>
+          <span class="hitem-desc">${E(item.summary || item.tool)}</span>
+          <span class="hitem-dur ${item.active ? 'run' : item.ok === false ? 'err' : 'ok'}">${item.active ? `执行中 ${item.duration_ms}ms` : item.ok === false ? `✗ ${item.code || '失败'}` : `✓ ${item.duration_ms}ms`}</span>
+          <span class="hitem-time">${E(item.time_str || '-')}</span>
+        </div>
+        <div class="hitem-det"><div class="hitem-kv">
+          <span>调用平台</span><div><strong>${E(pName)}</strong></div>
+          <span>参数摘要</span><div><code>${E(JSON.stringify(item.args || {}))}</code></div>
+          <span>执行结果</span><div>${item.active ? '<span style="color:var(--acc-ink)">正在执行中…</span>' : item.ok === false ? `<span style="color:#b42318">✗ ${E(item.code || 'ERROR')}${item.rule ? ` (${E(item.rule)})` : ''}</span>` : '<span style="color:#0f6b3e">✓ 执行成功</span>'}</div>
+        </div></div>
+      </div>`;
+    }).join('') || '<div class="muted" style="text-align:center;padding:28px">暂无工具调用记录，AI 平台调用一次工具后将实时显示在这里</div>'}</div>`;
+
+  AD.$$('[data-fp]', AD.$('sheetBody')).forEach((b) => b.addEventListener('click', () => { GW_HIST_FILTER = b.dataset.fp; renderHistorySheetBody(); }));
+  const inp = AD.$('histSearch');
+  if (inp) inp.addEventListener('input', (e) => {
+    GW_HIST_KW = e.target.value.trim().toLowerCase();
+    renderHistorySheetBody();
+    const again = AD.$('histSearch');
+    if (again) { again.focus(); again.setSelectionRange(again.value.length, again.value.length); }
+  });
+}
+
+function openHistorySheet() {
+  openSheet({ title: '历史工具调用记录', sub: '实时跟踪 MCP 工具执行明细、平台来源与耗时', body: '' });
+  renderHistorySheetBody();
+}
+
+function openDiagSheet() {
+  const st = AD.state.status || {}, cfg = (AD.state.boot && AD.state.boot.config) || {};
+  const d = diagnoseLink(st, cfg);
+  if (!d) { AD.toast('当前链路运行正常', 'ok'); return; }
+  openSheet({
+    title: '链路异常诊断',
+    sub: '定位当前断点，你可以自行一键处理，或复制诊断上下文交给 Agent 排查',
+    body: `<div class="diag-route">${d.route.map((n, i) => `${i ? '<span class="diag-arrow">→</span>' : ''}<span class="diag-node ${n.state}"><span class="dot" data-level="${n.state === 'bad' ? 'red' : n.state === 'warn' ? 'yellow' : 'green'}"></span><span>${E(n.name)}</span><small style="opacity:.72;font-weight:400">${E(n.label)}</small></span>`).join('')}</div>
+      <div class="diag-card"><h4>可能原因</h4><ol class="diag-list">${d.causes.map((c) => `<li>${E(c)}</li>`).join('')}</ol></div>
+      <div class="diag-choices">
+        <div class="diag-card" style="margin-bottom:0;display:flex;flex-direction:column">
+          <h4>方式一 · 自己快速处理</h4>
+          <p class="muted" style="margin:0 0 8px">直接执行恢复动作，或在终端查看日志：</p>
+          <div class="diag-cmd">${E(d.cmd)}</div>
+          <div style="margin-top:auto;display:flex;gap:8px;flex-wrap:wrap">
+            <button class="btn primary sm" onclick="closeSheet();AD.doAction('${E(d.actionName)}')">${E(d.actionLabel)}</button>
+            <button class="btn line sm" onclick="copyDiagText('cmd')">复制命令</button>
+          </div>
+        </div>
+        <div class="diag-card" style="margin-bottom:0;display:flex;flex-direction:column">
+          <h4>方式二 · 交给 Agent 排查</h4>
+          <p class="muted" style="margin:0 0 8px">一键复制含当前断点与探测指标的排查说明：</p>
+          <div class="diag-prompt">${E(d.prompt)}</div>
+          <div style="margin-top:auto"><button class="btn sm" style="width:100%" onclick="copyDiagText('agent')">复制诊断信息发给 Agent</button></div>
+        </div>
+      </div>`,
+  });
+}
+async function copyDiagText(which) {
+  const st = AD.state.status || {}, cfg = (AD.state.boot && AD.state.boot.config) || {};
+  const d = diagnoseLink(st, cfg); if (!d) return;
+  const text = which === 'cmd' ? d.cmd : d.prompt;
+  try { await navigator.clipboard.writeText(text); AD.toast(which === 'cmd' ? '已复制排查命令到剪贴板' : '已复制诊断信息，可直接发给 Agent 排查', 'ok'); }
+  catch (e) { AD.toast('复制失败，请手动选中复制', 'err'); }
+}
 
 /* ---------- platforms ---------- */
 .plats{display:grid;grid-template-columns:repeat(auto-fill,minmax(178px,1fr));gap:16px}
@@ -433,8 +929,8 @@ body.scrolled .top::before{opacity:1;border-bottom-color:var(--line)}
 .prog{height:8px;border-radius:999px;background:rgba(23,23,26,.09);overflow:hidden;margin:10px 0 6px}
 .prog>i{display:block;height:100%;width:0%;border-radius:999px;background:var(--grad);transition:width .3s var(--ease)}
 .relnotes{background:var(--white);border:1px solid var(--line);border-radius:14px;padding:12px 14px;font:400 12.5px/1.65 var(--f-ui);color:var(--ink2);max-height:220px;overflow:auto;white-space:pre-wrap;word-break:break-word;margin-top:8px}
-@media (max-width:1080px){.top{grid-template-columns:1fr auto}.tabs{grid-column:1/-1;grid-row:2;justify-self:start;overflow-x:auto;max-width:100%}.s5,.s6,.s7{grid-column:span 12}.hero{grid-template-columns:1fr}}
-@media (max-width:700px){.wrap{padding:0 16px 60px}.cols2,.cards{grid-template-columns:1fr}.tiles,.pd-tiles{grid-template-columns:1fr 1fr}.opts.four,.wz-steps{grid-template-columns:1fr 1fr}.hs h2{font-size:32px}.brand small{display:none}.epr{grid-template-columns:1fr auto}.epr label{grid-column:1/-1}}
+@media (max-width:1080px){.top{grid-template-columns:1fr auto}.tabs{grid-column:1/-1;grid-row:2;justify-self:start;overflow-x:auto;max-width:100%}.s5,.s6,.s7{grid-column:span 12}.gw-stage{flex-wrap:wrap;gap:10px}.gw-plats{flex-direction:row;flex-wrap:wrap;width:100%}.gw-pchip{width:auto}.gw-track,.gw-shuttle{display:none}.gw-tool{flex:1 1 100%}}
+@media (max-width:700px){.wrap{padding:0 16px 60px}.cols2,.cards,.diag-choices{grid-template-columns:1fr}.tiles,.pd-tiles,.hist-kpis{grid-template-columns:1fr 1fr}.opts.four,.wz-steps{grid-template-columns:1fr 1fr}.hs h2{font-size:28px}.brand small{display:none}.epr{grid-template-columns:1fr auto}.epr label{grid-column:1/-1}.hitem-main{grid-template-columns:24px auto 1fr auto}.hitem-time{display:none}}
 </style>
 </head>
 <body>
@@ -547,29 +1043,64 @@ body.scrolled .top::before{opacity:1;border-bottom-color:var(--line)}
     <section class="tp" data-tab="overview">
       <div class="hero" id="hero">
         <div class="glow"></div>
-        <div>
-          <div class="hs"><span class="dot" data-status-dot></span><h2 id="heroState">-</h2></div>
-          <div class="hsub" id="heroSub">-</div>
-          <div class="chain">
-            <div class="cn"><span class="dot" id="cAIdot"></span>AI 平台<em id="cAI">-</em></div><i class="cl" id="l1"></i>
-            <div class="cn"><span class="dot" id="cCFdot"></span>Cloudflare<em id="cCF">-</em></div><i class="cl" id="l2"></i>
-            <div class="cn"><span class="dot" id="cCLdot"></span>Clash<em id="cCL">-</em></div><i class="cl" id="l3"></i>
-            <div class="cn"><span class="dot" id="cSVdot"></span>MCP<em id="cSV">-</em></div>
+        <div class="hero-top">
+          <div>
+            <div class="hs"><span class="dot" data-status-dot></span><h2 id="heroState">-</h2></div>
+            <div class="hsub" id="heroSub">-</div>
           </div>
-        </div>
-        <div class="hact">
-          <button class="btn primary" onclick="AD.doAction('restart-tunnel')"><i data-i="refresh"></i>重启隧道</button>
-          <div class="menuwrap">
-            <button class="btn icon" title="更多操作" onclick="toggleMenu(event)"><i data-i="more"></i></button>
-            <div class="menu" id="menu">
-              <div class="mh">服务操作</div>
-              <button onclick="AD.doAction('start')"><i data-i="play"></i>启动全部服务</button>
-              <button onclick="AD.doAction('restart-server')"><i data-i="refresh"></i>重启 MCP Server</button>
-              <button onclick="AD.doAction('restart')"><i data-i="refresh"></i>全部重启</button>
-              <hr/>
-              <button class="dz" onclick="AD.doAction('stop')"><i data-i="stop"></i>停止全部服务</button>
+          <div class="hact">
+            <button class="btn primary" onclick="AD.doAction('restart-tunnel')"><i data-i="refresh"></i>重启隧道</button>
+            <div class="menuwrap">
+              <button class="btn icon" title="更多操作" onclick="toggleMenu(event)"><i data-i="more"></i></button>
+              <div class="menu" id="menu">
+                <div class="mh">服务操作</div>
+                <button onclick="AD.doAction('start')"><i data-i="play"></i>启动全部服务</button>
+                <button onclick="AD.doAction('restart-server')"><i data-i="refresh"></i>重启 MCP Server</button>
+                <button onclick="AD.doAction('restart')"><i data-i="refresh"></i>全部重启</button>
+                <hr/>
+                <button class="dz" onclick="AD.doAction('stop')"><i data-i="stop"></i>停止全部服务</button>
+              </div>
             </div>
           </div>
+        </div>
+
+        <div class="gw-stage" id="gwStage">
+          <div class="gw-plats" id="gwPlats"></div>
+          <div class="gw-track" id="gwTrack1"><div class="gw-line"></div></div>
+          <div class="gw-chain">
+            <div class="gw-hop" title="Cloudflare Tunnel 边缘连接"><span class="dot" id="cCFdot"></span>CF <em id="cCF">-</em></div>
+            <i class="gw-sep"></i>
+            <div class="gw-hop core" id="gwCore" title="AgentDock 本地 MCP 网关">
+              <div class="gw-mini-mark"><i></i><i></i><i></i><i></i></div>
+              <span>MCP</span>
+              <span class="gw-core-ms" id="cSV">-</span>
+            </div>
+          </div>
+          <div class="gw-track" id="gwTrack2"><div class="gw-line"></div></div>
+          <button type="button" class="gw-tool" id="gwTool" onclick="openHistorySheet()" title="查看历史工具调用记录">
+            <span class="gw-tool-dot"><span class="dot" id="gwToolDot" data-level="gray"></span><span id="gwToolStateTxt">待命</span></span>
+            <span class="gw-tool-badge" id="gwToolName" data-cat="read">-</span>
+            <span class="gw-tool-plat hidden" id="gwToolPlat"></span>
+            <span class="gw-tool-txt" id="gwToolDesc">等待 AI 平台发起 MCP 工具调用</span>
+            <span class="gw-tool-dur" id="gwToolDur"></span>
+            <span class="gw-tool-more">历史 <span class="num" id="histCountPill">0</span> <i data-i="chevR"></i></span>
+          </button>
+
+          <div class="gw-shuttle" id="gwShuttle" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="24" height="24">
+              <circle cx="12" cy="12" r="9.5" fill="var(--sc, #7d8bff)" opacity=".22"/>
+              <g class="wing"><path d="M2.5 10.8C5.8 7.3 9.6 8.2 12 11.2C14.4 8.2 18.2 7.3 21.5 10.8C18.7 12.8 15.2 13.1 12 12.3C8.8 13.1 5.3 12.8 2.5 10.8Z" fill="#fff" opacity=".95"/></g>
+              <rect x="8.8" y="8.8" width="6.4" height="6.4" rx="2" transform="rotate(45 12 12)" fill="#191b33" stroke="#fff" stroke-width="1.2"/>
+              <circle cx="12" cy="12" r="1.9" fill="var(--sc, #7d8bff)"/>
+            </svg>
+          </div>
+          <div class="gw-ripple" id="gwRipple"></div>
+        </div>
+
+        <div class="gw-alert hidden" id="gwAlert">
+          <span class="dot" id="gwAlertDot" data-level="yellow"></span>
+          <span class="gw-alert-msg" id="gwAlertMsg">-</span>
+          <button type="button" class="gw-alert-act" id="gwAlertAct" onclick="openDiagSheet()">查看原因与处理 <i data-i="chevR"></i></button>
         </div>
       </div>
 
@@ -774,6 +1305,13 @@ body.scrolled .top::before{opacity:1;border-bottom-color:var(--line)}
         { id: 'chatgpt', name: 'ChatGPT 网页端', category: 'ai', badge: 'OpenAI', calls: 6, last_tool: 'memory', client_info: '', user_agent: 'openai-mcp/1.0.0', via_tunnel: true, idle_sec: 45630, status: 'recent', last_seen_str: '12-12 23:19:58' },
         { id: 'local_script', name: '本地脚本 / 探活', category: 'tool', badge: 'Local', calls: 122, last_tool: 'run_command', client_info: '', user_agent: 'python-httpx/0.27', via_tunnel: false, idle_sec: 3271, status: 'recent', last_seen_str: '12-13 11:05:57' },
       ],
+      active_calls: [],
+      tool_history: [
+        { id: 'demo-1', ts: t0 - 12, time_str: '刚刚', tool: 'read_file', ok: true, duration_ms: 18, platform: { id: 'gemini', name: 'Gemini / Google', category: 'ai', badge: 'Google' }, summary: 'agentdock_desktop/supervisor.py · L680+232', args: { path: 'agentdock_desktop/supervisor.py', offset: 680, limit: 232 }, code: '', rule: '' },
+        { id: 'demo-2', ts: t0 - 65, time_str: '1分钟前', tool: 'grep_files', ok: true, duration_ms: 24, platform: { id: 'aws_quick', name: 'AWS Quick 网页端', category: 'ai', badge: 'AWS' }, summary: '@mcp\\.tool (scripts/server.py)', args: { pattern: '@mcp\\.tool', path: 'scripts/server.py' }, code: '', rule: '' },
+        { id: 'demo-3', ts: t0 - 190, time_str: '3分钟前', tool: 'run_command', ok: true, duration_ms: 412, platform: { id: 'aws_quick', name: 'AWS Quick 网页端', category: 'ai', badge: 'AWS' }, summary: 'pytest tests/test_stage3_web.py -q', args: { command: 'pytest tests/test_stage3_web.py -q' }, code: '', rule: '' },
+        { id: 'demo-4', ts: t0 - 420, time_str: '7分钟前', tool: 'recycle_delete', ok: false, duration_ms: 3, platform: { id: 'chatgpt', name: 'ChatGPT 网页端', category: 'ai', badge: 'OpenAI' }, summary: '/etc/hosts', args: { path: '/etc/hosts' }, code: 'DENIED', rule: 'protected_system_path' },
+      ],
     };
     return { ok: true, version: '3.0.0a3', install: { mode: 'frozen', label: '预编译包 (PyInstaller)', root: '/opt/AgentDock', can_auto_update: true, reason: '' }, os: 'linux', default_workspace: '/home/user/workspace', has_legacy_env: false, cloudflared: { installed: true, path: '/usr/local/bin/cloudflared' }, port_in_use: true, autostart_enabled: false, config: cfg, status };
   }
@@ -807,7 +1345,24 @@ body.scrolled .top::before{opacity:1;border-bottom-color:var(--line)}
       st.headline = `全链路畅通 · 公网200 (${st.tunnel.public_latency_ms}ms)`;
       st.server.uptime_sec += 4;
       st.clients.forEach((c) => { c.idle_sec += 4; });
-      if (Math.random() < 0.7) { const c = st.clients[0]; c.calls += 1; c.idle_sec = 0; c.last_tool = TOOLS[(Math.random() * TOOLS.length) | 0]; }
+      if (Math.random() < 0.7) {
+        const c = st.clients[(Math.random() * 3) | 0];
+        const tl = TOOLS[(Math.random() * TOOLS.length) | 0];
+        c.calls += 1; c.idle_sec = 0; c.last_tool = tl;
+        const nowSec = Date.now() / 1000;
+        const summaries = {
+          run_command: 'git status --short', read_file: 'agentdock_desktop/web_api.py · L1+160',
+          grep_files: 'probe_status (agentdock_desktop)', edit_file: 'agentdock_desktop/ui/index.html',
+          list_dir: 'agentdock_desktop', write_file: 'CHANGELOG.md', memory: 'search gateway_ui', search_files: '*.py (tests)',
+        };
+        st.tool_history.unshift({
+          id: `demo-${Date.now()}`, ts: nowSec, time_str: new Date().toTimeString().slice(0, 8),
+          tool: tl, ok: true, duration_ms: 8 + ((Math.random() * 260) | 0),
+          platform: { id: c.id, name: c.name, category: c.category, badge: c.badge },
+          summary: summaries[tl] || tl, args: { target: summaries[tl] || tl }, code: '', rule: '',
+        });
+        if (st.tool_history.length > 30) st.tool_history.pop();
+      }
       st.clash.nodes.forEach((n) => { if (n.delay) n.delay = Math.max(40, n.delay + ((Math.random() * 40) | 0) - 20); });
       return { ok: true, status: JSON.parse(JSON.stringify(st)) };
     }
@@ -1227,7 +1782,7 @@ const IC = {
   sliders: '<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1.5 14h5M9.5 8h5M17.5 16h5"/>',
   edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
   plus: '<path d="M12 5v14M5 12h14"/>', arrow: '<path d="M5 12h14M13 6l6 6-6 6"/>', x: '<path d="M18 6L6 18M6 6l12 12"/>',
-  chev: '<path d="M6 9l6 6 6-6"/>', dice: '<rect x="3.5" y="3.5" width="17" height="17" rx="3.5"/><circle cx="8.5" cy="8.5" r=".8"/><circle cx="15.5" cy="15.5" r=".8"/><circle cx="12" cy="12" r=".8"/>',
+  chev: '<path d="M6 9l6 6 6-6"/>', chevR: '<path d="M9 6l6 6-6 6"/>', dice: '<rect x="3.5" y="3.5" width="17" height="17" rx="3.5"/><circle cx="8.5" cy="8.5" r=".8"/><circle cx="15.5" cy="15.5" r=".8"/><circle cx="12" cy="12" r=".8"/>',
   cloud: '<path d="M7 18.5h10.5a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.5 9.6 4.5 4.5 0 0 0 7 18.5z"/>',
   server: '<rect x="3" y="3.5" width="18" height="7" rx="2"/><rect x="3" y="13.5" width="18" height="7" rx="2"/><path d="M7 7h.01M7 17h.01"/>',
 };
@@ -1246,18 +1801,24 @@ const TABS = ['overview', 'connect', 'network', 'logs', 'settings'];
 let cur = '', logPaused = false;
 function go(t, guide) {
   if (!TABS.includes(t)) t = 'overview';
+  const firstMove = !cur;
   cur = t;
   AD.$$('.tp').forEach((el) => el.classList.toggle('on', el.dataset.tab === t));
   AD.$$('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.t === t));
   AD.$('pill').classList.toggle('away', t === 'overview');
-  moveInd(); AD.setLogsLive(t === 'logs' && !logPaused);
+  moveInd(firstMove); AD.setLogsLive(t === 'logs' && !logPaused);
   if (guide) AD.selectGuide(guide);
   try { if (location.hash !== '#' + t) history.replaceState(null, '', '#' + t); } catch (e) { /* sandboxed preview */ }
   try { window.scrollTo({ top: 0, behavior: 'smooth' }); } catch (e) { window.scrollTo(0, 0); }
 }
-function moveInd() { const b = AD.$$('#tabs button.on')[0]; const ind = AD.$('ind'); if (!b) return; ind.style.left = b.offsetLeft + 'px'; ind.style.width = b.offsetWidth + 'px'; }
+function moveInd(instant = false) {
+  const b = AD.$$('#tabs button.on')[0]; const ind = AD.$('ind'); if (!b || !ind) return;
+  if (instant) ind.style.transition = 'none';
+  ind.style.left = b.offsetLeft + 'px'; ind.style.width = b.offsetWidth + 'px';
+  if (instant) { void ind.offsetWidth; ind.style.transition = ''; }
+}
 AD.$$('#tabs button').forEach((b) => b.addEventListener('click', () => go(b.dataset.t)));
-addEventListener('resize', moveInd);
+addEventListener('resize', () => moveInd(true));
 addEventListener('scroll', () => document.body.classList.toggle('scrolled', window.scrollY > 8), { passive: true });
 addEventListener('hashchange', () => { let h = ''; try { h = location.hash.slice(1); } catch (e) {} if (h && h !== cur) go(h); });
 
@@ -1280,6 +1841,365 @@ function openSheet({ title, sub = '', body, foot = '' }) {
 }
 function closeSheet() { AD.$('drawer').classList.remove('open'); }
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeSheet(); AD.$('menu').classList.remove('open'); } });
+
+/* ---------- gateway pipeline animation + history & diagnostics drawers ---------- */
+const TOOL_CAT = {
+  read_file: 'read', list_dir: 'read', grep_files: 'read', search_files: 'read', view_image: 'read', get_system_info: 'read',
+  run_command: 'exec', run_background: 'exec', ssh_x5: 'exec', process: 'exec',
+  write_file: 'edit', edit_file: 'edit', apply_patch: 'edit', recycle_delete: 'edit', git_restore: 'edit', memory: 'edit',
+  computer_use: 'cua',
+};
+let GW_BOOTED = false;
+let GW_SEEN_IDS = new Set();
+let GW_FLIGHTS = 0;
+let GW_HIST_FILTER = 'all';
+let GW_HIST_KW = '';
+
+function gwStageCenter(el) {
+  const stg = AD.$('gwStage').getBoundingClientRect();
+  const r = el.getBoundingClientRect();
+  return { x: r.left - stg.left + r.width / 2, y: r.top - stg.top + r.height / 2, topY: r.top - stg.top, leftX: r.left - stg.left, rightX: r.right - stg.left };
+}
+function gwBoom(pt, color) {
+  const rip = AD.$('gwRipple');
+  if (!rip || !pt || window.innerWidth <= 1080) return;
+  rip.style.left = pt.x + 'px'; rip.style.top = pt.y + 'px';
+  rip.style.setProperty('--rc', color);
+  rip.classList.remove('boom'); void rip.offsetWidth; rip.classList.add('boom');
+}
+function gwTween(el, from, to, ms, color, done) {
+  if (!el || window.innerWidth <= 1080) { done && done(); return; }
+  el.style.setProperty('--sc', color);
+  const t0 = performance.now();
+  function frame(now) {
+    const p = Math.min(1, (now - t0) / ms);
+    const e = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
+    const x = from.x + (to.x - from.x) * e;
+    const arcDir = to.x >= from.x ? -1 : 1;
+    const y = from.y + (to.y - from.y) * e + Math.sin(p * Math.PI) * 14 * arcDir;
+    const tilt = (to.x >= from.x ? 1 : -1) * Math.cos(p * Math.PI) * -10;
+    el.style.transform = `translate3d(${x.toFixed(1)}px,${y.toFixed(1)}px,0) rotate(${tilt.toFixed(1)}deg)`;
+    if (p < 1) requestAnimationFrame(frame); else done && done();
+  }
+  requestAnimationFrame(frame);
+}
+function gwLaunchFlight(platId, isOk = true, inFlight = false) {
+  const tmpl = AD.$('gwShuttle'), stage = AD.$('gwStage'), core = AD.$('gwCore'), toolBox = AD.$('gwTool');
+  if (!tmpl || !stage || !core || !toolBox || window.innerWidth <= 1080 || document.hidden) return;
+  const plat = AD.platform(platId);
+  const srcChip = stage.querySelector(`[data-gw-plat="${CSS.escape(platId)}"]`) || AD.$('gwPlats');
+  if (!srcChip || !srcChip.getBoundingClientRect().width) return;
+
+  const pSrc = gwStageCenter(srcChip), pCore = gwStageCenter(core), pTool = gwStageCenter(toolBox);
+  const entrySrc = { x: pSrc.rightX - 2, y: pSrc.y };
+  const topCore = { x: pCore.x, y: pCore.topY - 3 };
+  const entryTool = { x: pTool.leftX - 4, y: pTool.y };
+  const botCore = { x: pCore.x, y: pCore.topY + 41 };
+
+  const flyer = tmpl.cloneNode(true);
+  flyer.removeAttribute('id'); flyer.classList.add('visible', 'flying');
+  stage.appendChild(flyer);
+  GW_FLIGHTS += 1;
+  AD.$('gwTrack1').style.setProperty('--tc', plat.color); AD.$('gwTrack1').classList.add('flowing');
+  AD.$('gwTrack2').style.setProperty('--tc', isOk ? '#7d8bff' : '#e5484d'); AD.$('gwTrack2').classList.add('flowing');
+  core.classList.add('is-pulse');
+
+  gwTween(flyer, entrySrc, topCore, 380, plat.color, () => {
+    gwBoom(topCore, plat.color);
+    setTimeout(() => {
+      gwTween(flyer, topCore, entryTool, 320, isOk ? '#7d8bff' : '#e5484d', () => {
+        gwBoom(entryTool, isOk ? '#1fa463' : '#e5484d');
+        setTimeout(() => {
+          const ack = isOk ? '#1fa463' : '#e5484d';
+          gwTween(flyer, entryTool, botCore, 260, ack, () => {
+            gwBoom(botCore, ack);
+            gwTween(flyer, botCore, entrySrc, 340, ack, () => {
+              gwBoom(entrySrc, ack);
+              flyer.remove();
+              GW_FLIGHTS = Math.max(0, GW_FLIGHTS - 1);
+              if (GW_FLIGHTS === 0) {
+                AD.$('gwTrack1').classList.remove('flowing');
+                AD.$('gwTrack2').classList.remove('flowing');
+                core.classList.remove('is-pulse');
+              }
+            });
+          });
+        }, inFlight ? 520 : 180);
+      });
+    }, 90);
+  });
+}
+
+function diagnoseLink(st, cfg) {
+  if (!st || st.overall === 'green' || st.overall === 'setup') return null;
+  const t = st.tunnel || {}, sv = st.server || {}, cl = st.clash || {};
+  const isSysd = st.backend === 'systemd';
+  const curNode = (cl.current || '').replace(/^[^\w\u4e00-\u9fa5]+\s*/, '');
+  const port = sv.port || (cfg && cfg.port) || 8322;
+
+  if (st.overall === 'stopped') {
+    return {
+      level: 'red',
+      shortHint: '<strong>AgentDock 服务未启动</strong> · 本地 MCP 与公网隧道均处于停止状态',
+      route: [{ name: 'AI 平台', state: 'warn', label: '等待服务' }, { name: 'Cloudflare 隧道', state: 'bad', label: '已停止' }, { name: 'AgentDock MCP', state: 'bad', label: '已停止' }],
+      causes: ['服务被手动停止，或开机尚未自动拉起', '可点击下方一键启动全部服务恢复运行'],
+      actionName: 'start', actionLabel: '启动全部服务',
+      cmd: isSysd ? 'systemctl --user start agentdock-server agentdock-tunnel' : `agentdock-desktop --port ${port}`,
+      prompt: `AgentDock 当前整体处于 stopped 状态（backend=${st.backend}, port=${port}）。请帮我检查服务启动状态并恢复运行。`,
+    };
+  }
+  if (!sv.local_ok) {
+    return {
+      level: 'red',
+      shortHint: `<strong>本机 MCP 网关无响应</strong> · 端口 ${port} 探活失败，本地服务可能未启动或异常退出`,
+      route: [{ name: 'AI 平台', state: 'ok', label: '等待响应' }, { name: 'Cloudflare 隧道', state: t.running ? 'warn' : 'bad', label: t.running ? '回源失败' : '未运行' }, { name: 'AgentDock MCP', state: 'bad', label: `127.0.0.1:${port} 无响应` }],
+      causes: [`agentdock-server 进程未就绪或意外退出（port ${port}）`, `本机 ${port} 端口被其他进程占用导致监听冲突`, '运行依赖缺失或配置文件异常触发启动报错'],
+      actionName: 'restart-server', actionLabel: '重启 MCP Server',
+      cmd: isSysd ? 'systemctl --user restart agentdock-server && journalctl --user -u agentdock-server -n 30 --no-pager' : `ss -ltnp | grep ${port}`,
+      prompt: `AgentDock 本机 MCP 网关 (127.0.0.1:${port}) 无响应（backend=${st.backend}, server.running=${!!sv.running}, code=${sv.local_code || 0}）。请帮我检查进程日志与端口占用情况并修复。`,
+    };
+  }
+  if (t.mode !== 'off' && !t.running) {
+    return {
+      level: 'red',
+      shortHint: '<strong>Cloudflare 隧道未运行</strong> · 本机 MCP 正常，但网页端 AI 无法通过公网连入',
+      route: [{ name: 'AI 平台', state: 'warn', label: '无法直连' }, { name: 'Cloudflare 隧道', state: 'bad', label: '进程离线' }, { name: 'AgentDock MCP', state: 'ok', label: `本机 ${sv.latency_ms}ms` }],
+      causes: ['cloudflared 隧道进程已退出或尚未安装', `隧道凭证配置（mode=${t.mode}）失效或网络不可达`],
+      actionName: 'restart-tunnel', actionLabel: '重启 Cloudflare 隧道',
+      cmd: isSysd ? 'systemctl --user restart agentdock-tunnel && journalctl --user -u agentdock-tunnel -n 30 --no-pager' : 'cloudflared tunnel list',
+      prompt: `AgentDock 本机 MCP 正常 (${sv.latency_ms}ms)，但 Cloudflare 隧道未运行（mode=${t.mode}, cloudflared_installed=${!!st.cloudflared_installed}）。请帮我排查隧道启动失败原因。`,
+    };
+  }
+  if (t.mode !== 'off' && (t.ready_connections === 0 || (t.connections && t.connections.length === 0))) {
+    return {
+      level: 'yellow',
+      shortHint: `<strong>Cloudflare 边缘连接建立中或断开</strong> · 可能是${curNode ? `出口节点（${curNode}）波动` : '代理/网络切换'}导致暂未注册连接`,
+      route: [{ name: 'AI 平台', state: 'ok', label: '等待接入' }, { name: 'Cloudflare 隧道', state: 'bad', label: '0 条边缘连接' }, { name: 'AgentDock MCP', state: 'ok', label: `本机 ${sv.latency_ms}ms` }],
+      causes: [curNode ? `当前代理出口（${curNode}）延迟过高或断流，cloudflared 无法连上边缘节点` : '本地网络刚发生切换，隧道正在退避重连中', '防火墙或代理规则拦截了 Cloudflare 边缘通信端口 (7844)', `可尝试切换隧道协议（当前 ${t.protocol || 'auto'}）为 http2`],
+      actionName: 'restart-tunnel', actionLabel: '重启 Cloudflare 隧道',
+      cmd: isSysd ? 'journalctl --user -u agentdock-tunnel -n 30 --no-pager' : 'cloudflared --version',
+      prompt: `AgentDock 本机 MCP 正常 (127.0.0.1:${port}, ${sv.latency_ms}ms)，但 Cloudflare 隧道当前 0 条边缘连接（mode=${t.mode}, protocol=${t.protocol}, clash=${curNode || 'off'}）。请帮我检查隧道日志与网络出口连通性。`,
+    };
+  }
+  return {
+    level: st.overall === 'red' ? 'red' : 'yellow',
+    shortHint: `<strong>公网域名探活异常 (HTTP ${t.public_code || '超时'})</strong> · 本机 MCP 与隧道边缘在线，但公网回源未返回 200`,
+    route: [{ name: 'AI 平台', state: 'warn', label: `HTTP ${t.public_code || '超时'}` }, { name: 'Cloudflare 隧道', state: 'warn', label: `${t.ready_connections ?? 0} 条连接` }, { name: 'AgentDock MCP', state: 'ok', label: `本机 ${sv.latency_ms}ms` }],
+    causes: ['Cloudflare Zero Trust Dashboard 中的 Public Hostname 指向端口与本机端口不一致', '公网域名解析或 HTTPS 证书尚未生效，或代理出口回环超时', t.public_error ? `最近探活错误：${t.public_error}` : '公网探测耗时超过 4 秒触发超时'],
+    actionName: 'restart-tunnel', actionLabel: '重启隧道重试',
+    cmd: `curl -i http://127.0.0.1:${port}/healthz`,
+    prompt: `AgentDock 本机 MCP 正常 (${sv.latency_ms}ms) 且隧道有 ${t.ready_connections ?? 0} 条连接，但公网探活异常（HTTP ${t.public_code || 'timeout'}, err=${t.public_error || '-'}）。请帮我核对 Cloudflare 隧道路由指向端口 ${port} 与域名解析。`,
+  };
+}
+
+function renderGateway(st, cfg, on, T, lv) {
+  const activeCalls = st.active_calls || [];
+  const toolHistory = st.tool_history || [];
+  const busyPlatIds = new Set(activeCalls.map((c) => (c.platform && c.platform.id) || '').filter(Boolean));
+  on.forEach((p) => { if (p.client && p.client.status === 'active') busyPlatIds.add(p.id); });
+
+  const platsBox = AD.$('gwPlats');
+  if (platsBox) {
+    const shown = on.slice(0, 4);
+    const sig = shown.map((p) => `${p.id}:${busyPlatIds.has(p.id) ? 1 : 0}:${p.client.status}`).join('|');
+    if (AD.changed('gwPlats', sig)) {
+      platsBox.innerHTML = shown.length ? shown.map((p) => {
+        const act = busyPlatIds.has(p.id);
+        const icoCol = (p.id === 'chatgpt' || p.id === 'aws_quick' || p.id === 'cursor') ? '#fff' : p.color;
+        return `<button type="button" class="gw-pchip ${act ? 'is-active' : ''}" data-gw-plat="${E(p.id)}" style="--pc:${p.color}" onclick="platDetail('${E(p.id)}')" title="查看 ${E(p.name)} 连接详情">
+          <span class="dot" data-level="${act ? 'green' : p.client.status === 'recent' ? 'yellow' : 'gray'}"></span>
+          <span class="pico">${AD.logo(p.id, 13).replace(/currentColor/g, icoCol)}</span>
+          <span class="pname">${E(p.name)}</span>
+        </button>`;
+      }).join('') : '<div class="gw-pchip is-empty">暂无平台接入</div>';
+    }
+  }
+
+  const t = st.tunnel || {}, conns = t.connections || [];
+  AD.$('cCFdot').dataset.level = lv.tunnel;
+  AD.$('cCF').textContent = t.mode === 'off' ? '关闭' : t.running ? `${t.ready_connections ?? conns.length}连` : '离线';
+  const svEl = AD.$('cSV');
+  svEl.textContent = st.server.local_ok ? `${st.server.latency_ms}ms` : '离线';
+  svEl.classList.toggle('bad', !st.server.local_ok);
+  AD.$('gwTrack1').classList.toggle('dead', t.mode !== 'off' && lv.tunnel !== 'green');
+  AD.$('gwTrack2').classList.toggle('dead', lv.server !== 'green');
+
+  /* 当前工具卡 & 动画触发 */
+  const toolEl = AD.$('gwTool');
+  const curCall = activeCalls[0] || null;
+  const lastCall = toolHistory[0] || null;
+  const shown = curCall || lastCall;
+  AD.$('histCountPill').textContent = (T.calls || toolHistory.length).toLocaleString();
+
+  if (curCall) {
+    toolEl.classList.remove('is-done', 'is-err'); toolEl.classList.add('is-running');
+    AD.$('gwToolDot').dataset.level = 'yellow';
+    AD.$('gwToolStateTxt').textContent = activeCalls.length > 1 ? `执行中 · ${activeCalls.length}并发` : '执行中';
+    AD.$('gwToolName').textContent = curCall.tool;
+    AD.$('gwToolName').dataset.cat = TOOL_CAT[curCall.tool] || 'exec';
+    AD.$('gwToolPlat').textContent = (curCall.platform && curCall.platform.name) || 'MCP';
+    AD.$('gwToolPlat').classList.remove('hidden');
+    AD.$('gwToolDesc').textContent = curCall.summary || curCall.tool;
+    AD.$('gwToolDur').textContent = `${curCall.elapsed_ms || 0}ms…`;
+  } else if (lastCall) {
+    toolEl.classList.remove('is-running');
+    toolEl.classList.toggle('is-done', !!lastCall.ok); toolEl.classList.toggle('is-err', !lastCall.ok);
+    AD.$('gwToolDot').dataset.level = lastCall.ok ? 'green' : 'red';
+    AD.$('gwToolStateTxt').textContent = lastCall.ok ? '最近' : '拦截';
+    AD.$('gwToolName').textContent = lastCall.tool;
+    AD.$('gwToolName').dataset.cat = TOOL_CAT[lastCall.tool] || 'read';
+    AD.$('gwToolPlat').textContent = (lastCall.platform && lastCall.platform.name) || 'MCP';
+    AD.$('gwToolPlat').classList.remove('hidden');
+    AD.$('gwToolDesc').textContent = lastCall.summary || lastCall.tool;
+    AD.$('gwToolDur').textContent = `${lastCall.duration_ms ?? 0}ms`;
+  } else {
+    toolEl.classList.remove('is-running', 'is-done', 'is-err');
+    AD.$('gwToolDot').dataset.level = 'gray';
+    AD.$('gwToolStateTxt').textContent = '待命';
+    AD.$('gwToolName').textContent = '—';
+    AD.$('gwToolPlat').classList.add('hidden');
+    AD.$('gwToolDesc').textContent = '等待 AI 平台发起 MCP 工具调用';
+    AD.$('gwToolDur').textContent = '';
+  }
+
+  /* 仅当轮询期间出现新的工具调用时发射飞梭动画（首次初始化不触发历史爆发） */
+  const incoming = [
+    ...activeCalls.map((c) => ({ id: c.id, platId: (c.platform && c.platform.id) || 'local_script', ok: true, inFlight: true })),
+    ...toolHistory.slice(0, 3).map((c) => ({ id: c.id, platId: (c.platform && c.platform.id) || 'local_script', ok: c.ok !== false, inFlight: false })),
+  ];
+  if (!GW_BOOTED) {
+    incoming.forEach((x) => GW_SEEN_IDS.add(x.id));
+    GW_BOOTED = true;
+  } else {
+    const fresh = incoming.filter((x) => x.id && !GW_SEEN_IDS.has(x.id));
+    incoming.forEach((x) => GW_SEEN_IDS.add(x.id));
+    if (GW_SEEN_IDS.size > 300) GW_SEEN_IDS = new Set(incoming.map((x) => x.id));
+    fresh.slice(0, 2).forEach((x, idx) => setTimeout(() => gwLaunchFlight(x.platId, x.ok, x.inFlight), idx * 180));
+  }
+
+  /* 条件异常提示（健康时彻底隐藏） */
+  const diag = diagnoseLink(st, cfg);
+  const alertBox = AD.$('gwAlert');
+  if (!diag) {
+    alertBox.classList.add('hidden'); alertBox.classList.remove('is-red');
+  } else {
+    AD.$('gwAlertDot').dataset.level = diag.level;
+    AD.$('gwAlertMsg').innerHTML = diag.shortHint;
+    alertBox.classList.toggle('is-red', diag.level === 'red');
+    alertBox.classList.remove('hidden');
+  }
+}
+
+function renderHistorySheetBody() {
+  const st = AD.state.status || {};
+  const t = st.tunnel || {}, cl = st.clash || {}, sv = st.server || {};
+  const list = [...(st.active_calls || []).map((c) => ({ ...c, ok: true, active: true, duration_ms: c.elapsed_ms || 0, time_str: '执行中' })), ...(st.tool_history || [])];
+  const okCnt = list.filter((x) => x.ok !== false).length;
+  const rate = list.length ? Math.round((okCnt / list.length) * 100) : 100;
+  const avgTool = list.length ? Math.round(list.reduce((a, b) => a + (b.duration_ms || 0), 0) / list.length) : 0;
+  const T = AD.totals(st);
+
+  const pubMs = Math.round(t.public_latency_ms || 0);
+  const mcpMs = +(sv.latency_ms || 1.5);
+  const toolMs = list[0] ? (list[0].duration_ms || 0) : 0;
+  const totMs = Math.max(1, pubMs + mcpMs + toolMs);
+  const pct = (val) => Math.max(4, Math.round((val / totMs) * 100));
+
+  const platOptions = [['all', '全部'], ...AD.mergePlatforms(st.clients || [], true).filter((p) => p.client).map((p) => [p.id, p.name])];
+  const filtered = list.filter((item) => {
+    const pid = (item.platform && item.platform.id) || '';
+    if (GW_HIST_FILTER !== 'all' && pid !== GW_HIST_FILTER) return false;
+    if (GW_HIST_KW && !(String(item.tool) + ' ' + String(item.summary || '') + ' ' + JSON.stringify(item.args || {})).toLowerCase().includes(GW_HIST_KW)) return false;
+    return true;
+  });
+
+  AD.$('sheetSub').textContent = `最近 ${list.length} 条记录 · 累计 ${T.calls.toLocaleString()} 次调用 · 点击条目查看参数与状态`;
+  AD.$('sheetBody').innerHTML = `
+    <div class="hist-kpis">
+      <div class="tile"><span>累计工具调用</span><b>${T.calls.toLocaleString()}</b></div>
+      <div class="tile"><span>近期成功率</span><b>${rate}<small>%</small></b></div>
+      <div class="tile"><span>平均工具耗时</span><b>${avgTool}<small>ms</small></b></div>
+    </div>
+    ${list.length ? `<div class="lat-box">
+      <div class="lat-box-h"><strong>最近链路耗时参考（${E(list[0].tool)}）</strong><span>${pubMs ? `探活+工具约 <b class="num">${(pubMs + toolMs).toFixed(0)}ms</b>` : `本机执行 <b class="num">${toolMs}ms</b>`}</span></div>
+      <div class="lat-bar">${pubMs ? `<i style="width:${pct(pubMs)}%;background:#f38020" title="公网 RTT"></i>` : ''}<i style="width:${pct(mcpMs)}%;background:#10a37f" title="MCP 网关"></i><i style="width:${pct(toolMs)}%;background:#3b82f6" title="工具执行"></i></div>
+      <div class="lat-leg">${pubMs ? `<span><i style="background:#f38020"></i>公网 RTT ${pubMs}ms</span>` : ''}<span><i style="background:#10a37f"></i>MCP 网关 ${mcpMs}ms</span><span><i style="background:#3b82f6"></i>工具执行 ${toolMs}ms</span></div>
+    </div>` : ''}
+    <div class="hist-filters">
+      <div class="fchips">${platOptions.map(([k, lbl]) => `<button class="fchip ${GW_HIST_FILTER === k ? 'on' : ''}" data-fp="${E(k)}">${E(lbl)}</button>`).join('')}</div>
+      <input class="fsearch" id="histSearch" type="search" placeholder="搜索工具名 / 路径 / 命令…" value="${E(GW_HIST_KW)}" />
+    </div>
+    <div class="hist-list">${filtered.map((item, idx) => {
+      const pid = (item.platform && item.platform.id) || 'local_script';
+      const p = AD.platform(pid);
+      const pName = (item.platform && item.platform.name) || p.name;
+      const icoCol = LOGO_FG.includes(pid) ? '#17171a' : p.color;
+      return `<div class="hitem ${idx === 0 && item.active ? 'active-call' : ''}" onclick="this.classList.toggle('open')">
+        <div class="hitem-main">
+          <div class="hitem-ico" style="color:${icoCol}">${AD.logo(pid, 15)}</div>
+          <span class="hitem-tool ${item.ok === false ? 'err' : ''}">${E(item.tool)}</span>
+          <span class="hitem-desc">${E(item.summary || item.tool)}</span>
+          <span class="hitem-dur ${item.active ? 'run' : item.ok === false ? 'err' : 'ok'}">${item.active ? `执行中 ${item.duration_ms}ms` : item.ok === false ? `✗ ${item.code || '失败'}` : `✓ ${item.duration_ms}ms`}</span>
+          <span class="hitem-time">${E(item.time_str || '-')}</span>
+        </div>
+        <div class="hitem-det"><div class="hitem-kv">
+          <span>调用平台</span><div><strong>${E(pName)}</strong></div>
+          <span>参数摘要</span><div><code>${E(JSON.stringify(item.args || {}))}</code></div>
+          <span>执行结果</span><div>${item.active ? '<span style="color:var(--acc-ink)">正在执行中…</span>' : item.ok === false ? `<span style="color:#b42318">✗ ${E(item.code || 'ERROR')}${item.rule ? ` (${E(item.rule)})` : ''}</span>` : '<span style="color:#0f6b3e">✓ 执行成功</span>'}</div>
+        </div></div>
+      </div>`;
+    }).join('') || '<div class="muted" style="text-align:center;padding:28px">暂无工具调用记录，AI 平台调用一次工具后将实时显示在这里</div>'}</div>`;
+
+  AD.$$('[data-fp]', AD.$('sheetBody')).forEach((b) => b.addEventListener('click', () => { GW_HIST_FILTER = b.dataset.fp; renderHistorySheetBody(); }));
+  const inp = AD.$('histSearch');
+  if (inp) inp.addEventListener('input', (e) => {
+    GW_HIST_KW = e.target.value.trim().toLowerCase();
+    renderHistorySheetBody();
+    const again = AD.$('histSearch');
+    if (again) { again.focus(); again.setSelectionRange(again.value.length, again.value.length); }
+  });
+}
+
+function openHistorySheet() {
+  openSheet({ title: '历史工具调用记录', sub: '实时跟踪 MCP 工具执行明细、平台来源与耗时', body: '' });
+  renderHistorySheetBody();
+}
+
+function openDiagSheet() {
+  const st = AD.state.status || {}, cfg = (AD.state.boot && AD.state.boot.config) || {};
+  const d = diagnoseLink(st, cfg);
+  if (!d) { AD.toast('当前链路运行正常', 'ok'); return; }
+  openSheet({
+    title: '链路异常诊断',
+    sub: '定位当前断点，你可以自行一键处理，或复制诊断上下文交给 Agent 排查',
+    body: `<div class="diag-route">${d.route.map((n, i) => `${i ? '<span class="diag-arrow">→</span>' : ''}<span class="diag-node ${n.state}"><span class="dot" data-level="${n.state === 'bad' ? 'red' : n.state === 'warn' ? 'yellow' : 'green'}"></span><span>${E(n.name)}</span><small style="opacity:.72;font-weight:400">${E(n.label)}</small></span>`).join('')}</div>
+      <div class="diag-card"><h4>可能原因</h4><ol class="diag-list">${d.causes.map((c) => `<li>${E(c)}</li>`).join('')}</ol></div>
+      <div class="diag-choices">
+        <div class="diag-card" style="margin-bottom:0;display:flex;flex-direction:column">
+          <h4>方式一 · 自己快速处理</h4>
+          <p class="muted" style="margin:0 0 8px">直接执行恢复动作，或在终端查看日志：</p>
+          <div class="diag-cmd">${E(d.cmd)}</div>
+          <div style="margin-top:auto;display:flex;gap:8px;flex-wrap:wrap">
+            <button class="btn primary sm" onclick="closeSheet();AD.doAction('${E(d.actionName)}')">${E(d.actionLabel)}</button>
+            <button class="btn line sm" onclick="copyDiagText('cmd')">复制命令</button>
+          </div>
+        </div>
+        <div class="diag-card" style="margin-bottom:0;display:flex;flex-direction:column">
+          <h4>方式二 · 交给 Agent 排查</h4>
+          <p class="muted" style="margin:0 0 8px">一键复制含当前断点与探测指标的排查说明：</p>
+          <div class="diag-prompt">${E(d.prompt)}</div>
+          <div style="margin-top:auto"><button class="btn sm" style="width:100%" onclick="copyDiagText('agent')">复制诊断信息发给 Agent</button></div>
+        </div>
+      </div>`,
+  });
+}
+async function copyDiagText(which) {
+  const st = AD.state.status || {}, cfg = (AD.state.boot && AD.state.boot.config) || {};
+  const d = diagnoseLink(st, cfg); if (!d) return;
+  const text = which === 'cmd' ? d.cmd : d.prompt;
+  try { await navigator.clipboard.writeText(text); AD.toast(which === 'cmd' ? '已复制排查命令到剪贴板' : '已复制诊断信息，可直接发给 Agent 排查', 'ok'); }
+  catch (e) { AD.toast('复制失败，请手动选中复制', 'err'); }
+}
 
 /* ---------- platforms ---------- */
 const LOGO_FG = ['chatgpt', 'aws_quick', 'cursor'];
@@ -1643,24 +2563,18 @@ AD.start({
     AD.$('hero').style.setProperty('--hc', LVC[st.overall] || LVC.gray);
     AD.$('heroSub').innerHTML = [
       `<span><b>${T.seen}</b>个平台已连接${T.active ? `，<b>${T.active}</b>个正在使用` : ''}</span>`,
-      t.public_latency_ms ? `<span>公网延迟<b>${Math.round(t.public_latency_ms)}</b>ms</span>` : '',
+      t.public_latency_ms ? `<span>公网延迟<b>${Math.round(t.public_latency_ms)}</b>ms</span>` : (t.mode !== 'off' && t.public_base && !t.public_ok ? `<span>公网状态<b>${E(t.public_code || '超时')}</b></span>` : ''),
       st.server.local_ok && st.server.uptime_sec != null ? `<span>已运行<b>${AD.uptime(st.server.uptime_sec)}</b></span>` : '',
       `<span>累计<b>${T.calls.toLocaleString()}</b>次调用</span>`].join('');
-    const dot = (id, l) => { AD.$(id + 'dot').dataset.level = l; };
-    dot('cAI', T.active ? 'green' : T.seen ? 'yellow' : 'gray'); AD.$('cAI').textContent = `${T.seen} 个`;
-    dot('cCF', lv.tunnel); AD.$('cCF').textContent = t.mode === 'off' ? '关闭' : t.running ? `${t.ready_connections ?? conns.length} 条连接` : '离线';
-    dot('cCL', !cl.enabled ? 'gray' : cl.reachable ? 'green' : 'yellow');
-    const curName = (cl.current || '-').replace(/^[^\w\u4e00-\u9fa5]+\s*/, '');
-    AD.$('cCL').textContent = !cl.enabled ? '未启用' : cl.reachable ? curName.replace(/^隧道-/, '') : '不可达';
-    dot('cSV', lv.server); AD.$('cSV').textContent = st.server.local_ok ? `${st.server.latency_ms}ms` : '离线';
-    AD.$('l1').classList.toggle('dead', !T.seen); AD.$('l2').classList.toggle('dead', lv.tunnel !== 'green'); AD.$('l3').classList.toggle('dead', lv.server !== 'green');
     /* platforms */
     const on = AD.mergePlatforms(st.clients, true).filter((p) => p.client);
     PL = {}; on.forEach((p) => { PL[p.id] = p; });
     if (AD.changed('plats', on.map((p) => p.id).join('|'))) buildPlats(on);
     updatePlats(on);
     AD.$('platSum').textContent = on.length ? `${on.length} 个已连接 · ${T.active} 个活跃` : '';
+    renderGateway(st, cfg, on, T, lv);
     /* exit */
+    const curName = (cl.current || '-').replace(/^[^\w\u4e00-\u9fa5]+\s*/, '');
     const cn = (cl.nodes || []).find((n) => n.name === cl.current);
     AD.$('exName').textContent = !cl.enabled ? 'Clash 联动已关闭' : !cl.reachable ? '未检测到 Clash' : curName;
     AD.$('exSub').textContent = cl.enabled && cl.reachable ? `${(cl.group || '-').replace(/^[^\w\u4e00-\u9fa5]+\s*/, '')} · ${(cl.nodes || []).length} 个可选节点` : '可在「配置 → 高级配置」中开启';

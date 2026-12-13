@@ -94,15 +94,19 @@ class Stage3WebApiTests(unittest.TestCase):
                 app = create_control_app(sup)
                 client = TestClient(app)
 
-                # UI HTML loads
+                # UI HTML loads with upgraded gateway animation & diagnostic hooks
                 html_res = client.get("/")
                 self.assertEqual(html_res.status_code, 200)
                 self.assertIn("AgentDock Control Center", html_res.text)
+                for marker in ('id="gwStage"', 'id="gwTool"', 'id="gwAlert"', 'openHistorySheet', 'openDiagSheet'):
+                    self.assertIn(marker, html_res.text)
 
-                # Bootstrap sees unconfigured onboarding
+                # Bootstrap sees unconfigured onboarding and tool telemetry lists
                 boot = client.get("/api/bootstrap").json()
                 self.assertTrue(boot["ok"])
                 self.assertFalse(boot["config"]["onboarding_completed"])
+                self.assertIsInstance(boot["status"].get("active_calls"), list)
+                self.assertIsInstance(boot["status"].get("tool_history"), list)
 
                 # Generate random secret
                 gen = client.post("/api/secret/generate", json={"length": 28}).json()

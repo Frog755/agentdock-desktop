@@ -678,10 +678,55 @@ class AgentDockSupervisor:
         except Exception as e:
             return False, str(e)
 
+    @staticmethod
+    def _summarize_args(tool: str, args: dict[str, Any] | None) -> str:
+        if not isinstance(args, dict) or not args:
+            return tool
+        if tool in ("read_file", "write_file", "edit_file", "list_dir", "recycle_delete", "view_image"):
+            target = str(args.get("path") or args.get("paths") or args.get("action") or "").strip()
+            if tool == "read_file" and (args.get("offset") or args.get("limit")):
+                off = args.get("offset", 1)
+                lim = args.get("limit", "")
+                target = f"{target} · L{off}" + (f"+{lim}" if lim else "")
+            return (target or tool)[:120]
+        if tool in ("run_command", "run_background", "ssh_x5"):
+            cmd = str(args.get("command") or "").strip().replace("\n", " ")
+            return (cmd or tool)[:120]
+        if tool in ("grep_files", "search_files"):
+            pat = str(args.get("pattern") or "")
+            root = str(args.get("path") or args.get("root") or ".")
+            return (f"{pat} ({root})" if pat else root)[:120]
+        if tool in ("computer_use", "memory", "process"):
+            act = str(args.get("action") or "")
+            detail = args.get("query") or args.get("key") or args.get("text") or args.get("pid") or ""
+            if args.get("x") is not None and args.get("y") is not None:
+                detail = f"({args['x']}, {args['y']})"
+            return (f"{act} {detail}".strip() or tool)[:120]
+        parts = [f"{k}={v}" for k, v in list(args.items())[:3] if v not in ("", None)]
+        return (" · ".join(parts) or tool)[:120]
+
     def _probe_connected_clients(self, local_ok: bool = True) -> list[dict[str, Any]]:
-        """Combine live /clients endpoint with recent agentdock-*.jsonl logs to detect AI platforms."""
+        return self._probe_activity(local_ok=local_ok)[0]
+
+    def _probe_activity(
+        self, local_ok: bool = True
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+        """Combine live /clients endpoint with recent agentdock-*.jsonl logs for clients & tool telemetry."""
         now = time.time()
         grouped: dict[str, dict[str, Any]] = {}
+        active_calls: list[dict[str, Any]] = []
+        live_recent_calls: list[dict[str, Any]] = []
+        jsonl_calls: list[dict[str, Any]] = []
+        skip_tools = {"", "startup", "auto_trash", "guard_compat"}
+
+        def _plat_of(ua: str, cinfo: str = "", origin: str = "") -> dict[str, str]:
+            info = classify_mcp_client(ua or "local", cinfo, origin)
+            return {
+                "id": info["id"],
+                "name": info["name"],
+                "category": info["category"],
+                "badge": info["badge"],
+            }
 
         def _merge(ua: str, cinfo: str, origin: str, last_ts: float, calls: int, last_tool: str, via_tunnel: bool) -> None:
             if not (ua or cinfo or origin):
@@ -729,6 +774,40 @@ class AgentDockSupervisor:
                     via_tunnel = bool(item.get("via_tunnel", False))
                     _merge(ua, cinfo, origin, last_ts, calls, last_tool, via_tunnel)
                     live_seen_keys.add(classify_mcp_client(ua, cinfo, origin)["id"])
+                for ac in (data.get("active_calls") or []):
+                    if not isinstance(ac, dict):
+                        continue
+                    ua = str(ac.get("client", "") or "")
+                    active_calls.append({
+                        "id": str(ac.get("id", "") or ""),
+                        "tool": str(ac.get("tool", "") or ""),
+                        "platform": _plat_of(ua),
+                        "summary": self._redact_text(str(ac.get("summary", "") or "")),
+                        "started_ts": float(ac.get("started_ts", 0) or 0),
+                        "elapsed_ms": int(ac.get("elapsed_ms", 0) or 0),
+                    })
+                for rc in (data.get("recent_calls") or []):
+                    if not isinstance(rc, dict):
+                        continue
+                    tool_name = str(rc.get("tool", "") or "")
+                    if tool_name in skip_tools:
+                        continue
+                    ua = str(rc.get("client", "") or "")
+                    ts_val = float(rc.get("ts", 0) or 0)
+                    args_obj = rc.get("args") if isinstance(rc.get("args"), dict) else {}
+                    live_recent_calls.append({
+                        "id": str(rc.get("id", "") or ""),
+                        "ts": ts_val,
+                        "time_str": time.strftime("%H:%M:%S", time.localtime(ts_val)) if ts_val > 0 else "-",
+                        "tool": tool_name,
+                        "ok": bool(rc.get("ok", True)),
+                        "duration_ms": int(rc.get("duration_ms", 0) or 0),
+                        "platform": _plat_of(ua),
+                        "summary": self._redact_text(str(rc.get("summary", "") or tool_name)),
+                        "args": {str(k): self._redact_text(str(v)) for k, v in args_obj.items()},
+                        "code": str(rc.get("code", "") or ""),
+                        "rule": str(rc.get("rule", "") or ""),
+                    })
 
         # 2) Recent JSONL audit logs (last 3 files) for historical / pre-restart visibility
         log_dirs = [repo_root() / "logs", get_data_dir() / "logs"]
@@ -776,6 +855,21 @@ class AgentDockSupervisor:
                 # Avoid double-counting calls already counted live from /clients if same timestamp window
                 add_calls = 0 if cid in live_seen_keys else 1
                 _merge(ua, "", "", ts_val, add_calls, tool, False)
+                if tool not in skip_tools and ts_val > 0:
+                    args_obj = rec.get("args") if isinstance(rec.get("args"), dict) else {}
+                    jsonl_calls.append({
+                        "id": f"jsonl-{int(ts_val * 1000)}-{tool}",
+                        "ts": ts_val,
+                        "time_str": time.strftime("%H:%M:%S", time.localtime(ts_val)),
+                        "tool": tool,
+                        "ok": bool(rec.get("ok", True)),
+                        "duration_ms": int(rec.get("duration_ms", 0) or 0),
+                        "platform": _plat_of(ua),
+                        "summary": self._redact_text(self._summarize_args(tool, args_obj)),
+                        "args": {str(k): self._redact_text(str(v)) for k, v in args_obj.items()},
+                        "code": str(rec.get("code", "") or ""),
+                        "rule": str(rec.get("rule", "") or ""),
+                    })
 
         result: list[dict[str, Any]] = []
         for item in grouped.values():
@@ -792,7 +886,17 @@ class AgentDockSupervisor:
             result.append(item)
 
         result.sort(key=lambda x: (0 if x["category"] == "ai" else 1, -x["last_seen"]))
-        return result
+
+        # Combine live recent calls + JSONL fallback (newest first, max 40)
+        tool_history = list(live_recent_calls)
+        oldest_live_ts = min((c["ts"] for c in live_recent_calls if c["ts"] > 0), default=float("inf"))
+        for jc in sorted(jsonl_calls, key=lambda x: x["ts"], reverse=True):
+            if len(tool_history) >= 40:
+                break
+            if jc["ts"] < oldest_live_ts - 0.5:
+                tool_history.append(jc)
+        tool_history.sort(key=lambda x: x["ts"], reverse=True)
+        return result, active_calls, tool_history[:40]
 
     def probe_status(self, include_public: bool = True, include_clash: bool = True) -> dict[str, Any]:
         backend = self.backend()
@@ -836,7 +940,7 @@ class AgentDockSupervisor:
             pub_ok = (pub_code == 200)
 
         clash_info = self._probe_clash() if include_clash else {"enabled": self.cfg.clash_enabled, "reachable": False, "group": "", "current": "", "nodes": []}
-        connected_clients = self._probe_connected_clients(local_ok=local_ok)
+        connected_clients, active_calls, tool_history = self._probe_activity(local_ok=local_ok)
 
         # Overall health classification
         if not self.cfg.onboarding_completed:
@@ -902,6 +1006,8 @@ class AgentDockSupervisor:
             },
             "clash": clash_info,
             "clients": connected_clients,
+            "active_calls": active_calls,
+            "tool_history": tool_history,
             "endpoints": {
                 "local_mcp": local_mcp_url,
                 "public_mcp": live_mcp_url,
