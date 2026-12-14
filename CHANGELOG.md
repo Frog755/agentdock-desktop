@@ -1,5 +1,26 @@
 # AgentDock Desktop 更新日志
 
+## v3.1.0
+
+### 🎉 AgentDock Desktop 3.1.0 正式版发布
+本次更新带来全新的控制台视觉设计、实时网关流水线与链路诊断能力，并完善了跨平台打包与桌面体验。
+
+### ✨ 核心新特性与体验升级
+- **全新前端界面重构（Twilight Coast & Platform Passes）**：
+  - 概览 Hero 主卡采用夜色灯塔视觉背景（内嵌离线 WebP）与毛玻璃控制按钮，关键指标（已连接平台、公网延迟、已运行、累计调用）分层排布；
+  - 平台连接卡片升级为轻盈渐变通行证卡片（`AWS Quick` / `Gemini` / `ChatGPT` 专属渐变与同心波纹），全面适配桌面端与 390px 移动端布局；
+  - 顶部导航与页面标题补齐统一线性图标，日志终端新增 `.console` 实时行数统计与搜索优化，补全键盘 `:focus-visible`、隐藏层焦点隔离与 `prefers-reduced-motion` 支持。
+- **实时网关运行动画与条件链路诊断**：
+  - 实时展示平台调用闭环动画、当前工具调用摘要与二级「历史工具调用记录」抽屉（含成功率、耗时参考条与参数详情）；
+  - 链路异常时自动出现诊断提示与二级诊断页，支持一键恢复或一键复制诊断上下文交给 Agent 排查。
+- **跨平台 CUA 与 Ubuntu 22.04 / Windows 打包兼容**：
+  - Linux AppImage 切换至 `ubuntu-22.04`（glibc 2.35）构建，兼容 Ubuntu 22.04+ 等主流发行版；
+  - 修复 PyInstaller `.exe` / `.AppImage` 启动入口导入、Windows 无控制台空流兜底与 AppImage 开机自启路径问题；
+  - 修复 Ubuntu Wayland `cua-driver.service` 环境变量时序，支持嵌套 wlroots 合成器自动探测与 Windows `cua-driver.exe` 静默桥接。
+- **文档统一**：[README.md](README.md) 统一推荐 Windows 使用 `AgentDock-Setup-x64.exe`、Linux 使用 `AgentDock-x86_64.AppImage` 进行安装与在线更新管理。
+
+---
+
 ## v3.1.0-alpha.5
 
 ### 🛠 修复打包启动入口
