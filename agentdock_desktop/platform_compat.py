@@ -271,8 +271,8 @@ def is_autostart_enabled() -> bool:
 
 
 def _own_appimage_path() -> Optional[str]:
-    """Return outer AppImage path if running inside our own Linux AppImage mount."""
-    if not IS_LINUX or not getattr(sys, "frozen", False):
+    """Return outer AppImage path if running inside an AppImage mount."""
+    if not getattr(sys, "frozen", False):
         return None
     appimage = os.environ.get("APPIMAGE", "").strip()
     appdir = os.environ.get("APPDIR", "").strip()
