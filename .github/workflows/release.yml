@@ -84,6 +84,15 @@ jobs:
           pip install -e ".[build]"
       - name: Build desktop bundle with PyInstaller
         run: pyinstaller --noconfirm agentdock.spec
+      - name: Smoke-test frozen executable startup
+        shell: pwsh
+        run: |
+          if ($IsWindows) {
+            & dist/AgentDock/AgentDock.exe --help
+          } else {
+            ./dist/AgentDock/AgentDock --help
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Archive portable bundle & build installer (Windows)
         if: matrix.os == 'windows-latest'
         shell: pwsh

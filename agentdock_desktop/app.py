@@ -156,6 +156,11 @@ def _probe_existing_control_plane(port: int) -> bool:
 
 
 def main(argv: list[str] | None = None) -> int:
+    # Windows PyInstaller GUI apps (console=False) leave stdout/stderr as None
+    if sys.stdout is None:
+        sys.stdout = open(os.devnull, "w", encoding="utf-8")
+    if sys.stderr is None:
+        sys.stderr = open(os.devnull, "w", encoding="utf-8")
     parser = argparse.ArgumentParser(description="AgentDock Visual Control Center")
     parser.add_argument("--no-tray", action="store_true", help="Run headless control server without system tray")
     parser.add_argument("--no-open", action="store_true", help="Do not open dashboard window automatically on start")

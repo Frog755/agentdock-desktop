@@ -1,5 +1,14 @@
 # AgentDock Desktop 更新日志
 
+## v3.1.0-alpha.5
+
+### 🛠 修复打包启动入口
+- **修复 PyInstaller 打包产物启动报错**（`agentdock_desktop/__main__.py`）：将相对导入 `from .app import main` 改为绝对导入 `from agentdock_desktop.app import main`，解决 `.exe` 与 `.AppImage` 启动报 `ImportError: attempted relative import with no known parent package` 的问题；
+- **Windows 无控制台模式安全兜底**（`agentdock_desktop/app.py`）：当 `console=False` 下 `sys.stdout` / `sys.stderr` 为 `None` 时自动重定向至 `os.devnull`，避免 `argparse` / `print` 抛出 `NoneType` 写入异常；
+- **CI 增加打包产物启动冒烟校验**（`.github/workflows/release.yml`）：构建完 PyInstaller 二进制后直接执行 `--help` 验活。
+
+---
+
 ## v3.1.0-alpha.4
 
 ### 🛠 修复与文档更新

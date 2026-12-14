@@ -1,3 +1,3 @@
 """AgentDock Desktop — cross-platform visual control plane & onboarding package."""
 
-__version__ = "3.1.0a4"
+__version__ = "3.1.0a5"
