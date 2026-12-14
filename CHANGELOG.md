@@ -1,5 +1,13 @@
 # AgentDock Desktop 更新日志
 
+## v3.1.1
+
+### 🎨 桌面与安装包图标统一 + 中文桌面快捷方式修复
+- **统一桌面快捷方式与应用图标**：将 `agentdock.svg`、`agentdock.png`、`agentdock.ico` 及 `_SVG_ICON` 全部更新为与网页端左上角品牌 Logo / Favicon 完全一致的四色方块深靛圆角图标（去除外圈描边，颜色与比例 1:1 对齐）。
+- **修复中文 Linux 桌面快捷方式未创建问题**（`agentdock_desktop/app.py`）：新增 `_linux_desktop_dir()` 解析 `~/.config/user-dirs.dirs`（支持 `~/桌面` 等本地化桌面目录），写入后自动标记 GNOME `metadata::trusted` 并刷新图标与桌面数据库缓存。
+
+---
+
 ## v3.1.0
 
 ### 🎉 AgentDock Desktop 3.1.0 正式版发布

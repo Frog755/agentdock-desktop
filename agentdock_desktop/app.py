@@ -33,18 +33,36 @@ from .updater import UpdateManager
 from .web_api import create_control_app
 
 
-_SVG_ICON = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
-  <defs>
-    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#38bdf8"/>
-      <stop offset="100%" stop-color="#818cf8"/>
-    </linearGradient>
-  </defs>
-  <rect width="128" height="128" rx="28" fill="#0b1020"/>
-  <rect x="8" y="8" width="112" height="112" rx="22" fill="none" stroke="url(#g)" stroke-width="6"/>
-  <path d="M64 26 L94 98 H78 L72 82 H56 L50 98 H34 Z M64 52 L59 68 H69 Z" fill="url(#g)"/>
+_SVG_ICON = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <rect x="8" y="8" width="240" height="240" rx="66" fill="#1c1c36"/>
+  <rect x="54" y="54" width="68" height="68" rx="17" fill="#10a37f"/>
+  <rect x="134" y="54" width="68" height="68" rx="17" fill="#d97757"/>
+  <rect x="54" y="134" width="68" height="68" rx="17" fill="#4285f4"/>
+  <rect x="134" y="134" width="68" height="68" rx="17" fill="#ff9900"/>
 </svg>
 """
+
+
+def _linux_desktop_dir(home: pathlib.Path) -> pathlib.Path | None:
+    """Locate user's Desktop directory (respecting XDG user-dirs on localized Linux)."""
+    user_dirs = home / ".config" / "user-dirs.dirs"
+    if user_dirs.is_file():
+        try:
+            for line in user_dirs.read_text(encoding="utf-8", errors="ignore").splitlines():
+                s = line.strip()
+                if s.startswith("XDG_DESKTOP_DIR="):
+                    raw = s.split("=", 1)[1].strip().strip('"').strip("'")
+                    raw = raw.replace("$HOME", str(home))
+                    cand = pathlib.Path(raw).expanduser()
+                    if cand.is_dir():
+                        return cand
+        except OSError:
+            pass
+    for name in ("Desktop", "桌面"):
+        cand = home / name
+        if cand.is_dir():
+            return cand
+    return None
 
 
 def install_linux_desktop_entry(
@@ -99,11 +117,32 @@ def install_linux_desktop_entry(
     os.chmod(desktop_file, 0o755)
 
     if create_desktop:
-        user_desktop = pathlib.Path.home() / "Desktop"
-        if user_desktop.is_dir():
+        user_desktop = _linux_desktop_dir(pathlib.Path.home())
+        if user_desktop is not None and user_desktop.is_dir():
             desk_copy = user_desktop / "AgentDock.desktop"
             desk_copy.write_text(content, encoding="utf-8")
             os.chmod(desk_copy, 0o755)
+            # Mark trusted on GNOME desktops when updating the real user Desktop
+            if pathlib.Path.home() == pathlib.Path(os.path.expanduser("~")):
+                try:
+                    subprocess.run(
+                        ["gio", "set", str(desk_copy), "metadata::trusted", "true"],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        timeout=2.0,
+                    )
+                except Exception:
+                    pass
+
+    if pathlib.Path.home() == pathlib.Path(os.path.expanduser("~")):
+        for cmd in (
+            ["gtk-update-icon-cache", "-f", "-t", str(pathlib.Path.home() / ".local" / "share" / "icons" / "hicolor")],
+            ["update-desktop-database", str(apps_dir)],
+        ):
+            try:
+                subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3.0)
+            except Exception:
+                pass
 
     return desktop_file
 
