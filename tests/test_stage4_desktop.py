@@ -63,6 +63,12 @@ class Stage4DesktopTests(unittest.TestCase):
                     p_ai = install_linux_desktop_entry(None)
                     txt_ai = p_ai.read_text(encoding="utf-8")
                     self.assertIn(f'Exec="{fake_appimage}"', txt_ai)
+                    from agentdock_desktop import platform_compat
+                    if platform_compat.IS_LINUX:
+                        self.assertEqual(
+                            platform_compat._default_launch_cmd("--no-open"),
+                            f'"{fake_appimage}" --no-open',
+                        )
 
     def test_windows_shortcut_command_generation_mocked(self):
         from unittest import mock

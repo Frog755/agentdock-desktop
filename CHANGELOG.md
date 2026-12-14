@@ -1,5 +1,16 @@
 # AgentDock Desktop 更新日志
 
+## v3.1.0-alpha.4
+
+### 🛠 修复与文档更新
+- **Linux AppImage 兼容性增强**：
+  - 将 CI Linux 打包环境切换至 `ubuntu-22.04`（glibc 2.35），修复在 Ubuntu 22.04 等发行版上运行报 `GLIBC_2.38 not found` 的问题；
+  - 修复在 AppImage 内开启开机自启时，`autostart` 桌面文件错误写入临时挂载路径（`/tmp/.mount_...`）而非外部 `.AppImage` 真实路径的问题。
+- **README 安装指南统一**：
+  - 统一推荐 Windows 使用 `AgentDock-Setup-x64.exe`、Linux 使用 `AgentDock-x86_64.AppImage` 进行安装与一键在线更新，便于统一管理。
+
+---
+
 ## v3.1.0-alpha.3
 
 ### ✨ 前端界面视觉重构与交互细节优化

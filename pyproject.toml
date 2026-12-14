@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agentdock-desktop"
-version = "3.1.0a3"
+version = "3.1.0a4"
 description = "Cross-platform visual desktop control center and MCP bridge for Windows & Linux"
 readme = "README.md"
 requires-python = ">=3.10"

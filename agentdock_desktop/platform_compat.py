@@ -270,9 +270,29 @@ def is_autostart_enabled() -> bool:
     return bool(p and p.is_file())
 
 
+def _own_appimage_path() -> Optional[str]:
+    """Return outer AppImage path if running inside our own Linux AppImage mount."""
+    if not IS_LINUX or not getattr(sys, "frozen", False):
+        return None
+    appimage = os.environ.get("APPIMAGE", "").strip()
+    appdir = os.environ.get("APPDIR", "").strip()
+    if not appimage or not pathlib.Path(appimage).is_file():
+        return None
+    if appdir:
+        try:
+            if not pathlib.Path(sys.executable).resolve().is_relative_to(pathlib.Path(appdir).resolve()):
+                return None
+        except Exception:
+            return None
+    return appimage
+
+
 def _default_launch_cmd(extra_args: str = "") -> str:
-    """Return OS-appropriate command to launch AgentDock Desktop (source vs PyInstaller frozen)."""
+    """Return OS-appropriate command to launch AgentDock Desktop (AppImage, frozen, or source)."""
     suffix = f" {extra_args.strip()}" if extra_args.strip() else ""
+    appimage = _own_appimage_path()
+    if appimage:
+        return f'"{appimage}"{suffix}'
     if getattr(sys, "frozen", False):
         return f'"{sys.executable}"{suffix}'
     return f'"{sys.executable}" -m agentdock_desktop{suffix}'

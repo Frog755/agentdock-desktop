@@ -7,12 +7,12 @@
 [![Release](https://img.shields.io/github/v/release/Frog755/agentdock-desktop?include_prereleases&style=flat-square&color=6366f1)](https://github.com/Frog755/agentdock-desktop/releases)
 [![Build & Test](https://img.shields.io/github/actions/workflow/status/Frog755/agentdock-desktop/release.yml?style=flat-square&label=CI%20%2F%20Build)](https://github.com/Frog755/agentdock-desktop/actions/workflows/release.yml)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-38bdf8?style=flat-square)](#%E5%BF%AB%E9%80%9F%E5%BC%80%E5%A7%8B)
-[![Python](https://img.shields.io/badge/python-3.10%2B-1fa463?style=flat-square)](#%E6%96%B9%E5%BC%8F%E4%BA%8C%E6%BA%90%E7%A0%81%E8%BF%90%E8%A1%8C)
+[![Python](https://img.shields.io/badge/python-3.10%2B-1fa463?style=flat-square)](#%E4%BB%93%E5%BA%93%E7%BB%93%E6%9E%84%E4%B8%8E%E5%BC%80%E5%8F%91%E6%9E%84%E5%BB%BA)
 [![License: MIT](https://img.shields.io/badge/license-MIT-black?style=flat-square)](LICENSE)
 
 让 **ChatGPT / Claude / Gemini / AWS Quick** 等网页端 AI，通过统一且安全受控的 **MCP（Model Context Protocol）** 网关直接操控你的 Windows / Linux 开发环境。
 
-[界面预览](#%E7%95%8C%E9%9D%A2%E9%A2%84%E8%A7%88) · [AI 辅助部署](#ai-agent-%E4%B8%80%E9%94%AE%E9%83%A8%E7%BD%B2%E6%8F%90%E7%A4%BA%E8%AF%8D) · [快速开始](#%E5%BF%AB%E9%80%9F%E5%BC%80%E5%A7%8B) · [安全机制](#%E6%A0%B8%E5%BF%83%E7%89%B9%E6%80%A7%E4%B8%8E%E5%AE%89%E5%85%A8%E6%8A%A4%E6%A0%8F) · [MCP 工具清单](#%E5%86%85%E7%BD%AE-mcp-%E5%B7%A5%E5%85%B7%E4%B8%80%E8%A7%8817-%E4%B8%AA)
+[界面预览](#%E7%95%8C%E9%9D%A2%E9%A2%84%E8%A7%88) · [快速开始](#%E5%BF%AB%E9%80%9F%E5%BC%80%E5%A7%8B) · [AI 辅助部署](#ai-%E8%BE%85%E5%8A%A9%E9%83%A8%E7%BD%B2-agentdock-desktop-%E6%8F%90%E7%A4%BA%E8%AF%8D) · [安全机制](#%E6%A0%B8%E5%BF%83%E7%89%B9%E6%80%A7%E4%B8%8E%E5%AE%89%E5%85%A8%E6%8A%A4%E6%A0%8F) · [MCP 工具清单](#%E5%86%85%E7%BD%AE-mcp-%E5%B7%A5%E5%85%B7%E4%B8%80%E8%A7%8817-%E4%B8%AA)
 
 </div>
 
@@ -84,58 +84,29 @@ AgentDock 专为 **网页端 AI** 赋予本机文件、终端与记忆操作能�
 
 ---
 
-## AI 辅助部署 AgentDock Desktop 提示词
+## 快速开始（统一推荐 `.exe` / `.AppImage` 安装）
 
-如果你手头正在使用本地 AI 编程助手，也可以直接复制下面对应的提示词让它帮你自动完成拉取、安装与启动 AgentDock Desktop 本身：
+为了方便版本管理、桌面图标创建以及后续 **Web 控制台一键在线更新**，推荐在 Windows 与 Linux 上统一使用标准安装包 / 单文件镜像（无需配置 Python 环境）：
 
-### 方式 A：源码部署与启动（推荐开发者 · Windows / Linux 通用）
+前往 [Releases 页面](https://github.com/Frog755/agentdock-desktop/releases) 下载对应平台文件：
 
-```text
-请帮我在当前电脑部署并启动 AgentDock Desktop，严格按以下步骤执行并在最后给我测试结果：
-1. 检查 git、python（要求 >=3.10）和当前操作系统（Windows 或 Linux）。
-2. 将仓库 https://github.com/Frog755/agentdock-desktop.git 克隆到一个合适的工作目录（若目录已存在则 git pull 更新到最新 main）。
-3. 在项目目录下创建虚拟环境 .venv，安装依赖：pip install -e ".[dev]"。
-4. 运行单元测试验证环境是否正常：python -m unittest discover -s tests -p "test_stage*.py" -v，确认全部通过。
-5. 如果是 Linux 桌面环境，顺便执行一次 `.venv/bin/python -m agentdock_desktop --install-desktop` 注册应用菜单图标。
-6. 以后台模式启动 AgentDock Desktop（`python -m agentdock_desktop --no-open`），确认本地控制面 http://127.0.0.1:18322/api/health 返回 {"ok": true}。
-7. 完成后向我汇报：安装路径、测试结果，并提示我打开 http://127.0.0.1:18322/ 完成 4 步初次配置向导。
-```
+| 平台 | 推荐统一安装方式 | 说明 |
+|---|---|---|
+| **Windows (x64)** | **`AgentDock-Setup-x64.exe`** | 标准图形化安装向导（免管理员权限，无 UAC 弹窗），自动创建**桌面图标**、开始菜单快捷方式与卸载程序，支持 Web 一键在线热更新 |
+| **Linux (x86_64)** | **`AgentDock-x86_64.AppImage`** | 单文件即可运行：`chmod +x AgentDock-x86_64.AppImage && ./AgentDock-x86_64.AppImage`，首次启动自动注册应用菜单与桌面快捷方式，支持 Web 一键整包升级 |
 
-### 方式 B：直接下载 GitHub Release 安装包部署（免配置 Python 环境）
+> **Windows 首次运行提示**：未签名安装包若触发 Windows SmartScreen 拦截，点击「更多信息 → 仍要运行」即可。
 
-```text
-请帮我从 GitHub Releases 自动下载并部署最新版 AgentDock Desktop：
-1. 查询仓库 Frog755/agentdock-desktop 的最新 Release：
-   - Windows 推荐下载安装程序 `AgentDock-Setup-x64.exe`（或便携包 `AgentDock-windows-x64.zip`）
-   - Linux x86_64 推荐下载 `AgentDock-x86_64.AppImage`（或便携包 `AgentDock-linux-x86_64.tar.gz`）
-2. 安装/解压到用户本地应用目录（例如 Windows 的 `%LOCALAPPDATA%\Programs\AgentDock`，Linux 的 `~/.local/bin/AgentDock-x86_64.AppImage`），确保创建桌面图标。
-3. 后台启动 `AgentDock` / `AgentDock.exe`，等待本地控制面 `http://127.0.0.1:18322/api/health` 返回 200。
-4. 告诉我安装路径、进程启动状态，以及直接在浏览器打开 http://127.0.0.1:18322/ 进行初始化向导。
-```
+<details>
+<summary>其他方式：便携压缩包 / 源码开发运行</summary>
 
----
-
-## 快速开始
-
-### 方式一：下载安装包 / 便携包（推荐）
-
-前往 [Releases 页面](https://github.com/Frog755/agentdock-desktop/releases) 下载对应平台安装文件：
-
-- **Windows (x64)**：
-  - **安装程序（推荐）**：下载 `AgentDock-Setup-x64.exe` → 双击完成安装（无需管理员权限，自动创建**桌面图标**与开始菜单快捷方式，并支持后续 Web 一键更新）。
-  - **便携压缩包**：下载 `AgentDock-windows-x64.zip` → 解压后双击 `AgentDock.exe`（首次启动会自动在桌面生成快捷方式）。
-  > 首次运行未签名的程序时，若 Windows SmartScreen 弹出提示，点击「更多信息 → 仍要运行」即可。
-- **Linux (x86_64)**：
-  - **AppImage（推荐）**：下载 `AgentDock-x86_64.AppImage` → `chmod +x AgentDock-x86_64.AppImage && ./AgentDock-x86_64.AppImage`（首次运行自动注册桌面快捷方式，并支持 Web 一键整包升级）。
-  - **便携压缩包**：下载 `AgentDock-linux-x86_64.tar.gz` → 解压后运行 `./AgentDock/AgentDock`（或运行 `--install-desktop` 注册桌面图标）。
-
-### 方式二：源码运行
+* **便携压缩包**：Releases 页面同时提供 `AgentDock-windows-x64.zip` 与 `AgentDock-linux-x86_64.tar.gz`，解压后直接运行其中的 `AgentDock.exe` / `AgentDock` 即可（仅推荐无安装权限或自定义目录调试时使用）。
+* **源码运行（二次开发）**：
 
 ```bash
 git clone https://github.com/Frog755/agentdock-desktop.git
 cd agentdock-desktop
 
-# 1. 创建虚拟环境并安装依赖
 python -m venv .venv
 
 # Linux / macOS:
@@ -147,6 +118,8 @@ python -m venv .venv
 # .venv\Scripts\python -m agentdock_desktop
 ```
 
+</details>
+
 #### 常用命令行参数
 
 | 参数 | 说明 |
@@ -154,6 +127,36 @@ python -m venv .venv
 | `--no-open` | 仅后台启动服务与系统托盘，不自动弹出浏览器窗口 |
 | `--no-tray` | 无头模式运行（仅启动 `127.0.0.1:18322` Web 控制台与托管进程） |
 | `--install-desktop` | 自动创建桌面与应用菜单快捷方式（Windows 与 Linux 通用） |
+
+---
+
+## AI 辅助部署 AgentDock Desktop 提示词
+
+如果你手头正在使用本地 AI 编程助手，可直接复制下面的提示词，让它自动从 GitHub Releases 下载官方 **`AgentDock-Setup-x64.exe`**（Windows）或 **`AgentDock-x86_64.AppImage`**（Linux）完成统一安装与启动：
+
+```text
+请帮我从 GitHub Releases 自动下载并部署最新版 AgentDock Desktop（统一使用官方安装包，不要拉源码跑 venv）：
+1. 检查当前操作系统（Windows x64 或 Linux x86_64）。
+2. 查询仓库 Frog755/agentdock-desktop 的最新 Release 并校验 SHA256SUMS.txt：
+   - Windows x64：下载 `AgentDock-Setup-x64.exe` 并静默安装（`/VERYSILENT /NORESTART` 或引导安装向导）
+   - Linux x86_64：下载 `AgentDock-x86_64.AppImage` 到 `~/.local/bin/AgentDock-x86_64.AppImage` 并 `chmod +x`
+3. 后台启动 AgentDock（Linux 可加 `--no-open`，首次启动会自动注册桌面快捷方式），等待本地控制面 `http://127.0.0.1:18322/api/health` 返回 `{"ok": true}`。
+4. 完成后向我汇报：安装路径、进程启动状态，并提示我打开 http://127.0.0.1:18322/（若尚未初始化可按 4 步向导完成配置）。
+```
+
+<details>
+<summary>展开查看：开发者源码部署提示词</summary>
+
+```text
+请帮我在当前电脑拉取源码并启动 AgentDock Desktop 开发环境：
+1. 检查 git、python（要求 >=3.10）和当前操作系统（Windows 或 Linux）。
+2. 将仓库 https://github.com/Frog755/agentdock-desktop.git 克隆到工作目录（若已存在则 git pull 更新到最新 main）。
+3. 创建虚拟环境 .venv，安装依赖：pip install -e ".[dev]"。
+4. 运行单元测试验证环境：python -m unittest discover -s tests -p "test_stage*.py" -v。
+5. 后台启动 `python -m agentdock_desktop --no-open`，确认 `http://127.0.0.1:18322/api/health` 返回 `{"ok": true}`。
+```
+
+</details>
 
 ---
 

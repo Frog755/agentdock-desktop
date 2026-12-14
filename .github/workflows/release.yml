@@ -70,7 +70,7 @@ jobs:
         include:
           - os: windows-latest
             artifact_name: AgentDock-windows-x64
-          - os: ubuntu-latest
+          - os: ubuntu-22.04
             artifact_name: AgentDock-linux-x86_64
     runs-on: ${{ matrix.os }}
     steps:
@@ -104,7 +104,7 @@ jobs:
           & $iscc "/DMyAppVersion=$ver" packaging/windows/agentdock.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Archive portable bundle & build AppImage (Linux)
-        if: matrix.os == 'ubuntu-latest'
+        if: startsWith(matrix.os, 'ubuntu-')
         shell: bash
         run: |
           tar -C dist -czf AgentDock-linux-x86_64.tar.gz AgentDock
@@ -144,7 +144,7 @@ jobs:
             AgentDock-windows-x64.zip
             AgentDock-Setup-x64.exe
       - name: Upload Linux Release Artifacts
-        if: matrix.os == 'ubuntu-latest'
+        if: startsWith(matrix.os, 'ubuntu-')
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact_name }}

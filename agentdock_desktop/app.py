@@ -20,6 +20,7 @@ from .config import load_config
 from .platform_compat import (
     IS_LINUX,
     IS_WINDOWS,
+    _own_appimage_path,
     get_data_dir,
     install_windows_shortcuts,
     is_autostart_enabled,
@@ -67,19 +68,8 @@ def install_linux_desktop_entry(
     if png_src.is_file():
         (png_dir / "agentdock.png").write_bytes(png_src.read_bytes())
 
-    appimage = os.environ.get("APPIMAGE", "").strip()
-    appdir = os.environ.get("APPDIR", "").strip()
-    is_own_appimage = False
-    if python_exe is None and getattr(sys, "frozen", False) and appimage and pathlib.Path(appimage).is_file():
-        if not appdir:
-            is_own_appimage = True
-        else:
-            try:
-                is_own_appimage = pathlib.Path(sys.executable).resolve().is_relative_to(pathlib.Path(appdir).resolve())
-            except Exception:
-                is_own_appimage = False
-
-    if is_own_appimage:
+    appimage = _own_appimage_path() if python_exe is None else None
+    if appimage:
         exec_line = f'"{appimage}"'
         work_path = str(pathlib.Path(appimage).resolve().parent)
     elif python_exe is None and getattr(sys, "frozen", False):
