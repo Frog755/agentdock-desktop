@@ -34,11 +34,11 @@ from .web_api import create_control_app
 
 
 _SVG_ICON = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
-  <rect x="8" y="8" width="240" height="240" rx="66" fill="#1c1c36"/>
-  <rect x="54" y="54" width="68" height="68" rx="17" fill="#10a37f"/>
-  <rect x="134" y="54" width="68" height="68" rx="17" fill="#d97757"/>
-  <rect x="54" y="134" width="68" height="68" rx="17" fill="#4285f4"/>
-  <rect x="134" y="134" width="68" height="68" rx="17" fill="#ff9900"/>
+  <rect x="8" y="8" width="240" height="240" rx="66" fill="#191c24"/>
+  <rect x="54" y="54" width="68" height="68" rx="17" fill="#ffffff"/>
+  <rect x="134" y="54" width="68" height="68" rx="17" fill="#7598ff"/>
+  <rect x="54" y="134" width="68" height="68" rx="17" fill="#ffffff"/>
+  <rect x="134" y="134" width="68" height="68" rx="17" fill="#ffffff"/>
 </svg>
 """
 

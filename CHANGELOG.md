@@ -1,5 +1,13 @@
 # AgentDock Desktop 更新日志
 
+## v3.2.1
+
+### 🎨 网站 Favicon 与桌面快捷方式图标同步新版 Logo
+- **网页 Favicon 同步**：将 [agentdock_desktop/ui/index.html](agentdock_desktop/ui/index.html) 的站点图标更新为与控制台左上角品牌 Logo 一致的深炭黑圆角底（`#191c24`）+ 三白一蓝（`#7598ff`）四格图标。
+- **桌面快捷方式与安装包图标同步**：更新 `agentdock.svg`、`agentdock.png`（256×256）、多尺寸 `agentdock.ico`（16–256px）及 `agentdock_desktop/app.py` 内置 `_SVG_ICON`，确保 Windows 安装包/快捷方式与 Linux AppImage / 桌面图标完全统一。
+
+---
+
 ## v3.2.0
 
 ### ✨ 交互式网关控制台、弹簧动效系统与分栏最近调用升级
