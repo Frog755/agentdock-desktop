@@ -63,6 +63,7 @@ a = Analysis(
     datas=[
         ("agentdock_desktop/ui/index.html", "agentdock_desktop/ui"),
         ("agentdock_desktop/assets", "agentdock_desktop/assets"),
+        ("agentdock_desktop/docs", "agentdock_desktop/docs"),
         ("scripts", "scripts"),
     ],
     hiddenimports=hidden,

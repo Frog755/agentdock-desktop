@@ -19,17 +19,20 @@ from starlette.routing import Route
 
 from .config import (
     AgentDockConfig,
+    config_file_path,
     evaluate_secret,
     generate_secret,
     legacy_env_path,
     load_config,
     save_config,
 )
+from .docs_bundle import ensure_installed_docs
 from .platform_compat import (
     IS_LINUX,
     IS_MAC,
     IS_WINDOWS,
     find_cloudflared,
+    get_data_dir,
     get_default_workspace,
     install_windows_shortcuts,
     is_autostart_enabled,
@@ -183,19 +186,39 @@ def _apply_config_patch(cfg: AgentDockConfig, body: dict[str, Any]) -> tuple[Opt
     if secret_mode not in ("random", "custom"):
         secret_mode = "random"
 
+    try:
+        max_chars_raw = body.get("max_chars", cfg.max_chars)
+        if isinstance(max_chars_raw, bool):
+            return None, "max_chars 必须是整数"
+        max_chars = int(max_chars_raw)
+    except (TypeError, ValueError):
+        return None, "max_chars 必须是整数"
+    if not (1000 <= max_chars <= 200000):
+        return None, "max_chars 必须在 1000~200000 之间"
+
+    try:
+        ctrl_port_raw = body.get("ctrl_port", cfg.ctrl_port)
+        if isinstance(ctrl_port_raw, bool):
+            return None, "ctrl_port 必须是整数"
+        ctrl_port = int(ctrl_port_raw)
+    except (TypeError, ValueError):
+        return None, "ctrl_port 必须是整数"
+    if not (1024 <= ctrl_port <= 65535):
+        return None, "ctrl_port 必须在 1024~65535 之间"
+
     updated = AgentDockConfig(
         schema_version=cfg.schema_version,
         onboarding_completed=bool(body.get("onboarding_completed", cfg.onboarding_completed)),
         secret_mode=secret_mode,
         secret=secret,
         port=port,
-        ctrl_port=cfg.ctrl_port,
+        ctrl_port=ctrl_port,
         workspace=workspace,
         roots=roots,
         guard_mode=guard_mode,
         no_confirm=bool(body.get("no_confirm", cfg.no_confirm)),
         stateless_http=bool(body.get("stateless_http", cfg.stateless_http)),
-        max_chars=cfg.max_chars,
+        max_chars=max_chars,
         sandbox=str(body.get("sandbox", cfg.sandbox)).strip(),
         tunnel_mode=tunnel_mode,
         tunnel_token=str(body.get("tunnel_token", cfg.tunnel_token)).strip(),
@@ -240,6 +263,7 @@ def create_control_app(
         status = await asyncio.to_thread(supervisor.probe_status, True, True)
         cf = find_cloudflared()
         inst = detect_install_mode()
+        docs = ensure_installed_docs(force=False)
         return JSONResponse({
             "ok": True,
             "csrf_token": csrf_token,
@@ -248,6 +272,14 @@ def create_control_app(
             "os": "windows" if IS_WINDOWS else ("linux" if IS_LINUX else ("macos" if IS_MAC else sys.platform)),
             "default_workspace": str(get_default_workspace()),
             "has_legacy_env": legacy_env_path().is_file(),
+            "paths": {
+                "config_file": str(config_file_path()),
+                "data_dir": str(get_data_dir()),
+                "docs_dir": str(docs["docs_dir"]),
+                "agent_guide": str(docs["agent_guide"]),
+                "clash_guide": str(docs["clash_guide"]),
+                "runbook": str(docs["runbook"]),
+            },
             "cloudflared": {"installed": cf is not None, "path": str(cf) if cf else ""},
             "port_in_use": is_port_in_use(cfg.port),
             "autostart_enabled": is_autostart_enabled(),

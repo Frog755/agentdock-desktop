@@ -17,6 +17,7 @@ import urllib.request
 import uvicorn
 
 from .config import load_config
+from .docs_bundle import ensure_installed_docs
 from .platform_compat import (
     IS_LINUX,
     IS_WINDOWS,
@@ -206,14 +207,31 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout = open(os.devnull, "w", encoding="utf-8")
     if sys.stderr is None:
         sys.stderr = open(os.devnull, "w", encoding="utf-8")
-    parser = argparse.ArgumentParser(description="AgentDock Visual Control Center")
+
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    from .cli import CLI_SUBCOMMANDS, run_cli
+
+    if raw_argv and raw_argv[0] in CLI_SUBCOMMANDS:
+        return run_cli(raw_argv)
+
+    parser = argparse.ArgumentParser(
+        description="AgentDock Visual Control Center",
+        epilog=(
+            "CLI subcommands:\n"
+            "  config show|get|set   View or modify AgentDock configuration\n"
+            "  status                Inspect MCP server & tunnel status\n"
+            "  service <action>      Control start/stop/restart/restart-tunnel\n"
+            "  docs [--sync]         Show or refresh local Agent & Clash docs"
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     parser.add_argument("--no-tray", action="store_true", help="Run headless control server without system tray")
     parser.add_argument("--no-open", action="store_true", help="Do not open dashboard window automatically on start")
     parser.add_argument("--install-desktop", action="store_true", help="Register desktop application menu entry (Linux)")
     parser.add_argument("--run-mcp-server", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--probe-qt-tray", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--relaunch-with-system-qt", action="store_true", help=argparse.SUPPRESS)
-    args = parser.parse_args(argv)
+    args = parser.parse_args(raw_argv)
 
     if args.probe_qt_tray:
         return run_qt_probe()
@@ -234,6 +252,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if ok else 1
 
     _ensure_first_run_desktop_shortcut()
+    ensure_installed_docs()
 
     cfg = load_config()
     ctrl_port = cfg.ctrl_port or 18322

@@ -1,5 +1,19 @@
 # AgentDock Desktop 更新日志
 
+## v3.2.4
+
+### 🧰 CLI 管理命令、随包本地文档与 Clash 省流界面指引
+- **新增 CLI 子命令**（[agentdock_desktop/cli.py](agentdock_desktop/cli.py)、[agentdock_desktop/app.py](agentdock_desktop/app.py)）：
+  - `AgentDock config show|get|set`：支持以 `--json` 读取与严格校验修改配置（如 `tunnel_protocol=http2`、`clash_enabled=true --restart`），并自动同步 `env` 与唤醒运行中的桌面控制面。
+  - `AgentDock status` 与 `AgentDock service <start|stop|restart|restart-server|restart-tunnel>`：方便本机 Agent 或脚本无界面查看状态与启停服务。
+  - `AgentDock docs [--sync|--print]`：查看或强制刷新本机生成的说明与排障文档。
+- **随软件自动安装本地说明与 Agent 指南**（[agentdock_desktop/docs_bundle.py](agentdock_desktop/docs_bundle.py)）：
+  - 每次启动或升级后自动将 `AGENT_GUIDE.md`、`CLASH_AND_TRAFFIC.md`、`RUNBOOK.md` 写入本机数据目录 `docs/` 及配置目录 `AGENT_GUIDE.md`。
+- **界面内省流指引与 Agent 一键复制**（[agentdock_desktop/ui/index.html](agentdock_desktop/ui/index.html)、[agentdock_desktop/web_api.py](agentdock_desktop/web_api.py)）：
+  - 在「服务与网络」中新增 QUIC/少连接省流预警条、Clash `DST-PORT,7844` 规则顺序折叠说明及「复制 Clash 规则模板 / 复制给本机 Agent 一键配置」按钮；在「配置」页展示本机文档路径。
+
+---
+
 ## v3.2.3
 
 ### 🚀 大幅降低后台空闲流量与公网探活频率

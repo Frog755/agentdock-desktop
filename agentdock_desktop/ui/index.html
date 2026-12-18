@@ -1105,6 +1105,7 @@ button:disabled{cursor:not-allowed;opacity:.56}
             <div class="tile"><span>边缘连接</span><b id="tnEdge">-</b><div class="ts" id="tnEdgeSub">-</div></div>
             <div class="tile"><span>传输协议</span><b id="tnProto">-</b><div class="ts" id="tnProtoSub">-</div></div>
           </div>
+          <div id="tnQuicWarn" class="alert warn hidden" style="margin:10px 0 0;font-size:12.5px"></div>
           <details class="more"><summary>连接详情<span class="cnt" id="tnMore">-</span><i data-i="chev"></i></summary><div class="inner" id="tnDetail"></div></details>
           <div class="bact"><button class="btn primary sm" onclick="AD.doAction('restart-tunnel')"><i data-i="refresh"></i>重启隧道</button></div>
         </div>
@@ -1122,6 +1123,17 @@ button:disabled{cursor:not-allowed;opacity:.56}
         <div class="box s12">
           <div class="bh"><h4><span class="ic"><i data-i="route"></i></span>Clash 出口节点</h4><div class="r" id="clashHead">检测中…</div></div>
           <div class="nodes" id="clashNodes"></div>
+          <details class="more" style="margin-top:12px">
+            <summary>Clash 7844 分流与省流说明（防 QUIC 重连白跑流量）<i data-i="chev"></i></summary>
+            <div class="inner" style="font-size:13px;line-height:1.65;color:var(--sub)">
+              <p style="margin:0 0 8px"><strong>关键顺序：</strong><code>DST-PORT,7844,&lt;稳定/低倍率策略组&gt;</code> <strong>必须排在</strong> <code>DOMAIN-SUFFIX,argotunnel.com,DIRECT</code> <strong>之前</strong>。否则 <code>cloudflared</code> 连 <code>region*.v2.argotunnel.com:7844</code> 会先命中 <code>DIRECT</code>，导致 TCP 7844 被拦截并退回 QUIC 24 小时重连风暴，同时产生大量上传流量。</p>
+              <p style="margin:0 0 10px"><strong>省流建议：</strong>将 7844 指向单独的低倍率（如 <code>0.1x</code>）直连型节点组，并在 DNS <code>nameserver-policy</code> 中为 <code>+.argotunnel.com</code> 指定国内 DoH（<code>dns.alidns.com</code> / <code>doh.pub</code>），隧道协议优先使用 <code>http2</code>。</p>
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <button type="button" class="btn line sm" onclick="copyClashRuleTemplate()">复制 Clash 分流规则模板</button>
+                <button type="button" class="btn primary sm" onclick="copyAgentConfigPrompt('clash')">复制给本机 Agent 一键配置</button>
+              </div>
+            </div>
+          </details>
         </div>
       </div>
     </section>
@@ -2491,8 +2503,39 @@ function renderSettings(st, cfg) {
       <div class="kv"><span>沙箱</span><strong class="m">${E(cfg.sandbox || '未设置')}</strong></div>
       <div class="kv"><span>cloudflared</span><strong class="m">${E(boot.cloudflared.path || '未安装')}</strong></div></div></details>
       <button class="btn ghost sm" onclick="openEdit('advanced')">${I('edit')}编辑</button></div></div>`;
-  const html = G.map(card).join('') + updCard + adv;
+  const paths = boot.paths || {};
+  const agentCard = `<div class="box s12"><div class="bh"><h4><span class="ic" style="background:#eef4ff;color:#2f6fed">${I('terminal')}</span>本机文档与 Agent 自动化配置</h4><div class="bact" style="margin:0"><button class="btn line sm" onclick="copyAgentConfigPrompt('general')">复制给本机 Agent 改配置</button></div></div><p class="muted" style="margin:4px 0 10px;font-size:13px">AgentDock 支持通过 CLI（<code>AgentDock config show/set</code>）或本机控制 API 直接读写配置，安装包已自动在本机生成说明与排障手册。</p><div class="rows" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:0 24px"><div class="kv"><span>配置文件</span><strong class="m">${E(paths.config_file || '~/.config/agentdock/config.json')}</strong></div><div class="kv"><span>Agent 指南</span><strong class="m">${E(paths.agent_guide || 'AGENT_GUIDE.md')}</strong></div><div class="kv"><span>完整文档目录</span><strong class="m">${E(paths.docs_dir || 'docs/')}</strong></div></div></div>`;
+  const html = G.map(card).join('') + updCard + agentCard + adv;
   if (AD.changed('set', html)) AD.$('setGroups').innerHTML = html;
+}
+
+async function copyClashRuleTemplate() {
+  const cfg = (AD.state.boot && AD.state.boot.config) || {};
+  const dom = (cfg.public_domain || 'dock.example.com').replace(/^https?:\/\//, '');
+  const grp = cfg.clash_group || '🛸 AgentDock隧道';
+  const tpl = [
+    'prepend:',
+    `  - 'DST-PORT,7844,${grp}'`,
+    `  - 'DOMAIN,${dom},${grp}'`,
+    "  - 'DOMAIN-SUFFIX,argotunnel.com,DIRECT'",
+    '',
+    '# DNS nameserver-policy 建议:',
+    '#   "+.argotunnel.com": ["https://dns.alidns.com/dns-query", "https://doh.pub/dns-query"]',
+  ].join('\n');
+  try { await navigator.clipboard.writeText(tpl); AD.toast('已复制 Clash 7844 分流规则模板', 'ok'); }
+  catch (e) { AD.toast('复制失败，请手动查看本地 docs/CLASH_AND_TRAFFIC.md', 'err'); }
+}
+
+async function copyAgentConfigPrompt(kind) {
+  const boot = AD.state.boot || {}, cfg = boot.config || {}, paths = boot.paths || {};
+  const guide = paths.agent_guide || '~/.config/agentdock/AGENT_GUIDE.md';
+  const docsDir = paths.docs_dir || '~/.local/share/agentdock/docs';
+  const ctrlPort = cfg.ctrl_port || 18322;
+  const prompt = kind === 'clash'
+    ? `请帮我优化 AgentDock 的 Clash 分流与省流配置：\n1. 先阅读本机指南：${guide} 和 ${docsDir}/CLASH_AND_TRAFFIC.md\n2. 用 CLI \`AgentDock config show --json\` 或 GET http://127.0.0.1:${ctrlPort}/api/bootstrap 读取当前配置\n3. 检查我的 Clash 规则，确保 DST-PORT,7844 排在 DOMAIN-SUFFIX,argotunnel.com,DIRECT 之前（优先走低倍率稳定节点），并确保 tunnel_protocol 为 http2 或 auto\n4. 修改后重启隧道并用 \`AgentDock status --public --json\` 验证连接数与公网连通性。`
+    : `请协助我查看或修改本机 AgentDock 配置：\n1. 先阅读说明文档：${guide}（更多手册在 ${docsDir}）\n2. 可使用 CLI：\`AgentDock config show --json\`、\`AgentDock config set <key>=<value> --restart\`、\`AgentDock status --json\`\n3. 或调用本机回环 API：http://127.0.0.1:${ctrlPort}/api/bootstrap 与 POST /api/config（请勿泄露 secret，不要随意放宽 guard_mode/roots）。`;
+  try { await navigator.clipboard.writeText(prompt); AD.toast('已复制 Agent 配置指令到剪贴板', 'ok'); }
+  catch (e) { AD.toast('复制失败，请手动打开文档目录查看', 'err'); }
 }
 
 /* ---------- settings: per-group editors ---------- */
@@ -2795,6 +2838,16 @@ AD.start({
     AD.$('tnEdgeSub').textContent = conns.length ? [...new Set(conns.map(cityOf))].join(' · ') : '—';
     AD.$('tnProto').textContent = conns[0] ? conns[0].protocol : (t.protocol || '-');
     AD.$('tnProtoSub').textContent = `策略 ${t.protocol || '-'}`;
+    const activeProto = conns[0] ? String(conns[0].protocol || '').toLowerCase() : String(t.protocol || '').toLowerCase();
+    const quicWarn = AD.$('tnQuicWarn');
+    if (quicWarn) {
+      if (cl.enabled && t.running && (activeProto === 'quic' || (t.ready_connections != null && t.ready_connections < 2))) {
+        quicWarn.innerHTML = '当前隧道处于 <b>QUIC / 少连接降级状态</b>，在代理或 TUN 环境下易反复重连并多耗上传流量。请展开下方 Clash 分流说明核对 <code>DST-PORT,7844</code> 顺序后重启隧道。';
+        quicWarn.classList.remove('hidden');
+      } else {
+        quicWarn.classList.add('hidden');
+      }
+    }
     AD.$('tnMore').textContent = `${conns.length} 条边缘连接`;
     const td = (conns.map((c) => `<div class="edge"><b>${E(c.location)}</b><span class="city">${E(c.city || '')}</span><span class="ip">${E(c.ip)}</span><span class="pr">${E(c.protocol)} · ${since(c.connected_at)}</span></div>`).join('') || '<div class="muted">暂无边缘连接详情</div>')
       + `<div class="kv" style="margin-top:6px"><span>隧道名称</span><strong class="m">${E(cfg.tunnel_name || '-')}</strong></div>${t.public_error ? `<div class="kv"><span>最近错误</span><strong class="m">${E(t.public_error)}</strong></div>` : ''}`;
