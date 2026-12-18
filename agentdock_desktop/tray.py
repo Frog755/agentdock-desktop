@@ -360,7 +360,7 @@ class TrayController:
                     bridge.sig_update.emit(snap.get("overall", "setup"), snap.get("headline", ""))
                 except Exception:
                     pass
-                self._stop_flag.wait(5.0)
+                self._stop_flag.wait(10.0)
 
         threading.Thread(target=_poller, daemon=True).start()
         tray.show()
@@ -395,7 +395,7 @@ class TrayController:
         self._quit_fn = icon.stop
 
         def _poller():
-            while not self._stop_flag.wait(5.0):
+            while not self._stop_flag.wait(10.0):
                 try:
                     snap = self.get_status()
                     icon.icon = _pil_icon(snap.get("overall", "setup"))

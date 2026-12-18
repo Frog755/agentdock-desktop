@@ -1,5 +1,15 @@
 # AgentDock Desktop 更新日志
 
+## v3.2.3
+
+### 🚀 大幅降低后台空闲流量与公网探活频率
+- **公网健康探测改用 `HEAD` 并支持 TTL 缓存**：在 [agentdock_desktop/supervisor.py](agentdock_desktop/supervisor.py) 中，`_probe_public_healthz()` 优先发送 `HEAD` 请求（零响应体，405/501 时自动回退 `GET`），`probe_status()` 新增 `public_max_age` 缓存参数并在启停/改配置时主动失效缓存。
+- **桌面托盘与后台巡检节流**：
+  - [agentdock_desktop/tray.py](agentdock_desktop/tray.py) 轮询间隔由 5s 调整为 10s，[agentdock_desktop/app.py](agentdock_desktop/app.py) 托盘状态探测复用 120s 公网缓存；
+  - `systemd` 模式下 `_watchdog_loop()` 调整为 30s 本地巡检 + 120s 公网缓存，[agentdock_desktop/web_api.py](agentdock_desktop/web_api.py) 的 `/api/status` 默认使用 30s 公网缓存（支持 `?fresh=1` 强制实时探测），避免页面常开时每 4 秒发起公网 HTTPS 请求。
+
+---
+
 ## v3.2.2
 
 ### 🛠 修复 Ubuntu X11 桌面端启动闪退导致 Web 端与状态栏托盘均无响应的问题

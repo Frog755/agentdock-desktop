@@ -329,7 +329,8 @@ def create_control_app(
     async def api_status(request: Request) -> JSONResponse:
         inc_pub = request.query_params.get("public", "1") != "0"
         inc_clash = request.query_params.get("clash", "1") != "0"
-        snap = await asyncio.to_thread(supervisor.probe_status, inc_pub, inc_clash)
+        max_age = 0.0 if request.query_params.get("fresh") == "1" else 30.0
+        snap = await asyncio.to_thread(supervisor.probe_status, inc_pub, inc_clash, max_age)
         return JSONResponse({"ok": True, "status": snap})
 
     async def api_action(request: Request) -> JSONResponse:

@@ -187,21 +187,25 @@ def _http_get_json(url: str, timeout: float = 2.5, headers: Optional[dict[str, s
 
 
 def _probe_public_healthz(url: str, secret: str = "", timeout: float = 4.5) -> tuple[int, float, str]:
-    """Probe public /<SECRET>/healthz URL (server.py requires secret path behind Cloudflare proxy)."""
+    """Probe public /<SECRET>/healthz URL using HEAD first to minimize tunnel traffic."""
     t0 = time.perf_counter()
     base = url.rstrip("/")
     target = f"{base}/{secret}/healthz" if secret else f"{base}/healthz"
-    req = urllib.request.Request(target, headers={"Cache-Control": "no-cache"}, method="GET")
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+    for method in ("HEAD", "GET"):
+        req = urllib.request.Request(target, headers={"Cache-Control": "no-cache"}, method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                ms = round((time.perf_counter() - t0) * 1000, 1)
+                return resp.status, ms, ""
+        except urllib.error.HTTPError as e:
+            if method == "HEAD" and e.code in (405, 501):
+                continue
             ms = round((time.perf_counter() - t0) * 1000, 1)
-            return resp.status, ms, ""
-    except urllib.error.HTTPError as e:
-        ms = round((time.perf_counter() - t0) * 1000, 1)
-        return e.code, ms, str(e)
-    except Exception as e:
-        ms = round((time.perf_counter() - t0) * 1000, 1)
-        return 0, ms, str(e)
+            return e.code, ms, str(e)
+        except Exception as e:
+            ms = round((time.perf_counter() - t0) * 1000, 1)
+            return 0, ms, str(e)
+    return 0, round((time.perf_counter() - t0) * 1000, 1), "probe failed"
 
 
 def _find_free_port(preferred: int = 20241) -> int:
@@ -275,6 +279,7 @@ class AgentDockSupervisor:
         self._last_overall: str = ""
         self._fail_streak: int = 0
         self._last_probe: dict[str, Any] = {}
+        self._pub_cache: Optional[tuple[float, str, tuple[int, float, str]]] = None
         self._logs: dict[str, collections.deque[str]] = {
             "server": collections.deque(maxlen=600),
             "tunnel": collections.deque(maxlen=600),
@@ -288,6 +293,7 @@ class AgentDockSupervisor:
     def update_config(self, cfg: AgentDockConfig) -> None:
         with self._lock:
             self.cfg = cfg
+            self._pub_cache = None
 
     def backend(self) -> str:
         return resolve_runtime_backend(self.cfg)
@@ -485,6 +491,8 @@ class AgentDockSupervisor:
 
     def start_all(self) -> dict[str, Any]:
         self._wanted_running = True
+        with self._lock:
+            self._pub_cache = None
         if self.backend() == "systemd":
             rc1, out1 = self._systemctl("start", "agentdock-server.service")
             rc2, out2 = self._systemctl("start", "agentdock-tunnel.service")
@@ -502,6 +510,8 @@ class AgentDockSupervisor:
 
     def stop_all(self) -> dict[str, Any]:
         self._wanted_running = False
+        with self._lock:
+            self._pub_cache = None
         if self.backend() == "systemd":
             self._systemctl("stop", "agentdock-watchdog.timer")
             rc2, out2 = self._systemctl("stop", "agentdock-tunnel.service")
@@ -516,6 +526,8 @@ class AgentDockSupervisor:
         return {"ok": True, "backend": "managed", "detail": "stopped"}
 
     def restart_server(self) -> dict[str, Any]:
+        with self._lock:
+            self._pub_cache = None
         if self.backend() == "systemd":
             rc, out = self._systemctl("restart", "agentdock-server.service", timeout=20.0)
             ready = self._wait_server_ready(4.0, check_proc=False) if rc == 0 else False
@@ -527,6 +539,8 @@ class AgentDockSupervisor:
         return {"ok": ok and ready, "backend": "managed", "ready": ready, "detail": msg}
 
     def restart_tunnel(self) -> dict[str, Any]:
+        with self._lock:
+            self._pub_cache = None
         if self.backend() == "systemd":
             rc, out = self._systemctl("restart", "agentdock-tunnel.service", timeout=20.0)
             self._emit_log("watchdog", f"systemd restart tunnel rc={rc}")
@@ -536,6 +550,8 @@ class AgentDockSupervisor:
         return {"ok": ok, "backend": "managed", "detail": msg}
 
     def restart_all(self) -> dict[str, Any]:
+        with self._lock:
+            self._pub_cache = None
         if self.backend() == "systemd":
             rc1, out1 = self._systemctl("restart", "agentdock-server.service", timeout=20.0)
             rc2, out2 = self._systemctl("restart", "agentdock-tunnel.service", timeout=20.0)
@@ -898,7 +914,12 @@ class AgentDockSupervisor:
         tool_history.sort(key=lambda x: x["ts"], reverse=True)
         return result, active_calls, tool_history[:40]
 
-    def probe_status(self, include_public: bool = True, include_clash: bool = True) -> dict[str, Any]:
+    def probe_status(
+        self,
+        include_public: bool = True,
+        include_clash: bool = True,
+        public_max_age: float = 0.0,
+    ) -> dict[str, Any]:
         backend = self.backend()
         local_code, local_data, local_ms = _http_get_json(f"http://127.0.0.1:{self.cfg.port}/healthz", timeout=0.8)
         local_ok = (local_code == 200 and bool(local_data.get("ok")))
@@ -936,8 +957,26 @@ class AgentDockSupervisor:
         pub_err = ""
         pub_ok = False
         if include_public and pub_base and self.cfg.tunnel_mode != "off":
-            pub_code, pub_ms, pub_err = _probe_public_healthz(pub_base, secret=self.cfg.secret, timeout=4.0)
-            pub_ok = (pub_code == 200)
+            cached_hit = False
+            if public_max_age > 0.0:
+                if not tun_running or ready_conns == 0:
+                    cached_hit = True
+                    pub_err = "tunnel not ready"
+                else:
+                    with self._lock:
+                        cached = self._pub_cache
+                    if cached is not None:
+                        c_ts, c_base, c_res = cached
+                        ttl = public_max_age if c_res[0] == 200 else min(public_max_age, 15.0)
+                        if c_base == pub_base and (time.monotonic() - c_ts) < ttl:
+                            pub_code, pub_ms, pub_err = c_res
+                            pub_ok = (pub_code == 200)
+                            cached_hit = True
+            if not cached_hit:
+                pub_code, pub_ms, pub_err = _probe_public_healthz(pub_base, secret=self.cfg.secret, timeout=4.0)
+                pub_ok = (pub_code == 200)
+                with self._lock:
+                    self._pub_cache = (time.monotonic(), pub_base, (pub_code, pub_ms, pub_err))
 
         clash_info = self._probe_clash() if include_clash else {"enabled": self.cfg.clash_enabled, "reachable": False, "group": "", "current": "", "nodes": []}
         connected_clients, active_calls, tool_history = self._probe_activity(local_ok=local_ok)
@@ -1084,11 +1123,16 @@ class AgentDockSupervisor:
             return False, f"下载失败: {e}"
 
     def _watchdog_loop(self) -> None:
-        while not self._stop_event.wait(15.0):
+        while not self._stop_event.wait(30.0 if self.backend() == "systemd" else 15.0):
             try:
                 if not self.cfg.onboarding_completed:
                     continue
-                snap = self.probe_status(include_public=True, include_clash=False)
+                is_sysd = (self.backend() == "systemd")
+                snap = self.probe_status(
+                    include_public=True,
+                    include_clash=False,
+                    public_max_age=120.0 if is_sysd else 60.0,
+                )
                 overall = snap["overall"]
 
                 # Self-healing in managed mode when service should be kept up

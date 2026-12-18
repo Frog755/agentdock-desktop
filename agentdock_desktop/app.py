@@ -321,7 +321,7 @@ def main(argv: list[str] | None = None) -> int:
 
     tray = TrayController(
         dashboard_url=dashboard_url,
-        get_status=lambda: supervisor.probe_status(include_public=True, include_clash=False),
+        get_status=lambda: supervisor.probe_status(include_public=True, include_clash=False, public_max_age=120.0),
         on_action=lambda act: getattr(supervisor, act.replace("-", "_"))(),
         on_copy_endpoint=lambda which: supervisor.probe_status(include_public=False, include_clash=False)["endpoints"].get(f"{which}_mcp", ""),
         on_quit=_shutdown,

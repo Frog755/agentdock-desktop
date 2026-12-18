@@ -242,6 +242,37 @@ class Stage2SupervisorTests(unittest.TestCase):
                 else:
                     os.environ["AGENTDOCK_CONFIG_DIR"] = old_cfg
 
+    def test_probe_status_public_max_age_caches_and_invalidates(self):
+        from unittest import mock
+        from agentdock_desktop import supervisor as sup_mod
+
+        cfg = AgentDockConfig(
+            onboarding_completed=True,
+            secret="TestSecret123456",
+            port=28999,
+            tunnel_mode="named_config",
+            public_domain="example.trycloudflare.com",
+            runtime_backend="managed",
+        )
+        sup = AgentDockSupervisor(cfg, enable_watchdog_loop=False)
+        fake_proc = mock.Mock()
+        fake_proc.poll.return_value = None
+        sup._tunnel_proc = fake_proc
+        with mock.patch.object(sup_mod, "_http_get_json", return_value=(200, {"ok": True, "pid": 123}, 1.0)), \
+             mock.patch.object(sup, "_probe_cloudflared_metrics", return_value=(4, [])), \
+             mock.patch.object(sup, "_probe_activity", return_value=([], [], [])), \
+             mock.patch.object(sup_mod, "_probe_public_healthz", return_value=(200, 50.0, "")) as mock_pub:
+            sup.probe_status(include_public=True, include_clash=False, public_max_age=120.0)
+            sup.probe_status(include_public=True, include_clash=False, public_max_age=120.0)
+            self.assertEqual(mock_pub.call_count, 1)
+
+            sup.probe_status(include_public=True, include_clash=False, public_max_age=0.0)
+            self.assertEqual(mock_pub.call_count, 2)
+
+            sup.update_config(cfg)
+            sup.probe_status(include_public=True, include_clash=False, public_max_age=120.0)
+            self.assertEqual(mock_pub.call_count, 3)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
