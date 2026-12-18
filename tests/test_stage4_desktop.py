@@ -20,7 +20,7 @@ if str(ROOT) not in sys.path:
 from agentdock_desktop.app import _probe_existing_control_plane, install_linux_desktop_entry
 from agentdock_desktop.config import AgentDockConfig
 from agentdock_desktop.supervisor import AgentDockSupervisor, _find_free_port
-from agentdock_desktop.tray import detect_tray_backend
+from agentdock_desktop.tray import detect_tray_backend, select_tray_backend
 from agentdock_desktop.web_api import create_control_app
 
 
@@ -28,6 +28,28 @@ class Stage4DesktopTests(unittest.TestCase):
     def test_detect_tray_backend_returns_known_type(self):
         b = detect_tray_backend()
         self.assertIn(b, ("qt", "pystray", "none"))
+
+    def test_select_tray_backend_falls_back_when_qt_probe_aborts(self):
+        from unittest import mock
+        from agentdock_desktop import tray
+
+        with mock.patch.dict(os.environ, {"DISPLAY": ":0"}, clear=False), \
+             mock.patch.object(tray, "_import_qt", return_value=("PySide6", object(), object(), object())), \
+             mock.patch.object(tray, "probe_qt_runtime", return_value=(False, "missing libxcb-cursor0")):
+            backend, reason = select_tray_backend(probe_qt=True)
+            self.assertIn(backend, ("pystray", "none"))
+            self.assertIn("libxcb-cursor0", reason)
+
+    def test_probe_qt_tray_cli_flag_dispatches_without_starting_server(self):
+        from unittest import mock
+        from agentdock_desktop import app as desktop_app
+
+        with mock.patch.object(desktop_app, "run_qt_probe", return_value=0) as mock_probe, \
+             mock.patch.object(desktop_app, "load_config") as mock_cfg:
+            rc = desktop_app.main(["--probe-qt-tray"])
+            self.assertEqual(rc, 0)
+            mock_probe.assert_called_once()
+            mock_cfg.assert_not_called()
 
     def test_open_dashboard_prefers_existing_browser_tab(self):
         from unittest import mock

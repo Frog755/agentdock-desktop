@@ -6,12 +6,13 @@ import os
 import pathlib
 import shutil
 import subprocess
+import sys
 import threading
 import time
 import webbrowser
 from typing import Any, Callable, Optional
 
-from .platform_compat import IS_LINUX, IS_WINDOWS, find_chromium_app_browser, subprocess_kwargs
+from .platform_compat import IS_LINUX, IS_WINDOWS, find_chromium_app_browser, repo_root, subprocess_kwargs
 
 _STATE_COLORS = {
     "green": "#22c55e",
@@ -117,19 +118,84 @@ def _import_qt():
     return None, None, None, None
 
 
-def detect_tray_backend() -> str:
-    """Return available tray backend: 'qt' | 'pystray' | 'none'."""
+def run_qt_probe() -> int:
+    """Subprocess entrypoint (--probe-qt-tray) to test QApplication startup safely."""
     if IS_LINUX and not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
-        return "none"
+        return 1
+    mod, _, _, QtWidgets = _import_qt()
+    if mod is None or QtWidgets is None:
+        return 1
+    try:
+        _app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(["AgentDock"])
+        avail = QtWidgets.QSystemTrayIcon.isSystemTrayAvailable()
+        print("OK" if avail else "NO_TRAY", flush=True)
+        os._exit(0)
+    except Exception as exc:
+        print(f"QT_ERROR: {exc}", file=sys.stderr, flush=True)
+        return 1
+
+
+def probe_qt_runtime(timeout: float = 5.0) -> tuple[bool, str]:
+    """Probe Qt GUI/tray initialization in a child process so SIGABRT cannot kill the host."""
+    if IS_LINUX and not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        return False, "no DISPLAY or WAYLAND_DISPLAY"
     mod, *_ = _import_qt()
+    if mod is None:
+        return False, "no Qt module installed"
+
+    if getattr(sys, "frozen", False):
+        cmd = [sys.executable, "--probe-qt-tray"]
+        env = None
+    else:
+        cmd = [sys.executable, "-m", "agentdock_desktop", "--probe-qt-tray"]
+        env = os.environ.copy()
+        root_str = str(repo_root())
+        existing_pp = env.get("PYTHONPATH", "")
+        env["PYTHONPATH"] = f"{root_str}{os.pathsep}{existing_pp}" if existing_pp else root_str
+
+    try:
+        r = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            env=env,
+            **subprocess_kwargs(),
+        )
+    except Exception as exc:
+        return False, str(exc)
+
+    if r.returncode == 0:
+        return True, ""
+    detail = (r.stderr or r.stdout or "").strip().splitlines()
+    msg = detail[0] if detail else f"exit code {r.returncode}"
+    return False, msg
+
+
+def select_tray_backend(probe_qt: bool = False) -> tuple[str, str]:
+    """Return (backend, reason) where backend is 'qt' | 'pystray' | 'none'."""
+    if IS_LINUX and not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        return "none", "no DISPLAY or WAYLAND_DISPLAY"
+    mod, *_ = _import_qt()
+    qt_reason = ""
     if mod is not None:
-        return "qt"
+        if not probe_qt:
+            return "qt", ""
+        ok, qt_reason = probe_qt_runtime()
+        if ok:
+            return "qt", ""
     try:
         import pystray  # type: ignore  # noqa: F401
         from PIL import Image  # type: ignore  # noqa: F401
-        return "pystray"
+        return "pystray", qt_reason
     except ImportError:
-        return "none"
+        return "none", qt_reason or "no tray backend available"
+
+
+def detect_tray_backend(probe_qt: bool = False) -> str:
+    """Return available tray backend: 'qt' | 'pystray' | 'none'."""
+    backend, _ = select_tray_backend(probe_qt=probe_qt)
+    return backend
 
 
 class TrayController:
@@ -161,11 +227,11 @@ class TrayController:
                 pass
         send_desktop_notification(title, message, self._tray)
 
-    def run_blocking(self) -> int:
-        backend = detect_tray_backend()
-        if backend == "qt":
+    def run_blocking(self, backend: Optional[str] = None) -> int:
+        chosen = backend or detect_tray_backend(probe_qt=True)
+        if chosen == "qt":
             return self._run_qt()
-        if backend == "pystray":
+        if chosen == "pystray":
             return self._run_pystray()
         # Headless fallback: keep process alive until stopped
         while not self._stop_flag.wait(1.0):
@@ -186,7 +252,16 @@ class TrayController:
         app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(["AgentDock"])
         app.setQuitOnLastWindowClosed(False)
 
-        if not QtWidgets.QSystemTrayIcon.isSystemTrayAvailable():
+        # Wait briefly on login autostart until StatusNotifierWatcher / tray host registers
+        tray_ready = QtWidgets.QSystemTrayIcon.isSystemTrayAvailable()
+        if not tray_ready:
+            for _ in range(20):
+                if self._stop_flag.wait(0.5):
+                    return 0
+                if QtWidgets.QSystemTrayIcon.isSystemTrayAvailable():
+                    tray_ready = True
+                    break
+        if not tray_ready:
             while not self._stop_flag.wait(1.0):
                 pass
             return 0

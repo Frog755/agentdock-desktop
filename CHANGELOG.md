@@ -1,5 +1,14 @@
 # AgentDock Desktop 更新日志
 
+## v3.2.2
+
+### 🛠 修复 Ubuntu X11 桌面端启动闪退导致 Web 端与状态栏托盘均无响应的问题
+- **打包内置 `libxcb-cursor0`**：在 [agentdock.spec](agentdock.spec) 与 [.github/workflows/release.yml](.github/workflows/release.yml) 中于 Linux 打包阶段安装并随包附带 `libxcb-cursor.so.0*`，同时在 `AppRun` 中注入 `_internal` 库搜索路径，修复 Ubuntu 22.04+ X11 默认缺少 `libxcb-cursor0` 时 `PySide6` 加载 `xcb` 插件直接 `SIGABRT` 崩溃的问题。
+- **Qt 托盘子进程预探测与自动降级**：在 [agentdock_desktop/tray.py](agentdock_desktop/tray.py) 与 [agentdock_desktop/app.py](agentdock_desktop/app.py) 中新增 `--probe-qt-tray` 子进程安全探测；当 Qt 平台插件无法初始化时不再拖垮整个进程，自动降级为 `pystray` 或仅保留 Web 控制面板（`127.0.0.1:18322`）持续运行并发送桌面提示。
+- **登录自启托盘就绪等待**：在 `_run_qt()` 中等待最多 10 秒以兼容 GNOME 桌面登录自启时 `StatusNotifierWatcher` 稍晚就绪的场景。
+
+---
+
 ## v3.2.1
 
 ### 🎨 网站 Favicon 与桌面快捷方式图标同步新版 Logo

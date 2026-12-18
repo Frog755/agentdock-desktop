@@ -82,6 +82,11 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -e ".[build]"
+      - name: Install Linux X11 Qt runtime libraries for bundling
+        if: startsWith(matrix.os, 'ubuntu-')
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libxcb-cursor0
       - name: Build desktop bundle with PyInstaller
         run: pyinstaller --noconfirm agentdock.spec
       - name: Smoke-test frozen executable startup
@@ -91,6 +96,11 @@ jobs:
             & dist/AgentDock/AgentDock.exe --help
           } else {
             ./dist/AgentDock/AgentDock --help
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            if (-not (Test-Path "dist/AgentDock/_internal/libxcb-cursor.so.0")) {
+              Write-Error "Missing bundled libxcb-cursor.so.0 in dist/AgentDock/_internal"
+              exit 1
+            }
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Archive portable bundle & build installer (Windows)
@@ -137,6 +147,7 @@ jobs:
           cat > AgentDock.AppDir/AppRun <<'EOF'
           #!/bin/sh
           HERE="$(dirname "$(readlink -f "$0")")"
+          export LD_LIBRARY_PATH="$HERE/usr/bin:$HERE/usr/bin/_internal${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
           exec "$HERE/usr/bin/AgentDock" "$@"
           EOF
           chmod +x AgentDock.AppDir/AppRun

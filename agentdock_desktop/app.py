@@ -28,7 +28,13 @@ from .platform_compat import (
     set_autostart,
 )
 from .supervisor import AgentDockSupervisor, _find_free_port, is_port_in_use
-from .tray import TrayController, detect_tray_backend, open_dashboard_window, send_desktop_notification
+from .tray import (
+    TrayController,
+    open_dashboard_window,
+    run_qt_probe,
+    select_tray_backend,
+    send_desktop_notification,
+)
 from .updater import UpdateManager
 from .web_api import create_control_app
 
@@ -205,8 +211,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-open", action="store_true", help="Do not open dashboard window automatically on start")
     parser.add_argument("--install-desktop", action="store_true", help="Register desktop application menu entry (Linux)")
     parser.add_argument("--run-mcp-server", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--probe-qt-tray", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--relaunch-with-system-qt", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
+
+    if args.probe_qt_tray:
+        return run_qt_probe()
 
     if args.run_mcp_server:
         from .platform_compat import server_script_path
@@ -284,8 +294,24 @@ def main(argv: list[str] | None = None) -> int:
 
     updater.set_exit_callback(_shutdown_for_update)
 
-    if args.no_tray or detect_tray_backend() == "none":
-        print(f"AgentDock Control Center running at {dashboard_url} (headless mode)")
+    if args.no_tray:
+        tray_backend, tray_reason = "none", "--no-tray"
+    else:
+        tray_backend, tray_reason = select_tray_backend(probe_qt=True)
+
+    if tray_backend == "none":
+        if not args.no_tray and (not IS_LINUX or os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+            print(
+                f"[AgentDock] warning: system tray unavailable ({tray_reason}); "
+                f"continuing in web-only mode at {dashboard_url}",
+                file=sys.stderr,
+            )
+            send_desktop_notification(
+                "AgentDock 控制台已启动",
+                "Web 控制面板已运行，但系统托盘初始化失败（如 Ubuntu X11 缺少 libxcb-cursor0）。",
+            )
+        else:
+            print(f"AgentDock Control Center running at {dashboard_url} (headless mode)")
         try:
             while srv_thread.is_alive():
                 time.sleep(0.5)
@@ -302,6 +328,6 @@ def main(argv: list[str] | None = None) -> int:
     )
     tray_ref[0] = tray
     try:
-        return tray.run_blocking()
+        return tray.run_blocking(backend=tray_backend)
     finally:
         _shutdown()
