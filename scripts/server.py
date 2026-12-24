@@ -6777,6 +6777,29 @@ def _mask_secret(sec: str) -> str:
     return f"{s[:4]}{'•' * 8}{s[-4:]}"
 
 
+class _QuietProbeFilter:
+    """丢掉本机桌面控制台对 /healthz、/clients 的 2xx 访问日志（每 3~4 秒一对）。
+    它们原本占满控制台的 600 行日志缓冲（实测 499 行里 442 行），把真正的 MCP 请求和错误挤掉。
+    经隧道来的请求、非 2xx 响应照常记录。"""
+
+    _PATHS = frozenset({"/healthz", "/clients"})
+
+    def filter(self, record) -> bool:
+        args = record.args
+        if not isinstance(args, tuple) or len(args) < 5:
+            return True
+        client, _method, path, _ver, status = args[:5]
+        host = str(client).rsplit(":", 1)[0]
+        quiet = (path in self._PATHS and host in ("127.0.0.1", "::1", "[::1]")
+                 and isinstance(status, int) and 200 <= status < 300)
+        if quiet:
+            return False
+        # 密钥就是访问凭证（能力 URL）：访问日志里只留掩码，systemd/journald 落盘的日志也不含明文
+        if SECRET and isinstance(path, str) and SECRET in path:
+            record.args = (client, _method, path.replace(SECRET, _mask_secret(SECRET)), _ver, status, *args[5:])
+        return True
+
+
 if __name__ == "__main__":
     if not SECRET.strip() or SECRET.strip() == "change-me-to-a-long-random-string":
         if os.environ.get("AGENTDOCK_ALLOW_DEFAULT_SECRET", "") != "1":
@@ -6820,6 +6843,8 @@ if __name__ == "__main__":
     app = _health_wrap(app)
     print(f"[AgentDock] SSE 心跳: {SSE_KEEPALIVE_SEC:g}s", flush=True)
     import uvicorn
+    import logging
+    logging.getLogger("uvicorn.access").addFilter(_QuietProbeFilter())
     # 传输层参数（uvicorn 默认值在这套链路上都不合适）：
     #   timeout_keep_alive 默认 5s —— MCP 是长连接+突发请求模式，空闲 5 秒就被服务端单方面
     #     关掉，客户端下次调用要重建 TCP/TLS（经 Cloudflare 边缘约 200~400ms），表现为
