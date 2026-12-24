@@ -1849,6 +1849,18 @@ body.has-savebar .page-wrap { padding-bottom: 140px; }
   }
 
   // --- Status polling & chrome update --------------------------------------
+  function applyStatus(st) {
+    state.status = st;
+    if (!state.online) toast('success', '已重新连接到本地控制台');
+    state.online = true;
+    state.failCount = 0;
+
+    updateGlobalChrome();
+    if (state.view === 'overview') OverviewView.update();
+    else if (state.view === 'network') NetworkView.update();
+    else if (state.view === 'connect') ConnectView.onStatus();
+  }
+
   async function pollStatus(forceFresh = false) {
     if (state._polling || state.wizard.active) return;
     state._polling = true;
@@ -1857,15 +1869,7 @@ body.has-savebar .page-wrap { padding-bottom: 140px; }
       const data = await api(`/api/status?${q}`);
       const st = data.status;
       if (!st) return;
-      state.status = st;
-      if (!state.online) toast('success', '已重新连接到本地控制台');
-      state.online = true;
-      state.failCount = 0;
-
-      updateGlobalChrome();
-      if (state.view === 'overview') OverviewView.update();
-      else if (state.view === 'network') NetworkView.update();
-      else if (state.view === 'connect') ConnectView.onStatus();
+      applyStatus(st);
     } catch (e) {
       state.failCount += 1;
       if (state.failCount >= 2) {
@@ -5812,6 +5816,7 @@ void main() {
       } catch (_) {}
     }, 320);
 
+    startStatusStream();
     scheduleNextPoll();
 
     // Check for updates quietly after startup for the topbar badge
@@ -5827,9 +5832,26 @@ void main() {
     const busy = state.status && state.status.overall !== 'green';
     const delay = !state.online ? 2000 : (busy ? 1400 : 2600);
     state.pollTimer = setTimeout(async () => {
-      await pollStatus(false);
+      // While the event stream is delivering, it replaces polling; a stalled or broken stream falls back to it.
+      if (!(state.streamAt && Date.now() - state.streamAt < 8000)) await pollStatus(false);
       scheduleNextPoll();
     }, delay);
+  }
+
+  // Server-sent events from /api/events: a snapshot is pushed as soon as the supervisor sees a change,
+  // and at least every 3 s. EventSource reconnects by itself after the server recycles the stream.
+  function startStatusStream() {
+    if (!window.EventSource || state.statusStream) return;
+    const es = new EventSource('/api/events');
+    state.statusStream = es;
+    es.addEventListener('status', (ev) => {
+      if (state.wizard.active) return;
+      let data;
+      try { data = JSON.parse(ev.data); } catch (_) { return; }
+      if (!data || !data.status) return;
+      state.streamAt = Date.now();
+      applyStatus(data.status);
+    });
   }
 
   function bindGlobalEvents() {
