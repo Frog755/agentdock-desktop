@@ -28,7 +28,10 @@ from . import __version__
 from .platform_compat import (
     IS_LINUX,
     IS_WINDOWS,
+    _own_appimage_path,
+    find_powershell,
     get_data_dir,
+    ps_quote,
     repo_root,
     subprocess_kwargs,
 )
@@ -76,11 +79,7 @@ def compare_versions(a: str, b: str) -> int:
     """Return 1 if a > b, -1 if a < b, 0 if equal."""
     pa = parse_version(a)
     pb = parse_version(b)
-    if pa > pb:
-        return 1
-    if pa < pb:
-        return -1
-    return 0
+    return (pa > pb) - (pa < pb)
 
 
 def is_prerelease_version(raw: str) -> bool:
@@ -153,14 +152,7 @@ def detect_install_mode(
     if appimage_path is not None:
         appimage = appimage_path.strip()
     elif is_frozen:
-        appimage = os.environ.get("APPIMAGE", "").strip()
-        appdir = os.environ.get("APPDIR", "").strip()
-        if appimage and appdir:
-            try:
-                if not pathlib.Path(sys.executable).resolve().is_relative_to(pathlib.Path(appdir).resolve()):
-                    appimage = ""
-            except Exception:
-                appimage = ""
+        appimage = _own_appimage_path() or ""
     else:
         appimage = ""
 
@@ -242,10 +234,7 @@ def parse_sha256sums(text: str) -> dict[str, str]:
 def compute_sha256(path: pathlib.Path) -> str:
     h = hashlib.sha256()
     with open(path, "rb") as fh:
-        while True:
-            chunk = fh.read(65536)
-            if not chunk:
-                break
+        for chunk in iter(lambda: fh.read(65536), b""):
             h.update(chunk)
     return h.hexdigest().lower()
 
@@ -283,6 +272,17 @@ def download_file(
         raise
 
 
+def _member_target(dest_resolved: pathlib.Path, name: str, kind: str) -> pathlib.Path:
+    """Return where archive member *name* extracts to; reject absolute, '..' and escaping paths."""
+    rel = pathlib.PurePosixPath(name)
+    if rel.is_absolute() or ".." in rel.parts:
+        raise ValueError(f"Unsafe {kind} member path: {name}")
+    target = (dest_resolved / pathlib.Path(*rel.parts)).resolve()
+    if not target.is_relative_to(dest_resolved):
+        raise ValueError(f"{kind.capitalize()} traversal blocked: {name}")
+    return target
+
+
 def safe_extract_archive(archive_path: pathlib.Path, dest_dir: pathlib.Path) -> pathlib.Path:
     """Safely extract .zip or .tar.gz into dest_dir, blocking path traversal & unsafe symlinks."""
     dest_dir.mkdir(parents=True, exist_ok=True)
@@ -292,12 +292,7 @@ def safe_extract_archive(archive_path: pathlib.Path, dest_dir: pathlib.Path) -> 
     if name.endswith(".zip"):
         with zipfile.ZipFile(archive_path, "r") as zf:
             for info in zf.infolist():
-                rel = pathlib.PurePosixPath(info.filename)
-                if rel.is_absolute() or ".." in rel.parts:
-                    raise ValueError(f"Unsafe zip member path: {info.filename}")
-                target = (dest_resolved / pathlib.Path(*rel.parts)).resolve()
-                if not target.is_relative_to(dest_resolved):
-                    raise ValueError(f"Zip traversal blocked: {info.filename}")
+                target = _member_target(dest_resolved, info.filename, "zip")
                 # Reject symlinks inside zip archives
                 if (info.external_attr >> 16) & 0o170000 == 0o120000:
                     raise ValueError(f"Symlink not allowed in update zip: {info.filename}")
@@ -313,12 +308,7 @@ def safe_extract_archive(archive_path: pathlib.Path, dest_dir: pathlib.Path) -> 
     elif name.endswith(".tar.gz") or name.endswith(".tgz"):
         with tarfile.open(archive_path, "r:gz") as tf:
             for member in tf.getmembers():
-                rel = pathlib.PurePosixPath(member.name)
-                if rel.is_absolute() or ".." in rel.parts:
-                    raise ValueError(f"Unsafe tar member path: {member.name}")
-                target = (dest_resolved / pathlib.Path(*rel.parts)).resolve()
-                if not target.is_relative_to(dest_resolved):
-                    raise ValueError(f"Tar traversal blocked: {member.name}")
+                target = _member_target(dest_resolved, member.name, "tar")
                 if member.issym() or member.islnk():
                     link_target = pathlib.Path(member.linkname)
                     if link_target.is_absolute():
@@ -407,25 +397,16 @@ def select_target_release(
     }
 
 
-def _relaunch_args_from_argv(argv: Optional[list[str]] = None) -> list[str]:
-    raw = list(sys.argv[1:] if argv is None else argv)
-    kept: list[str] = []
-    for flag in ("--no-tray", "--no-open"):
-        if flag in raw:
-            kept.append(flag)
-    return kept
-
-
 def _spawn_helper_and_exit(
     mode: str,
     install_dir: Optional[pathlib.Path] = None,
     payload_dir: Optional[pathlib.Path] = None,
     backup_dir: Optional[pathlib.Path] = None,
-    relaunch_args: Optional[list[str]] = None,
 ) -> None:
     """Spawn a detached OS helper script to finish swapping files / relaunching after PID exits."""
     old_pid = os.getpid()
-    args = relaunch_args if relaunch_args is not None else _relaunch_args_from_argv()
+    # Relaunch with the same tray / dashboard flags the current process was started with.
+    args = [flag for flag in ("--no-tray", "--no-open") if flag in sys.argv[1:]]
     helper_dir = get_data_dir() / "updates"
     helper_dir.mkdir(parents=True, exist_ok=True)
 
@@ -435,16 +416,16 @@ def _spawn_helper_and_exit(
         exe_cmd = [sys.executable, "-m", "agentdock_desktop", *args]
 
     if IS_WINDOWS:
-        pwsh = shutil.which("pwsh") or shutil.which("powershell.exe") or "powershell.exe"
+        pwsh = find_powershell()
         script_path = helper_dir / "apply_update.ps1"
-        ps_args = ", ".join("'" + a.replace("'", "''") + "'" for a in exe_cmd[1:])
+        ps_args = ", ".join(ps_quote(a) for a in exe_cmd[1:])
         arg_list_expr = f"@({ps_args})" if ps_args else "@()"
         if mode == "frozen" and install_dir and payload_dir and backup_dir:
             work_dir = str(install_dir)
             swap_block = (
-                f"$inst = '{str(install_dir).replace(chr(39), chr(39)*2)}'\n"
-                f"$pay  = '{str(payload_dir).replace(chr(39), chr(39)*2)}'\n"
-                f"$bak  = '{str(backup_dir).replace(chr(39), chr(39)*2)}'\n"
+                f"$inst = {ps_quote(str(install_dir))}\n"
+                f"$pay  = {ps_quote(str(payload_dir))}\n"
+                f"$bak  = {ps_quote(str(backup_dir))}\n"
                 "if (Test-Path $bak) { Remove-Item -Recurse -Force $bak -ErrorAction SilentlyContinue }\n"
                 "New-Item -ItemType Directory -Force -Path $bak | Out-Null\n"
                 "Copy-Item -Path (Join-Path $inst '*') -Destination $bak -Recurse -Force -ErrorAction SilentlyContinue\n"
@@ -467,8 +448,8 @@ def _spawn_helper_and_exit(
             "}\n"
             "Start-Sleep -Milliseconds 300\n"
             f"{swap_block}"
-            f"$exe = '{exe_cmd[0].replace(chr(39), chr(39)*2)}'\n"
-            f"$wd  = '{work_dir.replace(chr(39), chr(39)*2)}'\n"
+            f"$exe = {ps_quote(exe_cmd[0])}\n"
+            f"$wd  = {ps_quote(work_dir)}\n"
             f"$a   = {arg_list_expr}\n"
             "if ($a.Count -gt 0) {\n"
             "  Start-Process -FilePath $exe -ArgumentList $a -WorkingDirectory $wd\n"
@@ -606,6 +587,23 @@ def parse_expanded_assets_html(html_text: str, tag: str, base_origin: str = "htt
     return assets
 
 
+def _fresh_status(install_mode: str, **overrides: Any) -> dict[str, Any]:
+    """Return a new update status dict with *overrides* applied (key order is fixed)."""
+    status: dict[str, Any] = {
+        "state": "idle",  # idle | checking | downloading | verifying | extracting | installing | restarting | done | error
+        "progress": 0,
+        "downloaded_bytes": 0,
+        "total_bytes": 0,
+        "target_version": "",
+        "install_mode": install_mode,
+        "message": "",
+        "error": "",
+        "restart_required": False,
+    }
+    status.update(overrides)
+    return status
+
+
 class UpdateManager:
     """Coordinates release checking, integrity verification, and self-updating."""
 
@@ -633,17 +631,7 @@ class UpdateManager:
         self._last_check: Optional[dict[str, Any]] = None
         self._last_check_ts: float = 0.0
         self._last_check_pre: Optional[bool] = None
-        self._status: dict[str, Any] = {
-            "state": "idle",  # idle | checking | downloading | verifying | extracting | installing | restarting | done | error
-            "progress": 0,
-            "downloaded_bytes": 0,
-            "total_bytes": 0,
-            "target_version": "",
-            "install_mode": detect_install_mode()["mode"],
-            "message": "",
-            "error": "",
-            "restart_required": False,
-        }
+        self._status: dict[str, Any] = _fresh_status(detect_install_mode()["mode"])
 
     def set_exit_callback(self, fn: Callable[[], None]) -> None:
         self._on_request_exit = fn
@@ -774,6 +762,13 @@ class UpdateManager:
 
         download_file(url, dest, timeout, _progress)
 
+    def _remember_check(self, result: dict[str, Any], use_pre: bool) -> dict[str, Any]:
+        with self._lock:
+            self._last_check = result
+            self._last_check_ts = time.monotonic()
+            self._last_check_pre = use_pre
+        return result
+
     def check_for_updates(self, include_prerelease: Optional[bool] = None, force: bool = False) -> dict[str, Any]:
         cfg = self.supervisor.cfg
         use_pre = bool(cfg.update_prerelease) if include_prerelease is None else bool(include_prerelease)
@@ -796,7 +791,7 @@ class UpdateManager:
             install_mode=mode_info["mode"],
         )
         if selected is None:
-            result = {
+            return self._remember_check({
                 "ok": True,
                 "current_version": __version__,
                 "latest_version": __version__,
@@ -815,12 +810,7 @@ class UpdateManager:
                 "asset_name": "",
                 "asset_size": 0,
                 "has_checksum": False,
-            }
-            with self._lock:
-                self._last_check = result
-                self._last_check_ts = time.monotonic()
-                self._last_check_pre = use_pre
-            return result
+            }, use_pre)
 
         matched_asset = selected.get("matched_asset")
         can_auto = bool(mode_info["can_auto_update"])
@@ -830,7 +820,7 @@ class UpdateManager:
             wanted = expected_asset_name(install_mode=mode_info["mode"]) or sys.platform
             reason = f"该 Release 暂未包含当前系统安装包（{wanted}，若刚发版可能仍在构建中）"
 
-        result = {
+        return self._remember_check({
             "ok": True,
             "current_version": __version__,
             "latest_version": selected["tag_name"].lstrip("v"),
@@ -853,12 +843,7 @@ class UpdateManager:
             "checksum_url": (selected.get("checksum_asset") or {}).get("browser_download_url", ""),
             "wheel_url": (selected.get("wheel_asset") or {}).get("browser_download_url", ""),
             "has_checksum": bool(selected.get("checksum_asset")),
-        }
-        with self._lock:
-            self._last_check = result
-            self._last_check_ts = time.monotonic()
-            self._last_check_pre = use_pre
-        return result
+        }, use_pre)
 
     def start_update(
         self,
@@ -869,18 +854,12 @@ class UpdateManager:
         with self._lock:
             if self._job_thread is not None and self._job_thread.is_alive():
                 return {"ok": False, "error": "已有更新任务正在进行中"}
-            mode_info = detect_install_mode()
-            self._status = {
-                "state": "checking",
-                "progress": 5,
-                "downloaded_bytes": 0,
-                "total_bytes": 0,
-                "target_version": "",
-                "install_mode": mode_info["mode"],
-                "message": "正在检查最新版本...",
-                "error": "",
-                "restart_required": False,
-            }
+            self._status = _fresh_status(
+                detect_install_mode()["mode"],
+                state="checking",
+                progress=5,
+                message="正在检查最新版本...",
+            )
             self._job_thread = threading.Thread(
                 target=self._run_update_job,
                 args=(include_prerelease, mirror, dry_run),
@@ -929,7 +908,11 @@ class UpdateManager:
                 error=str(exc),
             )
 
-    def _update_frozen(self, info: dict[str, Any], mirror_prefix: str, dry_run: bool = False) -> None:
+    def _stage_and_verify(self, info: dict[str, Any], mirror_prefix: str) -> tuple[pathlib.Path, str]:
+        """Download the release asset into a fresh staging dir and verify it against SHA256SUMS.txt if published.
+
+        Returns (downloaded asset path, filesystem-safe tag).
+        """
         tag = info["latest_tag"]
         asset_name = info["asset_name"]
         asset_url = build_download_url(info["asset_url"], mirror_prefix)
@@ -940,10 +923,10 @@ class UpdateManager:
         if stage_root.exists():
             shutil.rmtree(stage_root, ignore_errors=True)
         stage_root.mkdir(parents=True, exist_ok=True)
-        archive_path = stage_root / asset_name
+        asset_path = stage_root / asset_name
 
         self._set_status(state="downloading", progress=10, message=f"正在下载 {asset_name}...")
-        self._download_file(asset_url, archive_path)
+        self._download_file(asset_url, asset_path)
 
         if checksum_url:
             self._set_status(state="verifying", progress=96, message="正在校验 SHA256 完整性...")
@@ -953,79 +936,73 @@ class UpdateManager:
             expected = sums.get(asset_name)
             if not expected:
                 raise RuntimeError(f"SHA256SUMS.txt 中未找到 {asset_name} 的校验值")
-            if not verify_file_sha256(archive_path, expected):
+            if not verify_file_sha256(asset_path, expected):
                 raise RuntimeError("SHA256 校验失败，已中止更新")
+        return asset_path, safe_tag
+
+    def _finish(
+        self,
+        mode: str,
+        *,
+        dry_run: bool,
+        progress: int,
+        message: str,
+        dry_run_message: str,
+        stop: Optional[Callable[[], Any]] = None,
+        **helper_paths: pathlib.Path,
+    ) -> None:
+        """Report 'restarting', then either finish the dry run or stop services, spawn the swap helper and exit.
+
+        *stop* defaults to supervisor.stop_all; *helper_paths* are passed to _spawn_helper_and_exit.
+        """
+        self._set_status(state="restarting", progress=progress, restart_required=True, message=message)
+        if dry_run:
+            self._set_status(state="done", progress=100, message=dry_run_message)
+            return
+        if stop is None:
+            stop = self.supervisor.stop_all
+        stop()
+        _spawn_helper_and_exit(mode, **helper_paths)
+        self._trigger_exit()
+
+    def _update_frozen(self, info: dict[str, Any], mirror_prefix: str, dry_run: bool = False) -> None:
+        tag = info["latest_tag"]
+        archive_path, safe_tag = self._stage_and_verify(info, mirror_prefix)
 
         self._set_status(state="extracting", progress=97, message="正在解压更新包...")
-        extract_dir = stage_root / "extracted"
-        payload_dir = safe_extract_archive(archive_path, extract_dir)
+        payload_dir = safe_extract_archive(archive_path, archive_path.parent / "extracted")
         exe_name = "AgentDock.exe" if IS_WINDOWS else "AgentDock"
         if not (payload_dir / exe_name).is_file():
             raise RuntimeError(f"更新包中未找到 {exe_name}")
 
-        install_dir = pathlib.Path(info["install_root"])
-        backup_dir = get_data_dir() / "updates" / f"backup-{safe_tag}"
-
-        self._set_status(
-            state="restarting",
+        self._finish(
+            "frozen",
+            dry_run=dry_run,
             progress=99,
-            restart_required=True,
             message=f"已就绪（{tag}），正在停止旧服务并替换重启...",
+            dry_run_message=f"模拟预编译更新就绪: {payload_dir}",
+            install_dir=pathlib.Path(info["install_root"]),
+            payload_dir=payload_dir,
+            backup_dir=get_data_dir() / "updates" / f"backup-{safe_tag}",
         )
-        if dry_run:
-            self._set_status(state="done", progress=100, message=f"模拟预编译更新就绪: {payload_dir}")
-            return
-
-        self.supervisor.stop_all()
-        _spawn_helper_and_exit("frozen", install_dir=install_dir, payload_dir=payload_dir, backup_dir=backup_dir)
-        self._trigger_exit()
 
     def _update_appimage(self, info: dict[str, Any], mirror_prefix: str, dry_run: bool = False) -> None:
         tag = info["latest_tag"]
-        asset_name = info["asset_name"]
-        asset_url = build_download_url(info["asset_url"], mirror_prefix)
-        checksum_url = build_download_url(info["checksum_url"], mirror_prefix) if info.get("checksum_url") else ""
-
-        safe_tag = re.sub(r"[^A-Za-z0-9._-]+", "_", tag)
-        stage_root = get_data_dir() / "updates" / safe_tag
-        if stage_root.exists():
-            shutil.rmtree(stage_root, ignore_errors=True)
-        stage_root.mkdir(parents=True, exist_ok=True)
-        new_img = stage_root / asset_name
-
-        self._set_status(state="downloading", progress=10, message=f"正在下载 {asset_name}...")
-        self._download_file(asset_url, new_img)
-
-        if checksum_url:
-            self._set_status(state="verifying", progress=96, message="正在校验 SHA256 完整性...")
-            sums_path = stage_root / "SHA256SUMS.txt"
-            self._download_file(checksum_url, sums_path, timeout=30.0)
-            sums = parse_sha256sums(sums_path.read_text(encoding="utf-8", errors="replace"))
-            expected = sums.get(asset_name)
-            if not expected:
-                raise RuntimeError(f"SHA256SUMS.txt 中未找到 {asset_name} 的校验值")
-            if not verify_file_sha256(new_img, expected):
-                raise RuntimeError("SHA256 校验失败，已中止更新")
-
+        new_img, safe_tag = self._stage_and_verify(info, mirror_prefix)
         if new_img.stat().st_size < 1024:
             raise RuntimeError("下载的 AppImage 文件异常过小")
         os.chmod(new_img, 0o755)
 
-        target_img = pathlib.Path(info["install_root"])
-        backup_img = get_data_dir() / "updates" / f"backup-{safe_tag}.AppImage"
-        self._set_status(
-            state="restarting",
+        self._finish(
+            "appimage",
+            dry_run=dry_run,
             progress=99,
-            restart_required=True,
             message=f"已就绪（{tag}），正在替换 AppImage 并重启...",
+            dry_run_message=f"模拟 AppImage 更新就绪: {new_img}",
+            install_dir=pathlib.Path(info["install_root"]),
+            payload_dir=new_img,
+            backup_dir=get_data_dir() / "updates" / f"backup-{safe_tag}.AppImage",
         )
-        if dry_run:
-            self._set_status(state="done", progress=100, message=f"模拟 AppImage 更新就绪: {new_img}")
-            return
-
-        self.supervisor.stop_all()
-        _spawn_helper_and_exit("appimage", install_dir=target_img, payload_dir=new_img, backup_dir=backup_img)
-        self._trigger_exit()
 
     def _update_git(self, tag: str, dry_run: bool = False) -> None:
         root = repo_root()
@@ -1065,22 +1042,21 @@ class UpdateManager:
             if pip_r.returncode != 0:
                 raise RuntimeError(f"pip install -e . 失败: {pip_r.stderr.strip()}")
 
-        self._set_status(
-            state="restarting",
-            progress=95,
-            restart_required=True,
-            message=f"源码已更新到 {tag}，正在重启服务与控制台...",
-        )
-        if dry_run:
-            self._set_status(state="done", progress=100, message=f"模拟 Git 更新完成: {tag}")
-            return
+        def _stop_services() -> None:
+            # Under systemd the server unit is restarted rather than stopped.
+            if self.supervisor.backend() == "systemd":
+                self.supervisor.restart_server()
+            else:
+                self.supervisor.stop_all()
 
-        if self.supervisor.backend() == "systemd":
-            self.supervisor.restart_server()
-        else:
-            self.supervisor.stop_all()
-        _spawn_helper_and_exit("git")
-        self._trigger_exit()
+        self._finish(
+            "git",
+            dry_run=dry_run,
+            progress=95,
+            message=f"源码已更新到 {tag}，正在重启服务与控制台...",
+            dry_run_message=f"模拟 Git 更新完成: {tag}",
+            stop=_stop_services,
+        )
 
     def _update_wheel(self, info: dict[str, Any], mirror_prefix: str, dry_run: bool = False) -> None:
         tag = info["latest_tag"]
@@ -1101,19 +1077,13 @@ class UpdateManager:
             if r.returncode != 0:
                 raise RuntimeError(f"pip 升级失败: {r.stderr.strip() or r.stdout.strip()}")
 
-        self._set_status(
-            state="restarting",
+        self._finish(
+            "wheel",
+            dry_run=dry_run,
             progress=95,
-            restart_required=True,
             message=f"已升级到 {tag}，正在重启控制台...",
+            dry_run_message=f"模拟 pip 更新完成: {tag}",
         )
-        if dry_run:
-            self._set_status(state="done", progress=100, message=f"模拟 pip 更新完成: {tag}")
-            return
-
-        self.supervisor.stop_all()
-        _spawn_helper_and_exit("wheel")
-        self._trigger_exit()
 
     def _trigger_exit(self) -> None:
         def _exit_soon() -> None:

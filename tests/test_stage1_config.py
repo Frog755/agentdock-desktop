@@ -158,8 +158,6 @@ class Stage1ConfigTests(unittest.TestCase):
     def test_platform_compat_helpers(self):
         spec = platform_compat.cloudflared_download_spec()
         self.assertTrue(spec.url.startswith("https://github.com/cloudflare/cloudflared/releases/latest/download/"))
-        shell = platform_compat.detect_shell()
-        self.assertGreaterEqual(len(shell), 2)
         kwargs = platform_compat.subprocess_kwargs(detached=True)
         self.assertTrue(bool(kwargs))
 

@@ -40,26 +40,25 @@ def server_script_path() -> pathlib.Path:
     return repo_srv
 
 
-def get_config_dir() -> pathlib.Path:
-    """Return cross-platform config directory (~/.config/agentdock or %APPDATA%\\agentdock)."""
-    override = os.environ.get("AGENTDOCK_CONFIG_DIR", "").strip()
+def _app_dir(env_key: str, dir_fn) -> pathlib.Path:
+    """Return (and create) the directory named by *env_key*, else the platformdirs default from *dir_fn*."""
+    override = os.environ.get(env_key, "").strip()
     if override:
         p = pathlib.Path(override).expanduser()
     else:
-        p = pathlib.Path(user_config_dir(APP_NAME, appauthor=False))
+        p = pathlib.Path(dir_fn(APP_NAME, appauthor=False))
     p.mkdir(parents=True, exist_ok=True)
     return p
+
+
+def get_config_dir() -> pathlib.Path:
+    """Return cross-platform config directory (~/.config/agentdock or %APPDATA%\\agentdock)."""
+    return _app_dir("AGENTDOCK_CONFIG_DIR", user_config_dir)
 
 
 def get_data_dir() -> pathlib.Path:
     """Return cross-platform data directory (logs, memory, backups)."""
-    override = os.environ.get("AGENTDOCK_DATA_DIR", "").strip()
-    if override:
-        p = pathlib.Path(override).expanduser()
-    else:
-        p = pathlib.Path(user_data_dir(APP_NAME, appauthor=False))
-    p.mkdir(parents=True, exist_ok=True)
-    return p
+    return _app_dir("AGENTDOCK_DATA_DIR", user_data_dir)
 
 
 def get_bin_dir() -> pathlib.Path:
@@ -126,13 +125,14 @@ def kill_process_tree(pid: int, force: bool = False, timeout: float = 3.0) -> No
         pass
 
 
-def detect_shell() -> list[str]:
-    """Return preferred command shell prefix for the current OS."""
-    if IS_WINDOWS:
-        pwsh = shutil.which("pwsh") or shutil.which("powershell.exe") or "powershell.exe"
-        return [pwsh, "-NoProfile", "-Command"]
-    bash = shutil.which("bash") or "/bin/bash"
-    return [bash, "-c"]
+def find_powershell() -> str:
+    """Return the PowerShell executable to run helper scripts with (pwsh preferred)."""
+    return shutil.which("pwsh") or shutil.which("powershell.exe") or "powershell.exe"
+
+
+def ps_quote(val: str) -> str:
+    """Return *val* as a single-quoted PowerShell string literal."""
+    return "'" + val.replace("'", "''") + "'"
 
 
 @dataclass(frozen=True)
@@ -142,17 +142,20 @@ class CloudflaredSpec:
     archive_type: str  # "binary" | "tgz"
 
 
+_CLOUDFLARED_ARCH = {
+    "x86_64": "amd64",
+    "amd64": "amd64",
+    "aarch64": "arm64",
+    "arm64": "arm64",
+    "i386": "386",
+    "i686": "386",
+    "x86": "386",
+}
+
+
 def cloudflared_download_spec() -> CloudflaredSpec:
     """Return official Cloudflare cloudflared release download info for current OS/arch."""
-    machine = platform.machine().lower()
-    if machine in ("x86_64", "amd64"):
-        arch = "amd64"
-    elif machine in ("aarch64", "arm64"):
-        arch = "arm64"
-    elif machine in ("i386", "i686", "x86"):
-        arch = "386"
-    else:
-        arch = "amd64"
+    arch = _CLOUDFLARED_ARCH.get(platform.machine().lower(), "amd64")
 
     base = "https://github.com/cloudflare/cloudflared/releases/latest/download"
     if IS_WINDOWS:
@@ -188,36 +191,30 @@ def find_cloudflared() -> Optional[pathlib.Path]:
     return pathlib.Path(hit) if hit else None
 
 
+def _systemctl_ok(*args: str) -> bool:
+    """Run `systemctl --user <args>` quietly; True only if it exits 0."""
+    try:
+        r = subprocess.run(
+            ["systemctl", "--user", *args],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=2.0,
+        )
+        return r.returncode == 0
+    except Exception:
+        return False
+
+
 def systemd_available() -> bool:
     """Return True on Linux when systemd --user is reachable."""
     if not IS_LINUX or not shutil.which("systemctl"):
         return False
-    try:
-        r = subprocess.run(
-            ["systemctl", "--user", "show-environment"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=2.0,
-        )
-        return r.returncode == 0
-    except Exception:
-        return False
+    return _systemctl_ok("show-environment")
 
 
 def has_agentdock_systemd() -> bool:
     """Return True if agentdock-server.service is installed under systemd --user."""
-    if not systemd_available():
-        return False
-    try:
-        r = subprocess.run(
-            ["systemctl", "--user", "cat", "agentdock-server.service"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=2.0,
-        )
-        return r.returncode == 0
-    except Exception:
-        return False
+    return systemd_available() and _systemctl_ok("cat", "agentdock-server.service")
 
 
 def find_chromium_app_browser() -> Optional[str]:
@@ -298,11 +295,7 @@ def _default_launch_cmd(extra_args: str = "") -> str:
     return f'"{sys.executable}" -m agentdock_desktop{suffix}'
 
 
-def install_windows_shortcuts(
-    target_exe: Optional[str] = None,
-    create_desktop: bool = True,
-    create_start_menu: bool = True,
-) -> tuple[bool, str, list[str]]:
+def install_windows_shortcuts(target_exe: Optional[str] = None) -> tuple[bool, str, list[str]]:
     """Create Desktop and Start Menu .lnk shortcuts on Windows via WScript.Shell."""
     if not IS_WINDOWS:
         return False, "Windows shortcuts are only supported on Windows", []
@@ -324,37 +317,32 @@ def install_windows_shortcuts(
 
     created: list[str] = []
     targets: list[pathlib.Path] = []
-    if create_desktop:
-        desktop_dir = pathlib.Path(os.environ.get("USERPROFILE", str(pathlib.Path.home()))) / "Desktop"
-        if desktop_dir.is_dir():
-            targets.append(desktop_dir / "AgentDock.lnk")
-    if create_start_menu:
-        appdata = os.environ.get("APPDATA", "")
-        if appdata:
-            sm_dir = pathlib.Path(appdata) / "Microsoft" / "Windows" / "Start Menu" / "Programs"
-            sm_dir.mkdir(parents=True, exist_ok=True)
-            targets.append(sm_dir / "AgentDock.lnk")
+    desktop_dir = pathlib.Path(os.environ.get("USERPROFILE", str(pathlib.Path.home()))) / "Desktop"
+    if desktop_dir.is_dir():
+        targets.append(desktop_dir / "AgentDock.lnk")
+    appdata = os.environ.get("APPDATA", "")
+    if appdata:
+        sm_dir = pathlib.Path(appdata) / "Microsoft" / "Windows" / "Start Menu" / "Programs"
+        sm_dir.mkdir(parents=True, exist_ok=True)
+        targets.append(sm_dir / "AgentDock.lnk")
 
     if not targets:
         return False, "未找到桌面或开始菜单目录", []
 
-    def _ps_esc(val: str) -> str:
-        return val.replace("'", "''")
-
     ps_lines = ["$ws = New-Object -ComObject WScript.Shell"]
     for lnk in targets:
         ps_lines.extend([
-            f"$s = $ws.CreateShortcut('{_ps_esc(str(lnk))}')",
-            f"$s.TargetPath = '{_ps_esc(target_path)}'",
-            f"$s.Arguments = '{_ps_esc(args)}'",
-            f"$s.WorkingDirectory = '{_ps_esc(work_dir)}'",
-            f"$s.IconLocation = '{_ps_esc(icon_loc)}'",
+            f"$s = $ws.CreateShortcut({ps_quote(str(lnk))})",
+            f"$s.TargetPath = {ps_quote(target_path)}",
+            f"$s.Arguments = {ps_quote(args)}",
+            f"$s.WorkingDirectory = {ps_quote(work_dir)}",
+            f"$s.IconLocation = {ps_quote(icon_loc)}",
             "$s.Description = 'AgentDock MCP Control Center'",
             "$s.Save()",
         ])
         created.append(str(lnk))
 
-    pwsh = shutil.which("pwsh") or shutil.which("powershell.exe") or "powershell.exe"
+    pwsh = find_powershell()
     try:
         r = subprocess.run(
             [pwsh, "-NoProfile", "-Command", "; ".join(ps_lines)],
@@ -370,14 +358,7 @@ def install_windows_shortcuts(
         return False, f"创建快捷方式失败: {exc}", []
 
 
-def has_windows_desktop_shortcut() -> bool:
-    if not IS_WINDOWS:
-        return False
-    desktop_dir = pathlib.Path(os.environ.get("USERPROFILE", str(pathlib.Path.home()))) / "Desktop"
-    return (desktop_dir / "AgentDock.lnk").is_file()
-
-
-def set_autostart(enabled: bool, exec_command: Optional[str] = None) -> tuple[bool, str]:
+def set_autostart(enabled: bool) -> tuple[bool, str]:
     """Enable or disable desktop login autostart across Windows and Linux."""
     if IS_WINDOWS:
         try:
@@ -386,7 +367,7 @@ def set_autostart(enabled: bool, exec_command: Optional[str] = None) -> tuple[bo
             key_path = r"Software\Microsoft\Windows\CurrentVersion\Run"
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path, 0, winreg.KEY_SET_VALUE) as key:
                 if enabled:
-                    cmd = exec_command or _default_launch_cmd("--no-open")
+                    cmd = _default_launch_cmd("--no-open")
                     winreg.SetValueEx(key, "AgentDockDesktop", 0, winreg.REG_SZ, cmd)
                 else:
                     try:
@@ -406,7 +387,7 @@ def set_autostart(enabled: bool, exec_command: Optional[str] = None) -> tuple[bo
         return True, "removed autostart desktop entry"
 
     p.parent.mkdir(parents=True, exist_ok=True)
-    cmd = exec_command or _default_launch_cmd("--no-open")
+    cmd = _default_launch_cmd("--no-open")
     content = (
         "[Desktop Entry]\n"
         "Type=Application\n"

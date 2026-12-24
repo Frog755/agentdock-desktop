@@ -22,6 +22,7 @@ from starlette.routing import Route
 from .config import (
     AgentDockConfig,
     config_file_path,
+    coerce_choice,
     evaluate_secret,
     generate_secret,
     legacy_env_path,
@@ -141,6 +142,22 @@ async def _read_json_dict(request: Request, allow_empty: bool = False) -> tuple[
     return data, None
 
 
+def _int_in(raw: Any, lo: int, hi: int, label: str) -> int:
+    """Parse *raw* as an int in [lo, hi]; raise ValueError with the user-facing message otherwise.
+
+    *label* includes its own trailing space when needed ("max_chars " vs "端口").
+    """
+    if isinstance(raw, bool):
+        raise ValueError(f"{label}必须是整数")
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        raise ValueError(f"{label}必须是整数") from None
+    if not (lo <= value <= hi):
+        raise ValueError(f"{label}必须在 {lo}~{hi} 之间")
+    return value
+
+
 def _apply_config_patch(cfg: AgentDockConfig, body: dict[str, Any]) -> tuple[Optional[AgentDockConfig], Optional[str]]:
     secret = str(body.get("secret", cfg.secret)).strip()
     if secret:
@@ -163,50 +180,16 @@ def _apply_config_patch(cfg: AgentDockConfig, body: dict[str, Any]) -> tuple[Opt
         roots = [workspace]
 
     try:
-        port_raw = body.get("port", cfg.port)
-        if isinstance(port_raw, bool):
-            return None, "端口必须是整数"
-        port = int(port_raw)
-    except (TypeError, ValueError):
-        return None, "端口必须是整数"
-    if not (1024 <= port <= 65535):
-        return None, "端口必须在 1024~65535 之间"
+        port = _int_in(body.get("port", cfg.port), 1024, 65535, "端口")
+        max_chars = _int_in(body.get("max_chars", cfg.max_chars), 1000, 200000, "max_chars ")
+        ctrl_port = _int_in(body.get("ctrl_port", cfg.ctrl_port), 1024, 65535, "ctrl_port ")
+    except ValueError as exc:
+        return None, str(exc)
 
-    guard_mode = str(body.get("guard_mode", cfg.guard_mode)).strip().lower()
-    if guard_mode not in ("strict", "compat"):
-        guard_mode = "strict"
-
-    tunnel_mode = str(body.get("tunnel_mode", cfg.tunnel_mode)).strip()
-    if tunnel_mode not in ("named_token", "named_config", "quick", "off"):
-        tunnel_mode = "quick"
-
-    tunnel_protocol = str(body.get("tunnel_protocol", cfg.tunnel_protocol)).strip()
-    if tunnel_protocol not in ("auto", "http2", "quic"):
-        tunnel_protocol = "auto"
-
-    secret_mode = str(body.get("secret_mode", cfg.secret_mode)).strip()
-    if secret_mode not in ("random", "custom"):
-        secret_mode = "random"
-
-    try:
-        max_chars_raw = body.get("max_chars", cfg.max_chars)
-        if isinstance(max_chars_raw, bool):
-            return None, "max_chars 必须是整数"
-        max_chars = int(max_chars_raw)
-    except (TypeError, ValueError):
-        return None, "max_chars 必须是整数"
-    if not (1000 <= max_chars <= 200000):
-        return None, "max_chars 必须在 1000~200000 之间"
-
-    try:
-        ctrl_port_raw = body.get("ctrl_port", cfg.ctrl_port)
-        if isinstance(ctrl_port_raw, bool):
-            return None, "ctrl_port 必须是整数"
-        ctrl_port = int(ctrl_port_raw)
-    except (TypeError, ValueError):
-        return None, "ctrl_port 必须是整数"
-    if not (1024 <= ctrl_port <= 65535):
-        return None, "ctrl_port 必须在 1024~65535 之间"
+    guard_mode = coerce_choice("guard_mode", body.get("guard_mode", cfg.guard_mode))
+    tunnel_mode = coerce_choice("tunnel_mode", body.get("tunnel_mode", cfg.tunnel_mode))
+    tunnel_protocol = coerce_choice("tunnel_protocol", body.get("tunnel_protocol", cfg.tunnel_protocol))
+    secret_mode = coerce_choice("secret_mode", body.get("secret_mode", cfg.secret_mode))
 
     updated = AgentDockConfig(
         schema_version=cfg.schema_version,
@@ -484,7 +467,7 @@ def create_control_app(
             if IS_LINUX:
                 from .app import install_linux_desktop_entry
 
-                p = install_linux_desktop_entry(create_desktop=True)
+                p = install_linux_desktop_entry()
                 return True, f"已创建桌面与应用菜单图标: {p}"
             return False, "当前操作系统暂不支持自动创建桌面快捷方式"
 

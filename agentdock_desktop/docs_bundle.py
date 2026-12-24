@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import pathlib
-from typing import Dict
 
 from . import __version__
 from .platform_compat import get_config_dir, get_data_dir
@@ -15,11 +14,7 @@ _DOC_FILES = (
 )
 
 
-def _source_docs_dir() -> pathlib.Path:
-    return pathlib.Path(__file__).resolve().parent / "docs"
-
-
-def installed_docs_paths() -> Dict[str, pathlib.Path]:
+def installed_docs_paths() -> dict[str, pathlib.Path]:
     """Return expected installed paths for bundled docs in user data & config dirs."""
     docs_dir = get_data_dir() / "docs"
     cfg_dir = get_config_dir()
@@ -32,11 +27,11 @@ def installed_docs_paths() -> Dict[str, pathlib.Path]:
     }
 
 
-def ensure_installed_docs(force: bool = False) -> Dict[str, pathlib.Path]:
+def ensure_installed_docs(force: bool = False) -> dict[str, pathlib.Path]:
     """Copy/refresh bundled Markdown guides into ~/.local/share/agentdock/docs & config dir."""
     paths = installed_docs_paths()
     docs_dir = paths["docs_dir"]
-    src_dir = _source_docs_dir()
+    src_dir = pathlib.Path(__file__).resolve().parent / "docs"
     marker = docs_dir / ".docs_version"
 
     already_current = (

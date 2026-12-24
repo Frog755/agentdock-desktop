@@ -9,7 +9,7 @@ import secrets
 import shutil
 import string
 import sys
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from typing import Any, Optional
 
 from .platform_compat import (
@@ -30,43 +30,34 @@ def generate_secret(length: int = 28) -> str:
     return "".join(secrets.choice(_SECRET_ALPHABET) for _ in range(n))
 
 
+def _invalid_secret(length: int, error: str, strength: str = "invalid", warnings: tuple[str, ...] = ()) -> dict[str, Any]:
+    return {
+        "valid": False,
+        "length": length,
+        "strength": strength,
+        "error": error,
+        "warnings": list(warnings),
+    }
+
+
 def evaluate_secret(secret: str) -> dict[str, Any]:
     """Validate and rate a secret token while allowing user choice of fixed vs random."""
     s = (secret or "").strip()
-    warnings: list[str] = []
     if not s:
-        return {
-            "valid": False,
-            "length": 0,
-            "strength": "invalid",
-            "error": "Secret 不能为空",
-            "warnings": [],
-        }
+        return _invalid_secret(0, "Secret 不能为空")
     if s == _DEFAULT_PLACEHOLDER:
-        return {
-            "valid": False,
-            "length": len(s),
-            "strength": "invalid",
-            "error": "不能使用默认占位符 Secret",
-            "warnings": [],
-        }
+        return _invalid_secret(len(s), "不能使用默认占位符 Secret")
     if any(ch.isspace() or ch in "/?#&=%\\" for ch in s):
-        return {
-            "valid": False,
-            "length": len(s),
-            "strength": "invalid",
-            "error": "Secret 不能包含空格或 URL 保留字符（/ ? # & = % \\）",
-            "warnings": [],
-        }
+        return _invalid_secret(len(s), "Secret 不能包含空格或 URL 保留字符（/ ? # & = % \\）")
     if len(s) < 6:
-        return {
-            "valid": False,
-            "length": len(s),
-            "strength": "weak",
-            "error": "Secret 过短，至少需要 6 个字符",
-            "warnings": ["建议至少 12~24 位随机字符，避免公网 URL 路径被枚举"],
-        }
+        return _invalid_secret(
+            len(s),
+            "Secret 过短，至少需要 6 个字符",
+            strength="weak",
+            warnings=("建议至少 12~24 位随机字符，避免公网 URL 路径被枚举",),
+        )
 
+    warnings: list[str] = []
     classes = sum([
         any(c.islower() for c in s),
         any(c.isupper() for c in s),
@@ -140,16 +131,6 @@ class AgentDockConfig:
         sec = self.secret or "<SECRET>"
         return f"http://127.0.0.1:{self.port}/{sec}/mcp"
 
-    def mcp_public_url(self) -> str:
-        if not self.public_domain:
-            return ""
-        domain = self.public_domain.strip()
-        if not domain.startswith(("http://", "https://")):
-            domain = f"https://{domain}"
-        domain = domain.rstrip("/")
-        sec = self.secret or "<SECRET>"
-        return f"{domain}/{sec}/mcp"
-
     def to_public_dict(self, include_secrets: bool = False) -> dict[str, Any]:
         """Return dict safe for UI rendering (masks secret/tunnel_token unless requested)."""
         d = asdict(self)
@@ -166,6 +147,32 @@ class AgentDockConfig:
             d["secret"] = ""
             d["tunnel_token"] = ""
         return d
+
+
+# Allowed values of enum-like string fields; anything else falls back to the field default.
+ENUM_CHOICES: dict[str, tuple[str, ...]] = {
+    "secret_mode": ("random", "custom"),
+    "guard_mode": ("strict", "compat"),
+    "tunnel_mode": ("named_token", "named_config", "quick", "off"),
+    "tunnel_protocol": ("auto", "http2", "quic"),
+    "runtime_backend": ("auto", "systemd", "managed"),
+}
+# Inclusive (min, max) for integer fields loaded from config.json.
+_INT_RANGES: dict[str, tuple[int, int]] = {
+    "schema_version": (1, 10),
+    "port": (1024, 65535),
+    "ctrl_port": (1024, 65535),
+    "max_chars": (1000, 200000),
+}
+_FIELD_DEFAULTS: dict[str, Any] = {f.name: f.default for f in fields(AgentDockConfig)}
+
+
+def coerce_choice(name: str, value: Any) -> str:
+    """Return str(value) stripped (and lower-cased for guard_mode) if allowed for *name*, else the field default."""
+    choice = str(value).strip()
+    if name == "guard_mode":
+        choice = choice.lower()
+    return choice if choice in ENUM_CHOICES[name] else _FIELD_DEFAULTS[name]
 
 
 def config_file_path() -> pathlib.Path:
@@ -191,10 +198,6 @@ def _parse_kv_env(path: pathlib.Path) -> dict[str, str]:
         v = v.strip().strip('"').strip("'")
         data[k] = v
     return data
-
-
-def _truthy(val: str) -> bool:
-    return val.strip().lower() in ("1", "true", "on", "yes")
 
 
 def detect_cloudflared_yml(target_port: int = 8322, cf_yml: Optional[pathlib.Path] = None) -> tuple[str, str]:
@@ -237,9 +240,6 @@ def import_legacy_env(env_path: Optional[pathlib.Path] = None) -> Optional[Agent
 
     raw_roots = kv.get("AGENTDOCK_ROOTS", "")
     roots = [r.strip() for r in raw_roots.split(os.pathsep) if r.strip()]
-    workspace = kv.get("AGENTDOCK_WORKSPACE") or str(get_default_workspace())
-    if not roots:
-        roots = [workspace]
 
     port = int(kv.get("AGENTDOCK_PORT", "8322"))
     secret = kv["AGENTDOCK_SECRET"]
@@ -260,16 +260,17 @@ def import_legacy_env(env_path: Optional[pathlib.Path] = None) -> Optional[Agent
     elif tunnel_name or domain:
         tunnel_mode = "named_config"
 
+    # Empty workspace / roots are filled in by AgentDockConfig.__post_init__.
     return AgentDockConfig(
         onboarding_completed=True,
         secret_mode="custom" if len(secret) < 20 else "random",
         secret=secret,
         port=port,
-        workspace=workspace,
+        workspace=kv.get("AGENTDOCK_WORKSPACE", ""),
         roots=roots,
         guard_mode=kv.get("AGENTDOCK_GUARD_MODE", "strict").lower() or "strict",
-        no_confirm=_truthy(kv.get("AGENTDOCK_NO_CONFIRM", "0")),
-        stateless_http=_truthy(kv.get("AGENTDOCK_STATELESS", "1")),
+        no_confirm=_coerce_bool(kv.get("AGENTDOCK_NO_CONFIRM", "0"), False),
+        stateless_http=_coerce_bool(kv.get("AGENTDOCK_STATELESS", "1"), False),
         max_chars=int(kv.get("AGENTDOCK_MAX_CHARS", "16000")),
         sandbox="" if kv.get("AGENTDOCK_SANDBOX", "") in ("", "off", "0") else "bwrap",
         tunnel_mode=tunnel_mode,
@@ -308,70 +309,34 @@ def _coerce_int(val: Any, default: int, lo: int, hi: int) -> int:
     return n if lo <= n <= hi else default
 
 
+def _sanitize_roots(raw: Any) -> list[str]:
+    if isinstance(raw, list):
+        return [str(r).strip() for r in raw if isinstance(r, (str, pathlib.Path)) and str(r).strip()]
+    if isinstance(raw, str):
+        return [r.strip() for r in raw.replace("\n", os.pathsep).split(os.pathsep) if r.strip()]
+    return []
+
+
 def _sanitize_config_dict(raw: dict[str, Any]) -> AgentDockConfig:
-    """Coerce and sanitize loaded config.json values into a valid AgentDockConfig."""
-    workspace_raw = raw.get("workspace", "")
-    workspace = str(workspace_raw).strip() if isinstance(workspace_raw, str) else ""
-    if not workspace:
-        workspace = str(get_default_workspace())
+    """Coerce and sanitize loaded config.json values into a valid AgentDockConfig.
 
-    roots_raw = raw.get("roots")
-    if isinstance(roots_raw, list):
-        roots = [str(r).strip() for r in roots_raw if isinstance(r, (str, pathlib.Path)) and str(r).strip()]
-    elif isinstance(roots_raw, str):
-        roots = [r.strip() for r in roots_raw.replace("\n", os.pathsep).split(os.pathsep) if r.strip()]
-    else:
-        roots = [workspace]
-    if not roots:
-        roots = [workspace]
-
-    guard_mode = str(raw.get("guard_mode", "strict") or "strict").strip().lower()
-    if guard_mode not in ("strict", "compat"):
-        guard_mode = "strict"
-
-    tunnel_mode = str(raw.get("tunnel_mode", "quick") or "quick").strip()
-    if tunnel_mode not in ("named_token", "named_config", "quick", "off"):
-        tunnel_mode = "quick"
-
-    tunnel_protocol = str(raw.get("tunnel_protocol", "auto") or "auto").strip()
-    if tunnel_protocol not in ("auto", "http2", "quic"):
-        tunnel_protocol = "auto"
-
-    secret_mode = str(raw.get("secret_mode", "random") or "random").strip()
-    if secret_mode not in ("random", "custom"):
-        secret_mode = "random"
-
-    runtime_backend = str(raw.get("runtime_backend", "auto") or "auto").strip()
-    if runtime_backend not in ("auto", "systemd", "managed"):
-        runtime_backend = "auto"
-
-    return AgentDockConfig(
-        schema_version=_coerce_int(raw.get("schema_version"), 1, 1, 10),
-        onboarding_completed=_coerce_bool(raw.get("onboarding_completed"), False),
-        secret_mode=secret_mode,
-        secret=str(raw.get("secret", "") or "").strip() if isinstance(raw.get("secret", ""), str) else "",
-        port=_coerce_int(raw.get("port"), 8322, 1024, 65535),
-        ctrl_port=_coerce_int(raw.get("ctrl_port"), 18322, 1024, 65535),
-        workspace=workspace,
-        roots=roots,
-        guard_mode=guard_mode,
-        no_confirm=_coerce_bool(raw.get("no_confirm"), False),
-        stateless_http=_coerce_bool(raw.get("stateless_http"), True),
-        max_chars=_coerce_int(raw.get("max_chars"), 16000, 1000, 200000),
-        sandbox=str(raw.get("sandbox", "") or "").strip() if isinstance(raw.get("sandbox", ""), str) else "",
-        tunnel_mode=tunnel_mode,
-        tunnel_token=str(raw.get("tunnel_token", "") or "").strip() if isinstance(raw.get("tunnel_token", ""), str) else "",
-        tunnel_name=str(raw.get("tunnel_name", "") or "").strip() if isinstance(raw.get("tunnel_name", ""), str) else "",
-        public_domain=str(raw.get("public_domain", "") or "").strip() if isinstance(raw.get("public_domain", ""), str) else "",
-        tunnel_protocol=tunnel_protocol,
-        clash_enabled=_coerce_bool(raw.get("clash_enabled"), False),
-        clash_api=(str(raw.get("clash_api", "") or "").strip() if isinstance(raw.get("clash_api", ""), str) else "") or "http://127.0.0.1:9097",
-        clash_group=str(raw.get("clash_group", "") or "").strip() if isinstance(raw.get("clash_group", ""), str) else "",
-        runtime_backend=runtime_backend,
-        autostart=_coerce_bool(raw.get("autostart"), False),
-        update_prerelease=_coerce_bool(raw.get("update_prerelease"), True),
-        github_mirror=str(raw.get("github_mirror", "") or "").strip() if isinstance(raw.get("github_mirror", ""), str) else "",
-    )
+    Empty workspace / roots are filled in by AgentDockConfig.__post_init__.
+    """
+    values: dict[str, Any] = {}
+    for f in fields(AgentDockConfig):
+        val = raw.get(f.name)
+        if f.name == "roots":
+            values[f.name] = _sanitize_roots(val)
+        elif f.name in ENUM_CHOICES:
+            values[f.name] = coerce_choice(f.name, val or f.default)
+        elif f.name in _INT_RANGES:
+            lo, hi = _INT_RANGES[f.name]
+            values[f.name] = _coerce_int(val, f.default, lo, hi)
+        elif isinstance(f.default, bool):
+            values[f.name] = _coerce_bool(val, f.default)
+        else:
+            values[f.name] = (val.strip() if isinstance(val, str) else "") or f.default
+    return AgentDockConfig(**values)
 
 
 def load_config() -> AgentDockConfig:
@@ -415,11 +380,9 @@ def save_config(cfg: AgentDockConfig) -> pathlib.Path:
     return p
 
 
-def build_server_env(cfg: AgentDockConfig) -> dict[str, str]:
-    """Construct clean OS-native AGENTDOCK_* environment variables for server.py."""
-    env = os.environ.copy()
-    data_dir = get_data_dir()
-    env.update({
+def agentdock_env_vars(cfg: AgentDockConfig, *, include_sandbox: bool) -> dict[str, str]:
+    """Return the AGENTDOCK_* settings shared by the server process env and the legacy env file."""
+    env = {
         "AGENTDOCK_SECRET": cfg.secret,
         "AGENTDOCK_PORT": str(cfg.port),
         "AGENTDOCK_WORKSPACE": cfg.workspace,
@@ -428,8 +391,19 @@ def build_server_env(cfg: AgentDockConfig) -> dict[str, str]:
         "AGENTDOCK_NO_CONFIRM": "1" if cfg.no_confirm else "0",
         "AGENTDOCK_STATELESS": "1" if cfg.stateless_http else "0",
         "AGENTDOCK_MAX_CHARS": str(cfg.max_chars),
-        "AGENTDOCK_SANDBOX": cfg.sandbox or "",
-        "AGENTDOCK_DOMAIN": cfg.public_domain or "",
+    }
+    if include_sandbox:
+        env["AGENTDOCK_SANDBOX"] = cfg.sandbox or ""
+    env["AGENTDOCK_DOMAIN"] = cfg.public_domain or ""
+    return env
+
+
+def build_server_env(cfg: AgentDockConfig) -> dict[str, str]:
+    """Construct clean OS-native AGENTDOCK_* environment variables for server.py."""
+    env = os.environ.copy()
+    data_dir = get_data_dir()
+    env.update(agentdock_env_vars(cfg, include_sandbox=True))
+    env.update({
         "AGENTDOCK_LOG_DIR": str(data_dir / "logs"),
         "AGENTDOCK_BACKUP_DIR": str(data_dir / "backups"),
         "AGENTDOCK_MEMORY_DIR": str(data_dir / "memory"),
@@ -441,9 +415,7 @@ def build_server_env(cfg: AgentDockConfig) -> dict[str, str]:
 
 
 def resolve_runtime_backend(cfg: AgentDockConfig) -> str:
-    """Resolve 'auto' backend to 'systemd' (if installed on Linux) or 'managed'."""
-    if cfg.runtime_backend in ("systemd", "managed"):
-        if cfg.runtime_backend == "systemd" and not has_agentdock_systemd():
-            return "managed"
-        return cfg.runtime_backend
+    """Resolve to 'managed', or to 'systemd' when not 'managed' and agentdock-server.service is installed."""
+    if cfg.runtime_backend == "managed":
+        return "managed"
     return "systemd" if has_agentdock_systemd() else "managed"

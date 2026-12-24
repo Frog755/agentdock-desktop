@@ -22,6 +22,12 @@ _STATE_COLORS = {
     "setup": "#38bdf8",
 }
 _BROWSER_NAMES = ("chrome", "google-chrome", "chromium", "msedge", "firefox", "brave", "vivaldi", "opera")
+# (menu label, on_action name) for the restart entries shared by the Qt and pystray menus.
+_RESTART_ACTIONS = (
+    ("一键重启隧道", "restart-tunnel"),
+    ("重启 MCP Server", "restart-server"),
+    ("全部重启", "restart"),
+)
 
 
 def _has_running_browser() -> bool:
@@ -192,12 +198,6 @@ def select_tray_backend(probe_qt: bool = False) -> tuple[str, str]:
         return "none", qt_reason or "no tray backend available"
 
 
-def detect_tray_backend(probe_qt: bool = False) -> str:
-    """Return available tray backend: 'qt' | 'pystray' | 'none'."""
-    backend, _ = select_tray_backend(probe_qt=probe_qt)
-    return backend
-
-
 class TrayController:
     """Cross-platform tray controller communicating with local AgentDockSupervisor."""
 
@@ -227,8 +227,14 @@ class TrayController:
                 pass
         send_desktop_notification(title, message, self._tray)
 
+    def _action_slot(self, action: str) -> Callable[..., None]:
+        """Menu callback running on_action(action) on a daemon thread; ignores any Qt/pystray callback args."""
+        def _slot(*_args: Any) -> None:
+            threading.Thread(target=self.on_action, args=(action,), daemon=True).start()
+        return _slot
+
     def run_blocking(self, backend: Optional[str] = None) -> int:
-        chosen = backend or detect_tray_backend(probe_qt=True)
+        chosen = backend or select_tray_backend(probe_qt=True)[0]
         if chosen == "qt":
             return self._run_qt()
         if chosen == "pystray":
@@ -305,14 +311,8 @@ class TrayController:
         act_copy_pub.triggered.connect(_copy_pub)
 
         menu.addSeparator()
-        act_tun = menu.addAction("一键重启隧道")
-        act_tun.triggered.connect(lambda: threading.Thread(target=self.on_action, args=("restart-tunnel",), daemon=True).start())
-
-        act_srv = menu.addAction("重启 MCP Server")
-        act_srv.triggered.connect(lambda: threading.Thread(target=self.on_action, args=("restart-server",), daemon=True).start())
-
-        act_all = menu.addAction("全部重启")
-        act_all.triggered.connect(lambda: threading.Thread(target=self.on_action, args=("restart",), daemon=True).start())
+        for label, action in _RESTART_ACTIONS:
+            menu.addAction(label).triggered.connect(self._action_slot(action))
 
         menu.addSeparator()
         act_quit = menu.addAction("退出托盘")
@@ -385,9 +385,7 @@ class TrayController:
 
         menu = pystray.Menu(
             pystray.MenuItem("打开控制台面板", lambda *_: open_dashboard_window(self.dashboard_url), default=True),
-            pystray.MenuItem("一键重启隧道", lambda *_: threading.Thread(target=self.on_action, args=("restart-tunnel",), daemon=True).start()),
-            pystray.MenuItem("重启 MCP Server", lambda *_: threading.Thread(target=self.on_action, args=("restart-server",), daemon=True).start()),
-            pystray.MenuItem("全部重启", lambda *_: threading.Thread(target=self.on_action, args=("restart",), daemon=True).start()),
+            *(pystray.MenuItem(label, self._action_slot(action)) for label, action in _RESTART_ACTIONS),
             pystray.MenuItem("退出托盘", _quit),
         )
         icon = pystray.Icon("AgentDock", _pil_icon("setup"), "AgentDock", menu)

@@ -20,13 +20,13 @@ if str(ROOT) not in sys.path:
 from agentdock_desktop.app import _probe_existing_control_plane, install_linux_desktop_entry
 from agentdock_desktop.config import AgentDockConfig
 from agentdock_desktop.supervisor import AgentDockSupervisor, _find_free_port
-from agentdock_desktop.tray import detect_tray_backend, select_tray_backend
+from agentdock_desktop.tray import select_tray_backend
 from agentdock_desktop.web_api import create_control_app
 
 
 class Stage4DesktopTests(unittest.TestCase):
-    def test_detect_tray_backend_returns_known_type(self):
-        b = detect_tray_backend()
+    def test_select_tray_backend_returns_known_type(self):
+        b, _ = select_tray_backend()
         self.assertIn(b, ("qt", "pystray", "none"))
 
     def test_select_tray_backend_falls_back_when_qt_probe_aborts(self):

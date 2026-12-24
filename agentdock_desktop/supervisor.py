@@ -23,6 +23,7 @@ from typing import Any, Callable, Optional
 
 from .config import (
     AgentDockConfig,
+    agentdock_env_vars,
     build_server_env,
     mask_secret,
     resolve_runtime_backend,
@@ -291,17 +292,7 @@ def sync_legacy_env(cfg: AgentDockConfig) -> Optional[pathlib.Path]:
     env_file = get_config_dir() / "env"
     if not env_file.is_file():
         return None
-    updates = {
-        "AGENTDOCK_SECRET": cfg.secret,
-        "AGENTDOCK_PORT": str(cfg.port),
-        "AGENTDOCK_WORKSPACE": cfg.workspace,
-        "AGENTDOCK_ROOTS": os.pathsep.join(cfg.roots),
-        "AGENTDOCK_GUARD_MODE": cfg.guard_mode,
-        "AGENTDOCK_NO_CONFIRM": "1" if cfg.no_confirm else "0",
-        "AGENTDOCK_STATELESS": "1" if cfg.stateless_http else "0",
-        "AGENTDOCK_MAX_CHARS": str(cfg.max_chars),
-        "AGENTDOCK_DOMAIN": cfg.public_domain or "",
-    }
+    updates = agentdock_env_vars(cfg, include_sandbox=False)
     lines = env_file.read_text(encoding="utf-8", errors="replace").splitlines()
     seen: set[str] = set()
     out: list[str] = []

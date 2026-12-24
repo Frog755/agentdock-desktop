@@ -6,7 +6,6 @@ import argparse
 import dataclasses
 import json
 import os
-import pathlib
 import sys
 import urllib.error
 import urllib.request
@@ -28,20 +27,13 @@ from .web_api import _apply_config_patch
 
 CLI_SUBCOMMANDS = ("config", "status", "service", "docs")
 
-_BOOL_FIELDS = frozenset({
-    "onboarding_completed",
-    "no_confirm",
-    "stateless_http",
-    "clash_enabled",
-    "autostart",
-    "update_prerelease",
-})
-_INT_FIELDS = frozenset({"port", "ctrl_port", "max_chars"})
 _READONLY_FIELDS = frozenset({"schema_version"})
 _SECRET_FIELDS = frozenset({"secret", "tunnel_token"})
-_VALID_FIELDS = frozenset(
-    f.name for f in dataclasses.fields(AgentDockConfig) if f.name not in _READONLY_FIELDS
-)
+_EDITABLE_FIELDS = [f for f in dataclasses.fields(AgentDockConfig) if f.name not in _READONLY_FIELDS]
+_VALID_FIELDS = frozenset(f.name for f in _EDITABLE_FIELDS)
+# Typed by default value: f.type is only a string here (config.py uses `from __future__ import annotations`).
+_BOOL_FIELDS = frozenset(f.name for f in _EDITABLE_FIELDS if type(f.default) is bool)
+_INT_FIELDS = frozenset(f.name for f in _EDITABLE_FIELDS if type(f.default) is int)
 
 
 def _control_plane_request(
@@ -262,7 +254,7 @@ def _cmd_service(args: argparse.Namespace) -> int:
 
 
 def _cmd_docs(args: argparse.Namespace) -> int:
-    paths = ensure_installed_docs(force=bool(args.sync)) if args.sync else installed_docs_paths()
+    paths = installed_docs_paths()
     if args.sync or not paths["agent_guide"].is_file():
         paths = ensure_installed_docs(force=True)
     if args.print:

@@ -24,9 +24,7 @@ from .platform_compat import (
     _own_appimage_path,
     get_data_dir,
     install_windows_shortcuts,
-    is_autostart_enabled,
     repo_root,
-    set_autostart,
 )
 from .supervisor import AgentDockSupervisor, _find_free_port, is_port_in_use
 from .tray import (
@@ -38,16 +36,6 @@ from .tray import (
 )
 from .updater import UpdateManager
 from .web_api import create_control_app
-
-
-_SVG_ICON = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
-  <rect x="8" y="8" width="240" height="240" rx="66" fill="#191c24"/>
-  <rect x="54" y="54" width="68" height="68" rx="17" fill="#ffffff"/>
-  <rect x="134" y="54" width="68" height="68" rx="17" fill="#7598ff"/>
-  <rect x="54" y="134" width="68" height="68" rx="17" fill="#ffffff"/>
-  <rect x="134" y="134" width="68" height="68" rx="17" fill="#ffffff"/>
-</svg>
-"""
 
 
 def _linux_desktop_dir(home: pathlib.Path) -> pathlib.Path | None:
@@ -72,10 +60,7 @@ def _linux_desktop_dir(home: pathlib.Path) -> pathlib.Path | None:
     return None
 
 
-def install_linux_desktop_entry(
-    python_exe: str | None = None,
-    create_desktop: bool = True,
-) -> pathlib.Path:
+def install_linux_desktop_entry(python_exe: str | None = None) -> pathlib.Path:
     """Install AgentDock Desktop launcher icon into ~/.local/share/applications/ (and ~/Desktop if present) on Linux."""
     apps_dir = pathlib.Path.home() / ".local" / "share" / "applications"
     icons_dir = pathlib.Path.home() / ".local" / "share" / "icons" / "hicolor" / "scalable" / "apps"
@@ -89,7 +74,8 @@ def install_linux_desktop_entry(
     png_src = assets_dir / "agentdock.png"
 
     icon_path = icons_dir / "agentdock.svg"
-    icon_path.write_text(svg_src.read_text(encoding="utf-8") if svg_src.is_file() else _SVG_ICON, encoding="utf-8")
+    # assets/ ships in the wheel (package-data "assets/*") and the PyInstaller bundle (agentdock.spec datas).
+    icon_path.write_text(svg_src.read_text(encoding="utf-8"), encoding="utf-8")
     if png_src.is_file():
         (png_dir / "agentdock.png").write_bytes(png_src.read_bytes())
 
@@ -123,23 +109,22 @@ def install_linux_desktop_entry(
     desktop_file.write_text(content, encoding="utf-8")
     os.chmod(desktop_file, 0o755)
 
-    if create_desktop:
-        user_desktop = _linux_desktop_dir(pathlib.Path.home())
-        if user_desktop is not None and user_desktop.is_dir():
-            desk_copy = user_desktop / "AgentDock.desktop"
-            desk_copy.write_text(content, encoding="utf-8")
-            os.chmod(desk_copy, 0o755)
-            # Mark trusted on GNOME desktops when updating the real user Desktop
-            if pathlib.Path.home() == pathlib.Path(os.path.expanduser("~")):
-                try:
-                    subprocess.run(
-                        ["gio", "set", str(desk_copy), "metadata::trusted", "true"],
-                        stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL,
-                        timeout=2.0,
-                    )
-                except Exception:
-                    pass
+    user_desktop = _linux_desktop_dir(pathlib.Path.home())
+    if user_desktop is not None and user_desktop.is_dir():
+        desk_copy = user_desktop / "AgentDock.desktop"
+        desk_copy.write_text(content, encoding="utf-8")
+        os.chmod(desk_copy, 0o755)
+        # Mark trusted on GNOME desktops when updating the real user Desktop
+        if pathlib.Path.home() == pathlib.Path(os.path.expanduser("~")):
+            try:
+                subprocess.run(
+                    ["gio", "set", str(desk_copy), "metadata::trusted", "true"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=2.0,
+                )
+            except Exception:
+                pass
 
     if pathlib.Path.home() == pathlib.Path(os.path.expanduser("~")):
         for cmd in (
@@ -161,7 +146,7 @@ def install_desktop_shortcut() -> tuple[bool, str]:
         return ok, msg
     if IS_LINUX:
         try:
-            p = install_linux_desktop_entry(create_desktop=True)
+            p = install_linux_desktop_entry()
             return True, f"已安装应用菜单与桌面快捷方式: {p}"
         except Exception as exc:
             return False, f"创建桌面图标失败: {exc}"
@@ -230,7 +215,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--install-desktop", action="store_true", help="Register desktop application menu entry (Linux)")
     parser.add_argument("--run-mcp-server", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--probe-qt-tray", action="store_true", help=argparse.SUPPRESS)
-    parser.add_argument("--relaunch-with-system-qt", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args(raw_argv)
 
     if args.probe_qt_tray:
