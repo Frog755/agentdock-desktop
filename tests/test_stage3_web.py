@@ -94,11 +94,11 @@ class Stage3WebApiTests(unittest.TestCase):
                 app = create_control_app(sup)
                 client = TestClient(app)
 
-                # UI HTML loads with upgraded gateway animation & diagnostic hooks
+                # UI HTML loads with Harbor Precision layout & control hooks
                 html_res = client.get("/")
                 self.assertEqual(html_res.status_code, 200)
                 self.assertIn("AgentDock Control Center", html_res.text)
-                for marker in ('id="gwStage"', 'id="gwTool"', 'id="gwAlert"', 'openHistorySheet', 'openDiagSheet'):
+                for marker in ('id="appShell"', 'id="view-overview"', 'data-action="open-history"', 'data-action="open-diag"', '#7598ff', 'name="ad-csrf"'):
                     self.assertIn(marker, html_res.text)
 
                 # Bootstrap sees unconfigured onboarding and tool telemetry lists

@@ -279,8 +279,8 @@ class Stage5UpdaterTests(unittest.TestCase):
 
     def test_ui_web_ai_focus_and_gemini_web_guide(self):
         html = (ROOT / "agentdock_desktop" / "ui" / "index.html").read_text(encoding="utf-8")
-        self.assertIn("版本与一键更新", html)
-        self.assertIn("Gemini 网页版", html)
+        self.assertIn("软件在线更新", html)
+        self.assertIn("Gemini 网页端", html)
         self.assertIn("Connected Apps", html)
         self.assertIn("Add a custom app", html)
         self.assertNotIn("Cursor / Windsurf", html)
