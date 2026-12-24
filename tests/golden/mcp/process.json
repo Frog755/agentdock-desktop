@@ -1,0 +1,180 @@
+{
+  "tool": "process",
+  "cases": [
+    {
+      "case": "list_empty",
+      "args": {
+        "action": "list"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "(暂无后台任务)"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "tail_unknown_pid",
+      "args": {
+        "action": "tail",
+        "pid": "<PID>"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "ERROR [ValueError] PID <PID> 不是本服务登记的任务；先用 process(action=\"list\") 查 PID"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "kill_unknown_pid",
+      "args": {
+        "action": "kill",
+        "pid": "<PID>"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "ERROR [DENIED] PID <PID> 不是 run_background 启动的任务，拒绝结束"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "unknown_action",
+      "args": {
+        "action": "pause"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "ERROR [ValueError] 未知 action: pause（可选 list / tail / wait / kill）"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "wait_finished",
+      "args": {
+        "action": "wait",
+        "pid": "<PID>",
+        "timeout": 10
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "PID <PID> 已 EXITED（退出码 0，运行约 <N>s）",
+            "日志: <TMP>/ws/bg/out.log",
+            "--- 末尾 40 行 ---",
+            "bg-start",
+            "bg-end"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "wait_detached_command",
+      "args": {
+        "action": "wait",
+        "pid": "<PID>",
+        "timeout": 10
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "PID <PID> 已 EXITED（退出码 0，运行约 <N>s）",
+            "日志: <TMP>/data/logs/cmd/cmd-<STAMP>.log",
+            "--- 末尾 40 行 ---",
+            "detached-done"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "tail_running",
+      "args": {
+        "action": "tail",
+        "pid": "<PID>",
+        "lines": 5
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "PID <PID> 仍 RUNNING（已跑 <N>s）",
+            "日志: <TMP>/data/logs/bg/bg-<STAMP>.log",
+            "--- 末尾 5 行 ---",
+            "(日志为空)"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "kill_running",
+      "args": {
+        "action": "kill",
+        "pid": "<PID>"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "OK 已结束进程组 <PID>（退出码 -15，/proc 已清理: True）"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "kill_already_exited",
+      "args": {
+        "action": "kill",
+        "pid": "<PID>"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "PID <PID> 已不在运行（退出码 -15）"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "list_after",
+      "args": {
+        "action": "list"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "PID <PID>  EXITED(0)    启动 <TS>  日志 <TMP>/data/logs/cmd/cmd-<STAMP>.log",
+            "    cmd: sleep 2; echo detached-done",
+            "PID <PID>  EXITED(0)    启动 <TS>  日志 <TMP>/ws/bg/out.log",
+            "    cmd: echo bg-start; sleep 0.3; echo bg-end",
+            "PID <PID>  EXITED(-15)  启动 <TS>  日志 <TMP>/data/logs/bg/bg-<STAMP>.log",
+            "    cmd: sleep 30"
+          ]
+        }
+      ]
+    }
+  ]
+}

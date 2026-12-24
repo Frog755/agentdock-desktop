@@ -1,0 +1,68 @@
+{
+  "tool": "ssh_x5",
+  "cases": [
+    {
+      "case": "empty_command",
+      "args": {
+        "command": ""
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "ERROR [ValueError] command 不能为空"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "no_credentials",
+      "args": {
+        "command": "uname -a"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "ERROR [ValueError] 未配置远程 SSH 密码：设置 AGENTDOCK_SSH_HOST / AGENTDOCK_SSH_PASSWORD，或把密码写进 ~/.config/agentdock/ssh_password（chmod 600）"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "hard_delete_blocked",
+      "args": {
+        "command": "rm -rf /tmp/x",
+        "password": "golden-dummy"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "ERROR [DENIED] X5 远程硬删除命令已拦截: rm"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "timeout_out_of_range",
+      "args": {
+        "command": "uname -a",
+        "timeout": 999,
+        "password": "golden-dummy"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "ERROR [ValueError] timeout 必须在 1-180 秒之间"
+          ]
+        }
+      ]
+    }
+  ]
+}

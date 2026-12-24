@@ -1,0 +1,98 @@
+{
+  "tool": "get_system_info",
+  "cases": [
+    {
+      "case": "fresh_state",
+      "args": {},
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "系统: <HOST>",
+            "CPU: <HOST>",
+            "内存: <HOST>",
+            "磁盘: <HOST>",
+            "工具: <HOST>",
+            "docker  <HOST>",
+            "AgentDock 版本: 3.0.0a3",
+            "用户: <HOST>",
+            "默认工作区: <TMP>/ws",
+            "写白名单 AGENTDOCK_ROOTS: <TMP>/ws",
+            "护栏模式 GUARD_MODE: strict（硬删除全拦，删除走 recycle_delete；丢弃 git 改动走 git_restore）",
+            "沙箱 SANDBOX: 关闭",
+            "防自断连接 NETGUARD: <HOST>",
+            "自动回收站 AUTO_TRASH: 开启·执行时接管 + PATH 垫片（rm/rmdir/unlink 怎么写都进回收站，含 xargs/find -exec/sh -c/python subprocess/make；/bin/rm、sudo、env -i、改写 PATH、busybox rm、git rm 仍拦截；单句 git restore / checkout -- → git_restore）",
+            "命令: run_command 超时 1-1800s（默认 300），最多 4 条并行；长任务用 run_background",
+            "上限: 单命令 200000 字符 / 输出 20MB（超限杀进程组） / read_file 单次 16000 转义字符预算",
+            "占用: <HOST>",
+            "今日调用: <HOST>"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "with_memory_and_trash",
+      "args": {},
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "系统: <HOST>",
+            "CPU: <HOST>",
+            "内存: <HOST>",
+            "磁盘: <HOST>",
+            "工具: <HOST>",
+            "docker  <HOST>",
+            "AgentDock 版本: 3.0.0a3",
+            "用户: <HOST>",
+            "默认工作区: <TMP>/ws",
+            "写白名单 AGENTDOCK_ROOTS: <TMP>/ws",
+            "护栏模式 GUARD_MODE: strict（硬删除全拦，删除走 recycle_delete；丢弃 git 改动走 git_restore）",
+            "沙箱 SANDBOX: 关闭",
+            "防自断连接 NETGUARD: <HOST>",
+            "自动回收站 AUTO_TRASH: 开启·执行时接管 + PATH 垫片（rm/rmdir/unlink 怎么写都进回收站，含 xargs/find -exec/sh -c/python subprocess/make；/bin/rm、sudo、env -i、改写 PATH、busybox rm、git rm 仍拦截；单句 git restore / checkout -- → git_restore）｜回收站现有 2 项（<TMP>/home/.local/share/Trash，按需在桌面清空）",
+            "命令: run_command 超时 1-1800s（默认 300），最多 4 条并行；长任务用 run_background",
+            "上限: 单命令 200000 字符 / 输出 20MB（超限杀进程组） / read_file 单次 16000 转义字符预算",
+            "占用: <HOST>",
+            "今日调用: <HOST>",
+            "共享本机记忆 (1 项，目录 <TMP>/data/memory；按需调用 memory(action=\"get\", ids=\"...\")):",
+            "  - golden_topic (v3): Golden topic",
+            "  待整理收件箱: 1 条"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "final_state",
+      "args": {},
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "系统: <HOST>",
+            "CPU: <HOST>",
+            "内存: <HOST>",
+            "磁盘: <HOST>",
+            "工具: <HOST>",
+            "docker  <HOST>",
+            "AgentDock 版本: 3.0.0a3",
+            "用户: <HOST>",
+            "默认工作区: <TMP>/ws",
+            "写白名单 AGENTDOCK_ROOTS: <TMP>/ws",
+            "护栏模式 GUARD_MODE: strict（硬删除全拦，删除走 recycle_delete；丢弃 git 改动走 git_restore）",
+            "沙箱 SANDBOX: 关闭",
+            "防自断连接 NETGUARD: <HOST>",
+            "自动回收站 AUTO_TRASH: 开启·执行时接管 + PATH 垫片（rm/rmdir/unlink 怎么写都进回收站，含 xargs/find -exec/sh -c/python subprocess/make；/bin/rm、sudo、env -i、改写 PATH、busybox rm、git rm 仍拦截；单句 git restore / checkout -- → git_restore）｜回收站现有 2 项（<TMP>/home/.local/share/Trash，按需在桌面清空）",
+            "命令: run_command 超时 1-1800s（默认 300），最多 4 条并行；长任务用 run_background",
+            "上限: 单命令 200000 字符 / 输出 20MB（超限杀进程组） / read_file 单次 16000 转义字符预算",
+            "占用: <HOST>",
+            "今日调用: <HOST>"
+          ]
+        }
+      ]
+    }
+  ]
+}

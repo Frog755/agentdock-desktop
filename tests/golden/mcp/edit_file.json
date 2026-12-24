@@ -1,0 +1,164 @@
+{
+  "tool": "edit_file",
+  "cases": [
+    {
+      "case": "replace_once",
+      "args": {
+        "path": "edit/e2.txt",
+        "old_string": "two",
+        "new_string": "TWO"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "OK 替换成功（1 处）",
+            "写前快照（批次 <STAMP>）: <TMP>/data/backups/<DATE>/<SNAP>-e2.txt",
+            "还原: cp <TMP>/data/backups/<DATE>/<SNAP>-e2.txt <TMP>/ws/edit/e2.txt"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "no_match_hint",
+      "args": {
+        "path": "edit/e2.txt",
+        "old_string": "tree",
+        "new_string": "x"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "ERROR [ValueError] old_string 未找到（需逐字符一致，含缩进与空白）。",
+            "最相似的片段：",
+            "-- 第 3 行起，相似度 89%",
+            "    3  three"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "multiple_matches",
+      "args": {
+        "path": "edit/e1.txt",
+        "old_string": "beta",
+        "new_string": "B"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "ERROR [ValueError] old_string 出现 2 次（行 2, 4），请加长匹配串使其唯一，或设 replace_all=true 全部替换"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "replace_all",
+      "args": {
+        "path": "edit/e1.txt",
+        "old_string": "beta",
+        "new_string": "B",
+        "replace_all": true
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "OK 替换成功（2 处）",
+            "写前快照（批次 <STAMP>）: <TMP>/data/backups/<DATE>/<SNAP>-e1.txt",
+            "还原: cp <TMP>/data/backups/<DATE>/<SNAP>-e1.txt <TMP>/ws/edit/e1.txt"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "batch_two_files",
+      "args": {
+        "edits": "[{\"path\": \"edit/e2.txt\", \"old_string\": \"one\", \"new_string\": \"ONE\"}, {\"path\": \"edit/e3.txt\", \"old_string\": \"red\", \"new_string\": \"RED\"}]"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "OK 批量替换成功（2 项，2 个文件）:",
+            "  edit/e2.txt（1 处）",
+            "  edit/e3.txt（1 处）",
+            "写前快照（批次 <STAMP>，一键回滚: recycle_delete(action=\"rollback\", path=\"<STAMP>\")）:",
+            "  <TMP>/data/backups/<DATE>/<SNAP>-e2.txt",
+            "  <TMP>/data/backups/<DATE>/<SNAP>-e3.txt"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "batch_atomic_failure",
+      "args": {
+        "edits": "[{\"path\": \"edit/e3.txt\", \"old_string\": \"green\", \"new_string\": \"GREEN\"}, {\"path\": \"edit/e3.txt\", \"old_string\": \"missing\", \"new_string\": \"x\"}]"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "ERROR [ValueError] edits[1] edit/e3.txt: old_string 未找到（已叠加前面对同一文件的修改）",
+            "原文中没有相似片段（确认文件路径是否正确，或先 read_file 查看）。"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "batch_bad_json",
+      "args": {
+        "edits": "[not json"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "ERROR [ValueError] edits 不是合法 JSON: Expecting value: line 1 column 2 (char 1)"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "outside_roots_denied",
+      "args": {
+        "path": "<TMP>/outside/note.txt",
+        "old_string": "outside",
+        "new_string": "x"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "ERROR [DENIED] 写路径不在允许的根目录内: <TMP>/outside/note.txt（允许: <TMP>/ws）"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "missing_old_string",
+      "args": {
+        "path": "edit/e2.txt"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "ERROR [ValueError] 单文件模式需要 path + old_string；批量请用 edits"
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,97 @@
+{
+  "tool": "view_image",
+  "cases": [
+    {
+      "case": "png",
+      "args": {
+        "path": "img/tiny.png"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "图片 <TMP>/ws/img/tiny.png",
+            "格式 png | 尺寸 2×3 | 原始大小 0.1 KB",
+            "临时直链（10 分钟有效）: http://127.0.0.1:<PORT>/<SECRET>/img/<TOKEN>.png"
+          ]
+        },
+        {
+          "type": "image",
+          "mimeType": "image/png",
+          "bytes": 73,
+          "sha256": "0dcb618962d270d58450e1ff304f46d2e1a8471f228973a8a7f633631d3a5948"
+        }
+      ]
+    },
+    {
+      "case": "gif",
+      "args": {
+        "path": "img/tiny.gif"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "图片 <TMP>/ws/img/tiny.gif",
+            "格式 gif | 尺寸 1×1 | 原始大小 0.0 KB",
+            "临时直链（10 分钟有效）: http://127.0.0.1:<PORT>/<SECRET>/img/<TOKEN>.gif"
+          ]
+        },
+        {
+          "type": "image",
+          "mimeType": "image/gif",
+          "bytes": 42,
+          "sha256": "ef1955ae757c8b966c83248350331bd3a30f658ced11f387f8ebf05ab3368629"
+        }
+      ]
+    },
+    {
+      "case": "not_an_image",
+      "args": {
+        "path": "img/fake.png"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "ERROR [ValueError] 不是支持的图片格式（png/jpeg/gif/webp）: <TMP>/ws/img/fake.png"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "missing",
+      "args": {
+        "path": "img/none.png"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "ERROR [NOT_FOUND] 文件不存在: <TMP>/ws/img/none.png",
+            "最相近的路径: <TMP>/ws/img/tiny.png, <TMP>/ws/img/fake.png"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "clipboard_without_display",
+      "args": {
+        "path": "clipboard"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "ERROR [RuntimeError] 无法访问剪贴板：需要 Wayland(wl-paste) 或 X11(xclip) 图形会话。"
+          ]
+        }
+      ]
+    }
+  ]
+}

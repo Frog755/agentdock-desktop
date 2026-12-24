@@ -1,0 +1,88 @@
+{
+  "tool": "search_files",
+  "cases": [
+    {
+      "case": "regex",
+      "args": {
+        "pattern": "\\.txt$",
+        "root": "listing"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "b.txt",
+            "sub/inner.txt"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "substring",
+      "args": {
+        "pattern": "inner",
+        "root": "listing"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "sub/inner.txt"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "no_match",
+      "args": {
+        "pattern": "zzz_nomatch",
+        "root": "listing"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "(无匹配)"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "max_results_stop",
+      "args": {
+        "pattern": ".",
+        "root": "listing",
+        "max_results": 1
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "b.txt",
+            "…[搜索提前停止：已达 1 条上限；已扫描 1 个条目]…"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "missing_root",
+      "args": {
+        "pattern": "x",
+        "root": "listing/nope"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "ERROR [NOT_FOUND] 目录不存在: <TMP>/ws/listing/nope"
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,355 @@
+{
+  "tool": "memory",
+  "cases": [
+    {
+      "case": "index_empty",
+      "args": {
+        "action": "index",
+        "source_client": "golden-test"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "共享本机记忆索引（目录: <TMP>/data/memory | 共 0 项 | 待整理 inbox: 0 条）:",
+            "（当前无主题记忆）",
+            "→ 读详情: memory(action=\"get\", ids=\"id1|id2\") | 查关键词: memory(action=\"search\", query=\"...\") | 随手记新事实: memory(action=\"inbox\", fact=\"...\", topic_hint=\"...\")"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "upsert_missing_summary",
+      "args": {
+        "action": "upsert",
+        "topic_id": "golden_topic",
+        "content": "first fact",
+        "source_client": "golden-test"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "ERROR [ValueError] 新建主题 'golden_topic' 必须提供 summary（一句话摘要，供全局索引展示）"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "upsert_create",
+      "args": {
+        "action": "upsert",
+        "topic_id": "golden_topic",
+        "content": "first fact\nsecond fact",
+        "summary": "Golden topic",
+        "tags": "golden,test",
+        "source_client": "golden-test"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "已创建共享记忆主题 `golden_topic` → v1（2 行，by golden-test）"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "upsert_replace_without_version",
+      "args": {
+        "action": "upsert",
+        "topic_id": "golden_topic",
+        "content": "replaced",
+        "source_client": "golden-test"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "ERROR [ValueError] 覆盖已有主题 'golden_topic'（当前 v1）必须提供 expected_version=1，请先调用 memory(action=\"get\", ids=\"golden_topic\") 确认最新内容，防止盲覆盖。"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "upsert_version_conflict",
+      "args": {
+        "action": "upsert",
+        "topic_id": "golden_topic",
+        "content": "replaced",
+        "expected_version": 5,
+        "source_client": "golden-test"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "ERROR [ValueError] 版本冲突：'golden_topic' 当前为 v1，但传入 expected_version=5。请重新 memory(action=\"get\", ids=\"golden_topic\") 合并后再写。"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "upsert_replace",
+      "args": {
+        "action": "upsert",
+        "topic_id": "golden_topic",
+        "content": "replaced fact",
+        "expected_version": 1,
+        "source_client": "golden-test"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "已更新共享记忆主题 `golden_topic` → v2（1 行，by golden-test）",
+            "写前快照: <TMP>/data/backups/<DATE>/<SNAP>-golden_topic.md"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "upsert_append",
+      "args": {
+        "action": "upsert",
+        "topic_id": "golden_topic",
+        "content": "appended fact",
+        "mode": "append",
+        "source_client": "golden-test"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "已更新共享记忆主题 `golden_topic` → v3（2 行，by golden-test）",
+            "写前快照: <TMP>/data/backups/<DATE>/<SNAP>-golden_topic.md"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "get_with_missing",
+      "args": {
+        "action": "get",
+        "ids": "golden_topic|missing_topic",
+        "source_client": "golden-test"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "===== golden_topic (v3 | 2行 | 更新 <TS> by golden-test) =====",
+            "摘要: Golden topic",
+            "标签: golden, test",
+            "",
+            "replaced fact",
+            "appended fact",
+            "",
+            "[未找到主题: missing_topic；请先调用 memory(action=\"index\") 查看可用 ID]"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "search_hit",
+      "args": {
+        "action": "search",
+        "query": "fact",
+        "source_client": "golden-test"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "共享记忆检索 'fact'（命中 2 条）:",
+            "[topic:golden_topic:1] replaced fact",
+            "[topic:golden_topic:2] appended fact"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "search_miss",
+      "args": {
+        "action": "search",
+        "query": "zzz_nomatch",
+        "source_client": "golden-test"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "未找到与 'zzz_nomatch' 相关的共享记忆。可调用 memory(action=\"index\") 查看全部主题。"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "inbox",
+      "args": {
+        "action": "inbox",
+        "fact": "The golden test runs on Linux",
+        "topic_hint": "golden_topic",
+        "source_client": "golden-test"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "已收入共享记忆收件箱：inb-<ID>（topic_hint=golden_topic，当前待整理 1 条）"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "inbox_secret_rejected",
+      "args": {
+        "action": "inbox",
+        "fact": "api_key=abcd1234efgh5678",
+        "source_client": "golden-test"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "ERROR [ValueError] 检测到疑似明文凭证（显式密码/Token 赋值），已拒绝写入共享记忆。请勿保存明文密码/Token/密钥，改为记录其所在配置文件路径指针（例如 ~/.config/agentdock/env）。"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "consolidate_list",
+      "args": {
+        "action": "consolidate",
+        "source_client": "golden-test"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "待整理收件箱共 1 条:",
+            "- [inb-<ID>] (<TS> by golden-test, hint=golden_topic): The golden test runs on Linux",
+            "",
+            "当前已有主题: golden_topic(v3)",
+            "→ 整理步骤: 1) memory(action=\"get\", ids=\"...\") 读相关主题 → 2) 去重合并后 memory(action=\"upsert\", ...) 更新 → 3) memory(action=\"consolidate\", mark_done=\"id1|id2\" 或 \"all\") 标记已归并。"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "consolidate_mark_all",
+      "args": {
+        "action": "consolidate",
+        "mark_done": "all",
+        "source_client": "golden-test"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "已标记 1 条收件箱记录为已归并，剩余待整理 0 条。"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "index_after",
+      "args": {
+        "action": "index",
+        "source_client": "golden-test"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "共享本机记忆索引（目录: <TMP>/data/memory | 共 1 项 | 待整理 inbox: 0 条）:",
+            "- golden_topic (v3, 2行, 更新 <TS> by golden-test): Golden topic [tags: golden, test]",
+            "→ 读详情: memory(action=\"get\", ids=\"id1|id2\") | 查关键词: memory(action=\"search\", query=\"...\") | 随手记新事实: memory(action=\"inbox\", fact=\"...\", topic_hint=\"...\")"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "invalid_topic_id",
+      "args": {
+        "action": "get",
+        "ids": "Bad Id!",
+        "source_client": "golden-test"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "ERROR [ValueError] 非法 topic_id: 'Bad Id!'（仅允许小写字母/数字/下划线/短横线，长度 2-64，且以字母或数字开头）"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "archive",
+      "args": {
+        "action": "archive",
+        "topic_id": "golden_topic",
+        "source_client": "golden-test"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "已归档主题 `golden_topic` → `<TMP>/data/memory/archive/golden_topic-<STAMP>.md`，全局索引已刷新。"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "archive_missing",
+      "args": {
+        "action": "archive",
+        "topic_id": "golden_topic",
+        "source_client": "golden-test"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "ERROR [NOT_FOUND] 未找到可归档的主题: 'golden_topic'"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "unknown_action",
+      "args": {
+        "action": "drop",
+        "source_client": "golden-test"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "ERROR [ValueError] 未知 action: drop（可选 index / get / search / inbox / upsert / consolidate / archive）"
+          ]
+        }
+      ]
+    }
+  ]
+}

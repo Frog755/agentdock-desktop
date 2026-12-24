@@ -1,0 +1,88 @@
+{
+  "tool": "git_restore",
+  "cases": [
+    {
+      "case": "restore_file",
+      "args": {
+        "paths": "r1.txt",
+        "root": "repo"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "OK 已把 1 个文件恢复到 HEAD（仓库 <TMP>/ws/repo）:",
+            "  r1.txt",
+            "备份: <TMP>/ws/repo/.agentdock-backup/<STAMP>.tar.gz",
+            "撤销本次恢复: tar -xzf <TMP>/ws/repo/.agentdock-backup/<STAMP>.tar.gz -C <TMP>/ws/repo --exclude=.agentdock-manifest.txt"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "nothing_to_restore",
+      "args": {
+        "paths": "r1.txt",
+        "root": "repo"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "无需恢复：r1.txt 相对 HEAD 没有改动（未跟踪文件不在处理范围内）"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "not_a_repo",
+      "args": {
+        "root": "fixtures"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "ERROR [ValueError] 不在 git 仓库内: <TMP>/ws/fixtures（fatal: not a git repository (or any of the parent directories): .git）"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "bad_ref",
+      "args": {
+        "paths": "r1.txt",
+        "ref": "no-such-ref",
+        "root": "repo"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "ERROR [ValueError] ref 不存在或不是提交: no-such-ref"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "path_escape_denied",
+      "args": {
+        "paths": "../fixtures/hello.txt",
+        "root": "repo"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "ERROR [DENIED] 路径不在仓库 <TMP>/ws/repo 内: ../fixtures/hello.txt"
+          ]
+        }
+      ]
+    }
+  ]
+}

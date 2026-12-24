@@ -1,0 +1,87 @@
+{
+  "tool": "run_background",
+  "cases": [
+    {
+      "case": "with_log_path",
+      "args": {
+        "command": "echo bg-start; sleep 0.3; echo bg-end",
+        "log_path": "bg/out.log"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "OK 已后台启动 PID <PID>（进程组 <PID>）",
+            "日志: <TMP>/ws/bg/out.log",
+            "工作目录: <TMP>/ws"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "default_log_path",
+      "args": {
+        "command": "sleep 30"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "OK 已后台启动 PID <PID>（进程组 <PID>）",
+            "日志: <TMP>/data/logs/bg/bg-<STAMP>.log",
+            "工作目录: <TMP>/ws"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "guard_denied",
+      "args": {
+        "command": "shred -u fixtures/hello.txt"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "ERROR [DENIED] 已拦截（检测到: shred, 磁盘擦除工具）。这类危险操作不允许执行；删除文件请用普通 rm（会自动移入回收站），或调用 recycle_delete / git_restore。"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "log_outside_roots_denied",
+      "args": {
+        "command": "echo hi",
+        "log_path": "<TMP>/outside/bg.log"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "ERROR [DENIED] 写路径不在允许的根目录内: <TMP>/outside/bg.log（允许: <TMP>/ws）"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "missing_cwd",
+      "args": {
+        "command": "echo hi",
+        "cwd": "nope_dir"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "ERROR [NOT_FOUND] cwd 不是已存在的目录: <TMP>/ws/nope_dir"
+          ]
+        }
+      ]
+    }
+  ]
+}

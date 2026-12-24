@@ -1,0 +1,398 @@
+{
+  "tool": "read_file",
+  "cases": [
+    {
+      "case": "small_file",
+      "args": {
+        "path": "fixtures/hello.txt"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "[共 3 行 · 本次第 1-3 行 · 下一个 offset=4 · 已到文件末尾]",
+            "    1  hello world",
+            "    2  second line",
+            "    3  third line"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "offset_limit",
+      "args": {
+        "path": "fixtures/lines50.txt",
+        "offset": 10,
+        "limit": 5
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "[共 50 行 · 本次第 10-14 行 · 下一个 offset=15 · 后面还有内容]",
+            "   10  line 10",
+            "   11  line 11",
+            "   12  line 12",
+            "   13  line 13",
+            "   14  line 14",
+            "…[已到本次行数上限 limit=5；继续读请 offset=15，或调大 limit]…"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "large_file_outline",
+      "args": {
+        "path": "fixtures/big.py",
+        "max_chars": 3000
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "[共 450 行 · 10587 字节 · 本次第 1-65 行 + 大纲 23 项 · 下一个 offset=66 · 后面还有内容]",
+            "",
+            "    1  class Section0:",
+            "    2          value_2 = 2",
+            "    3          value_3 = 3",
+            "    4          value_4 = 4",
+            "    5          value_5 = 5",
+            "    6          value_6 = 6",
+            "    7          value_7 = 7",
+            "    8          value_8 = 8",
+            "    9          value_9 = 9",
+            "   10          value_10 = 10",
+            "   11          value_11 = 11",
+            "   12          value_12 = 12",
+            "   13          value_13 = 13",
+            "   14          value_14 = 14",
+            "   15          value_15 = 15",
+            "   16          value_16 = 16",
+            "   17          value_17 = 17",
+            "   18          value_18 = 18",
+            "   19          value_19 = 19",
+            "   20          value_20 = 20",
+            "   21          value_21 = 21",
+            "   22          value_22 = 22",
+            "   23          value_23 = 23",
+            "   24          value_24 = 24",
+            "   25      def method_25(self):",
+            "   26          value_26 = 26",
+            "   27          value_27 = 27",
+            "   28          value_28 = 28",
+            "   29          value_29 = 29",
+            "   30          value_30 = 30",
+            "   31          value_31 = 31",
+            "   32          value_32 = 32",
+            "   33          value_33 = 33",
+            "   34          value_34 = 34",
+            "   35          value_35 = 35",
+            "   36          value_36 = 36",
+            "   37          value_37 = 37",
+            "   38          value_38 = 38",
+            "   39          value_39 = 39",
+            "   40          value_40 = 40",
+            "   41          value_41 = 41",
+            "   42          value_42 = 42",
+            "   43          value_43 = 43",
+            "   44          value_44 = 44",
+            "   45          value_45 = 45",
+            "   46          value_46 = 46",
+            "   47          value_47 = 47",
+            "   48          value_48 = 48",
+            "   49          value_49 = 49",
+            "   50      def method_50(self):",
+            "   51          value_51 = 51",
+            "   52          value_52 = 52",
+            "   53          value_53 = 53",
+            "   54          value_54 = 54",
+            "   55          value_55 = 55",
+            "   56          value_56 = 56",
+            "   57          value_57 = 57",
+            "   58          value_58 = 58",
+            "   59          value_59 = 59",
+            "   60          value_60 = 60",
+            "   61          value_61 = 61",
+            "   62          value_62 = 62",
+            "   63          value_63 = 63",
+            "   64          value_64 = 64",
+            "   65          value_65 = 65",
+            "",
+            "===== 结构大纲（23 项）",
+            "    1  class Section0",
+            "   25  def method_25",
+            "   50  def method_50",
+            "   75  def method_75",
+            "  100  def method_100",
+            "  101  class Section1",
+            "  125  def method_125",
+            "  150  def method_150",
+            "  175  def method_175",
+            "  200  def method_200",
+            "  201  class Section2",
+            "  225  def method_225",
+            "  250  def method_250",
+            "  275  def method_275",
+            "  300  def method_300",
+            "  301  class Section3",
+            "  325  def method_325",
+            "  350  def method_350",
+            "  375  def method_375",
+            "  400  def method_400",
+            "  401  class Section4",
+            "  425  def method_425",
+            "  450  def method_450",
+            "",
+            "[共 450 行 · 已给第 1-65 行与大纲；要看中间内容请 read_file(path=…, offset=66)]"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "large_file_offset",
+      "args": {
+        "path": "fixtures/big.py",
+        "offset": 200,
+        "limit": 3
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "[共 450 行 · 本次第 200-202 行 · 下一个 offset=203 · 后面还有内容]",
+            "  200      def method_200(self):",
+            "  201  class Section2:",
+            "  202          value_202 = 202",
+            "…[已到本次行数上限 limit=3；继续读请 offset=203，或调大 limit]…"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "char_budget",
+      "args": {
+        "path": "fixtures/lines50.txt",
+        "max_chars": 200
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "[共 50 行 · 本次第 1-1 行 · 下一个 offset=2 · 后面还有内容]",
+            "    1  line 1",
+            "…[已到字符预算；继续读请 offset=2]…"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "multi_paths_one_missing",
+      "args": {
+        "paths": "fixtures/hello.txt|fixtures/missing.txt"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "===== fixtures/hello.txt =====",
+            "[共 3 行 · 本次第 1-3 行 · 下一个 offset=4 · 已到文件末尾]",
+            "    1  hello world",
+            "    2  second line",
+            "    3  third line",
+            "",
+            "===== fixtures/missing.txt =====",
+            "（读取失败: 文件不存在或不是普通文件: <TMP>/ws/fixtures/missing.txt）"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "docx_extract",
+      "args": {
+        "path": "fixtures/doc.docx"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "[DOCX 提取 · 共 5 行 · 本次第 1-5 行 · 下一个 offset=6 · 已到文件末尾]",
+            "    1  # Golden Title",
+            "    2  Body paragraph.",
+            "    3  | k | v |",
+            "    4  | --- | --- |",
+            "    5  | a\\|b | 1 |"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "outside_roots_read_allowed",
+      "args": {
+        "path": "<TMP>/outside/note.txt"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "[共 1 行 · 本次第 1-1 行 · 下一个 offset=2 · 已到文件末尾]",
+            "    1  outside the roots"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "missing_with_suggestion",
+      "args": {
+        "path": "fixtures/helo.txt"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "ERROR [NOT_FOUND] 文件不存在或不是普通文件: <TMP>/ws/fixtures/helo.txt",
+            "最相近的路径: <TMP>/ws/fixtures/hello.txt"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "empty_path",
+      "args": {
+        "path": ""
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "ERROR [ValueError] 请提供 path，或用 paths 一次读多个文件（`a.py|b.py|c.py`）"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "download_link",
+      "args": {
+        "path": "fixtures/hello.txt",
+        "download_link": true
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "<TMP>/ws/fixtures/hello.txt (35 字节)",
+            "下载: http://127.0.0.1:<PORT>/<SECRET>/dl/<TOKEN>",
+            "（链接 10 分钟内有效，仅通过当前密钥路径下载）"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "after_edits",
+      "args": {
+        "paths": "edit/e1.txt|edit/e2.txt|edit/e3.txt"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "===== edit/e1.txt =====",
+            "[共 4 行 · 本次第 1-4 行 · 下一个 offset=5 · 已到文件末尾]",
+            "    1  alpha",
+            "    2  B",
+            "    3  gamma",
+            "    4  B",
+            "",
+            "===== edit/e2.txt =====",
+            "[共 3 行 · 本次第 1-3 行 · 下一个 offset=4 · 已到文件末尾]",
+            "    1  ONE",
+            "    2  TWO",
+            "    3  three",
+            "",
+            "===== edit/e3.txt =====",
+            "[共 2 行 · 本次第 1-2 行 · 下一个 offset=3 · 已到文件末尾]",
+            "    1  RED",
+            "    2  green"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "after_patches",
+      "args": {
+        "paths": "patch/p.txt|patch/created.txt|patchrepo/g.txt"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "===== patch/p.txt =====",
+            "[共 3 行 · 本次第 1-3 行 · 下一个 offset=4 · 已到文件末尾]",
+            "    1  a",
+            "    2  B",
+            "    3  c",
+            "",
+            "===== patch/created.txt =====",
+            "[共 1 行 · 本次第 1-1 行 · 下一个 offset=2 · 已到文件末尾]",
+            "    1  created",
+            "",
+            "===== patchrepo/g.txt =====",
+            "[共 3 行 · 本次第 1-3 行 · 下一个 offset=4 · 已到文件末尾]",
+            "    1  x",
+            "    2  Y",
+            "    3  z"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "after_rollback",
+      "args": {
+        "path": "rb/rb_target.txt"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "[共 1 行 · 本次第 1-1 行 · 下一个 offset=2 · 已到文件末尾]",
+            "    1  version 1"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "after_git_restore",
+      "args": {
+        "paths": "repo/r1.txt|repo/r2.txt"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "===== repo/r1.txt =====",
+            "[共 1 行 · 本次第 1-1 行 · 下一个 offset=2 · 已到文件末尾]",
+            "    1  orig1",
+            "",
+            "===== repo/r2.txt =====",
+            "[共 1 行 · 本次第 1-1 行 · 下一个 offset=2 · 已到文件末尾]",
+            "    1  orig2"
+          ]
+        }
+      ]
+    }
+  ]
+}

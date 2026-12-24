@@ -1,0 +1,1325 @@
+{
+  "server": {
+    "name": "AgentDock",
+    "instructions": [
+      "# AgentDock 本机作业规范（默认强制生效）",
+      "",
+      "本服务连接到一台真实的 Ubuntu 物理机（bash）。规范优先级高于你的默认习惯；与用户当前明确指令冲突时以用户为准。",
+      "细节看 `<workspace>/AGENTS.md` 与项目 `.devlog/STATE.md`；工具用法看每个工具的说明，不在这里重复。",
+      "",
+      "## 一、删除与改权（服务强制，绕不过去）",
+      "1. **删除只能进回收站**：`rm` / `rmdir` / `unlink` 照常写，执行时自动移入 `~/.local/share/Trash`，返回以",
+      "   `[自动改用回收站]` 开头。写在 `&&` 之后、变量目标、`xargs` / `find -exec` / `sh -c` / python subprocess /",
+      "   make 配方 / shell 脚本里都有效。写错要找回用 `recycle_delete(action=\"list\"|\"restore\")`，别去翻 Trash 目录。",
+      "2. **不可恢复的删除被拦截**：`shred` / `truncate` / `find -delete` / `dd of=/dev/…` / `mkfs` / `os.remove` /",
+      "   `shutil.rmtree` / `git clean -f` / fork bomb / `userdel`，以及 `/bin/rm`、`sudo`、`env -i`、整体改写 PATH、",
+      "   `busybox rm`、`git rm`（`--cached` 除外）这些**绕开接管的写法**，一律 `ERROR [DENIED]`。",
+      "   引号拆词、`$IFS`、字符串拼接、base64 载荷也会被归一化后拦下，不要试。",
+      "3. **受保护目录不允许批量删改**：`/` `/bin` `/sbin` `/lib*` `/usr` `/etc` `/var` `/boot` `/srv` `/snap` `/opt`",
+      "   `/home` 和家目录**本身**，既不能整目录递归删除，也不能当 `find` / `xargs` 的起点批量改权。",
+      "   收窄到子目录就放行：`chmod -R 755 /opt/firefox`、`rm -rf ~/ai_workspace/tmp/x`。",
+      "4. **敏感目录** `~/.ssh`、`~/.gnupg`、`~/.config/agentdock`：不能删、不能 mv 走、不能放宽 g/o 权限。",
+      "   收紧可以（`chmod 600 ~/.ssh/config`、`chmod 700 ~/.ssh`），只读查看不受限。",
+      "5. **丢弃 git 改动用 `git_restore`**：单句 `git restore <路径>` / `git checkout [ref] -- <路径>` 会自动转成",
+      "   `git_restore`（先备份到 `<仓库>/.agentdock-backup/`，返回撤销命令）；其他写法被拦截。它不动未跟踪文件。",
+      "6. **写操作**（write_file / edit_file / apply_patch / recycle_delete）受 `AGENTDOCK_ROOTS` 白名单约束，越界",
+      "   `ERROR [DENIED]`，覆盖前自动按批次留存写前快照（可用 `recycle_delete(action=\"snapshots\"|\"rollback\", path=\"<batch_id|latest>\")` 一键回滚）。`run_command` 与读操作不受该白名单约束。",
+      "7. **别切断自己的通道**：上网网卡、cloudflared 隧道、本服务进程受保护，`nmcli … off`、`reboot`、杀进程、",
+      "   重启 NetworkManager 一律拦截。找热点只用 `nmcli dev wifi list --rescan yes`；要连必须 `ifname <另一块网卡>`。",
+      "",
+      "## 二、调用效率（直接影响你的轮数）",
+      "1. **一次调用尽量多做事**：`run_command(commands=[\"cmd1\",\"cmd2\"], parallel=false)` 批量执行并按序返回，",
+      "   每条带编号与 exit code；`read_file(paths=\"a|b|c\")` 一次读多个；`grep_files(patterns=\"p1|p2\", paths=\"d1|d2\")`",
+      "   一次搜多模式多目录；`list_dir(paths=\"a|b\", depth=2)` 一次列多目录；`edit_file(edits=[...])` 一次改多处。",
+      "2. **别重复读**：`read_file` 对大文件（≥400 行）不带 offset 会自动返回「开头片段 + 结构大纲 + 总行数」，",
+      "   大纲里的行号可直接当 `offset` 用；支持直接读 `.pdf`/`.docx`/`.xlsx`；看当前桌面/剪贴板截图用 `view_image(path=\"screen\"|\"clipboard\")`；需要操控桌面 GUI 软件时用 `computer_use`（通过 Cua Driver 读写 AT-SPI 控件树与后台点击）。",
+      "3. **输出被截断不要重跑**：完整输出落在 `[exit … · 完整输出 <路径>]` 里，用 `grep_files` / `read_file` 读它。",
+      "   返回末尾的 `→` 行是服务端给的下一步建议，照着做即可。",
+      "4. **长命令会自己转后台**：`detach_after` 默认 30 秒，超时返回 PID + 日志，用 `process(action=\"tail\"|\"wait\")`",
+      "   跟进，**不要重跑**。常驻进程用 `run_background`。别在 `run_command` 里写 `&`（会占住管道直到超时）。",
+      "5. **并发**：默认 4 个执行槽，满了返回 `ERROR [BUSY]` 并列出占用者——等着，别立刻重试。",
+      "   只读工具不占槽也不限流；令牌桶默认突发 30 / 每秒补 5，`ERROR [RATE_LIMITED]` 按提示秒数等待，严禁重试风暴。",
+      "6. **优先结构化工具**：新任务先 `get_system_info`；搜内容 `grep_files`、搜文件名 `search_files`、",
+      "   读 `read_file`、列目录 `list_dir`、切目录用 `cwd` 参数而不是 `cd &&`、跑脚本用",
+      "   `run_command(command=\"python3 -\", stdin=<源码>)` 而不是先写临时文件。",
+      "   需要 `source` 激活环境（ESP-IDF 等）用 `run_command(env=\"idf\")`，不要把 source 写进自己的脚本。",
+      "",
+      "## 三、编码与沟通",
+      "1. 最简优先：标准库 > 自写；平台原生 > 引依赖；能一行不写五十行；不为想象中的未来预留抽象。",
+      "2. 先查后写：动手前 `list_dir` / `read_file` 确认现状，不凭猜测覆盖文件。",
+      "3. 报告给真实证据：实际执行了什么、真实返回了什么，不编造未执行的结果。",
+      "4. 遇到 `ERROR [XXX]` 先读懂含义再决定，不盲目重试同一条命令。",
+      "5. 根据当前操作系统（`get_system_info`）使用原生命令与路径习惯：Linux 用 `bash`，Windows 用 PowerShell；优先走跨平台 Python 标准库。",
+      "6. 若使用 `ssh_x5` 连接远程目标，凭证由服务端环境变量或本地凭据文件托管，**不要在对话里传密码或拼进命令**。",
+      "",
+      "## 四、跨平台共享本机记忆（`memory` 工具）",
+      "1. **先查后问**：涉及本机环境、已有项目路径、本地服务或用户习惯时，先看 `get_system_info` 附带的共享记忆目录或调用 `memory(action=\"index\")`，按需 `memory(action=\"get\", ids=\"...\")` 读取，不要盲猜路径或重复追问。",
+      "2. **完事沉淀**：当修改了系统/服务配置、确认了新项目路径、踩到有价值的坑或用户明确交代了长期偏好时，在回复用户前调用 `memory(action=\"inbox\", fact=\"...\", topic_hint=\"...\")` 记下一句验证过的事实（严禁写临时报错流水账或明文密码/Token，凭证只写路径指针）。",
+      "3. **定期归并**：若 `inbox` 积压较多或用户要求整理，调用 `memory(action=\"consolidate\")` 查看待处理项，去重合并后用 `upsert`（带 `expected_version`）更新主题并 `mark_done`。"
+    ]
+  },
+  "tools": [
+    {
+      "name": "apply_patch",
+      "description": [
+        "应用多文件统一 diff 补丁（单文件局部改用 edit_file，整文件写用 write_file）。root 为补丁路径的基准目录。",
+        "root 是 git 仓库根时用 git apply，否则用 patch；先整体校验再应用，失败时原样返回报错且不改动任何文件。",
+        "dry_run=true 仅做越权预检与补丁校验，不写快照也不改动文件。不支持在补丁中删除文件（请用 recycle_delete）。"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "params": {
+        "properties": {
+          "patch": {
+            "type": "string",
+            "default": "<required>"
+          },
+          "root": {
+            "type": "string",
+            "default": "."
+          },
+          "dry_run": {
+            "type": "boolean",
+            "default": false
+          },
+          "session": {
+            "type": "string",
+            "default": "default"
+          }
+        },
+        "required": [
+          "patch"
+        ]
+      }
+    },
+    {
+      "name": "computer_use",
+      "description": [
+        "通过本机常驻 Cua Driver 操控 Ubuntu 桌面 GUI 应用（AT-SPI 控件树 + 后台点击 + 截图）。",
+        "内置元命令：action=\"status\" | \"doctor\" | \"list_tools\" | \"describe\"（args 填工具名或 {\"tool\":\"click\"}）。",
+        "常用操作：list_windows、get_window_state、get_desktop_state、click（优先 element_token）、",
+        "double_click、type_text、press_key、hotkey、scroll、drag、bring_to_front、run_steps、",
+        "clipboard_read、clipboard_write、end_session。",
+        "默认复用持久 session 以保持 snapshot_id/element_token 有效；若返回含截图会自动转为图片附带。"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "params": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "default": "<required>"
+          },
+          "args": {
+            "type": "string",
+            "default": "{}"
+          },
+          "session": {
+            "type": "string",
+            "default": "agentdock"
+          },
+          "timeout": {
+            "type": "integer",
+            "default": 30
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    },
+    {
+      "name": "edit_file",
+      "description": [
+        "精确局部替换或批量小改（整文件新建/重写用 write_file，多文件统一 diff 用 apply_patch）。",
+        "把文件中的 old_string 替换为 new_string。默认要求 old_string 恰好出现 1 次；",
+        "replace_all=true 时替换全部出现处；找不到时返回最相似的片段及行号。",
+        "",
+        "edits 可一次提交多处/多文件修改（省往返），是 JSON 数组字符串：",
+        "`[{\"path\":\"a.py\",\"old_string\":\"x\",\"new_string\":\"y\"},{\"path\":\"b.py\",\"old_string\":\"p\",\"new_string\":\"q\",\"replace_all\":true}]`",
+        "全部校验通过后才落盘，任一失败则一个文件都不改。"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "params": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "default": ""
+          },
+          "old_string": {
+            "type": "string",
+            "default": ""
+          },
+          "new_string": {
+            "type": "string",
+            "default": ""
+          },
+          "replace_all": {
+            "type": "boolean",
+            "default": false
+          },
+          "edits": {
+            "type": "string",
+            "default": ""
+          },
+          "session": {
+            "type": "string",
+            "default": "default"
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "get_system_info",
+      "description": [
+        "一次性返回本机环境：系统/内核、CPU、内存、磁盘、常用工具版本、白名单与护栏模式。",
+        "新任务开始时先调用它，代替 uname/lsb_release/free/df 等多条探测命令。"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "params": {
+        "properties": {
+          "session": {
+            "type": "string",
+            "default": "default"
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "git_restore",
+      "description": [
+        "把 git 仓库内的已跟踪文件恢复到 ref（默认 HEAD）的版本，丢弃工作区改动；",
+        "恢复前自动把受影响文件打包备份到 <仓库根>/.agentdock-backup/<时间戳>.tar.gz（可解压还原）。",
+        "paths 相对 root，多个用 | 分隔，默认 \".\" 为 root 下全部；不动未跟踪文件，也不改暂存区。",
+        "这是 git restore / git checkout -- 的安全替代（这两条在 run_command 里会被拦截）。"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "params": {
+        "properties": {
+          "paths": {
+            "type": "string",
+            "default": "."
+          },
+          "ref": {
+            "type": "string",
+            "default": "HEAD"
+          },
+          "root": {
+            "type": "string",
+            "default": "."
+          },
+          "session": {
+            "type": "string",
+            "default": "default"
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "grep_files",
+      "description": [
+        "按内容搜索（ripgrep 正则；全小写忽略大小写）。",
+        "patterns / paths 各用 `|` 分隔可一次搜多模式×多目录；glob 过滤文件名（逗号分隔）；context 为上下文行数（0-10）。",
+        "files_only=true 只返回命中文件路径与次数，避免高频词打满预算。只搜文件名用 search_files。"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "params": {
+        "properties": {
+          "pattern": {
+            "type": "string",
+            "default": ""
+          },
+          "root": {
+            "type": "string",
+            "default": ""
+          },
+          "glob": {
+            "type": "string",
+            "default": ""
+          },
+          "max_results": {
+            "type": "integer",
+            "default": 100
+          },
+          "context": {
+            "type": "integer",
+            "default": 0
+          },
+          "session": {
+            "type": "string",
+            "default": "default"
+          },
+          "patterns": {
+            "type": "string",
+            "default": ""
+          },
+          "paths": {
+            "type": "string",
+            "default": ""
+          },
+          "files_only": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "list_dir",
+      "description": [
+        "列出本地目录内容（类型/大小/名称，每个目录最多 200 条）。",
+        "paths 用 `|` 分隔可一次列多个目录，省掉多次往返；",
+        "depth>1 时递归展开子目录（最多 4 层，超出按目录名提示）。"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "params": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "default": ""
+          },
+          "paths": {
+            "type": "string",
+            "default": ""
+          },
+          "depth": {
+            "type": "integer",
+            "default": 1
+          },
+          "session": {
+            "type": "string",
+            "default": "default"
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "memory",
+      "description": [
+        "跨平台共享本机记忆库（所有接入 AgentDock 的网页端 AI 共用同一份本机记忆，默认存于 ~/.local/share/agentdock/memory）。",
+        "",
+        "action 可选：",
+        "- index：查看精简全局索引与待整理 inbox 条数（自动同步 INDEX.md）。",
+        "- get：按 ids 读完整主题（支持 \"a|b|c\" 批量），返回版本号与正文。",
+        "- search：按 query 关键词检索全部主题与待整理 inbox。",
+        "- inbox：低摩擦追加一条已验证的新事实/环境变更/用户偏好（传 fact，可选 topic_hint），不覆盖主文件。",
+        "- upsert：创建或更新主题（传 topic_id、content，新建需 summary；覆盖已有主题时 mode=\"replace\" 必传 expected_version 防并发覆盖，或用 mode=\"append\" 追加）。",
+        "- consolidate：不传 mark_done 时列出待整理 inbox 条目；归并后传 mark_done=\"id1|id2\" 或 \"all\" 标记已处理。",
+        "- archive：将过时/结项的主题（topic_id）移入 archive/ 归档。",
+        "严禁写入明文密码/Token/密钥（服务端自动拦截，请改写配置文件路径指针）。"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "params": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "default": "index"
+          },
+          "ids": {
+            "type": "string",
+            "default": ""
+          },
+          "topic_id": {
+            "type": "string",
+            "default": ""
+          },
+          "query": {
+            "type": "string",
+            "default": ""
+          },
+          "fact": {
+            "type": "string",
+            "default": ""
+          },
+          "topic_hint": {
+            "type": "string",
+            "default": ""
+          },
+          "content": {
+            "type": "string",
+            "default": ""
+          },
+          "summary": {
+            "type": "string",
+            "default": ""
+          },
+          "tags": {
+            "type": "string",
+            "default": ""
+          },
+          "expected_version": {
+            "type": "integer",
+            "default": -1
+          },
+          "mode": {
+            "type": "string",
+            "default": "replace"
+          },
+          "mark_done": {
+            "type": "string",
+            "default": ""
+          },
+          "source_client": {
+            "type": "string",
+            "default": ""
+          },
+          "max_results": {
+            "type": "integer",
+            "default": 20
+          },
+          "session": {
+            "type": "string",
+            "default": "default"
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "process",
+      "description": [
+        "管理 run_background / 自动转后台的任务。",
+        "action=list 列出（含存活状态与运行时长）；action=tail 看日志尾部 + 是否仍在跑；",
+        "action=wait 最多等 timeout 秒直到结束（返回退出码与日志尾部）；",
+        "action=kill 结束整个进程组（先 SIGTERM，3 秒后 SIGKILL）。"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "params": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "default": "list"
+          },
+          "pid": {
+            "type": "integer",
+            "default": 0
+          },
+          "lines": {
+            "type": "integer",
+            "default": 40
+          },
+          "timeout": {
+            "type": "integer",
+            "default": 20
+          },
+          "session": {
+            "type": "string",
+            "default": "default"
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "read_file",
+      "description": [
+        "读文本或文档文件（带行号）。paths 用 `|` 分隔可一次读多个（预算平分）。",
+        "自动支持 .pdf / .docx / .xlsx 结构化文本与表格提取，同样走分页与预算控制。",
+        "返回第一行固定是导航：总行数 / 本次行区间 / 下一个 offset / 后面还有没有内容。",
+        "大文本文件（≥400 行）不带 offset 时返回「导航 + 开头片段 + 结构大纲」，大纲行号可直接当 offset。",
+        "max_chars 为**转义后长度**预算（中文按 6、emoji 按 12；默认取 AGENTDOCK_MAX_CHARS）。",
+        "download_link=true 直接生成临时流式下载链接（适合二进制或超大文件，默认 10 分钟有效）。"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "params": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "default": ""
+          },
+          "paths": {
+            "type": "string",
+            "default": ""
+          },
+          "offset": {
+            "type": "integer",
+            "default": 1
+          },
+          "limit": {
+            "type": "integer",
+            "default": 400
+          },
+          "max_chars": {
+            "type": "integer",
+            "default": 0
+          },
+          "download_link": {
+            "type": "boolean",
+            "default": false
+          },
+          "session": {
+            "type": "string",
+            "default": "default"
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "recycle_delete",
+      "description": [
+        "回收站与写前快照恢复工具（本机唯一允许的删除与批次撤回通道，全部可恢复）。",
+        "",
+        "action=delete：把 path 移入回收站；path 可为单个路径或 a|b|c 多路径。",
+        "action=list：列出回收站里最近的 limit 条（名称 / 原始路径 / 删除时间）。",
+        "action=restore：把 path 中指定的条目（文件名或原路径，a|b|c）从回收站还原回原位置。",
+        "action=snapshots：列出最近的写前快照批次（可传 path 按批次号/会话/路径过滤，limit 控条数）。",
+        "action=rollback：按批次一键回滚写前快照（path 填 batch_id 或 \"latest\"；回滚前自动再打安全快照）。"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "params": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "default": ""
+          },
+          "action": {
+            "type": "string",
+            "default": "delete"
+          },
+          "limit": {
+            "type": "integer",
+            "default": 20
+          },
+          "session": {
+            "type": "string",
+            "default": "default"
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "run_background",
+      "description": [
+        "在后台启动常驻/长时间命令（脱离管道，立即返回 PID 与日志路径）。",
+        "stdout/stderr 写入 log_path（缺省自动放到 logs/bg/）；用 process 工具查看或结束。"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "params": {
+        "properties": {
+          "command": {
+            "type": "string",
+            "default": "<required>"
+          },
+          "log_path": {
+            "type": "string",
+            "default": ""
+          },
+          "cwd": {
+            "type": "string",
+            "default": "."
+          },
+          "env": {
+            "type": "string",
+            "default": ""
+          },
+          "session": {
+            "type": "string",
+            "default": "default"
+          }
+        },
+        "required": [
+          "command"
+        ]
+      }
+    },
+    {
+      "name": "run_command",
+      "description": [
+        "执行 Bash 命令。commands=[\"a\",\"b\"] 批量执行（parallel 可并行），每条带编号与 exit code。",
+        "timeout 1-1800 秒；cwd 为工作目录；stdin 直接喂标准输入（配 `command=\"python3 -\"` 或 `bash -s` 跑脚本，免临时文件）。",
+        "detach_after（默认 30 秒）跑满自动转后台返回 PID+日志，用 process 跟进，不要重跑。",
+        "env=\"idf\" 等服务端预设会内联 source 激活脚本。dry_run=true 只过护栏不执行。常驻进程用 run_background。"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "params": {
+        "properties": {
+          "command": {
+            "type": "string",
+            "default": ""
+          },
+          "timeout": {
+            "type": "integer",
+            "default": 300
+          },
+          "cwd": {
+            "type": "string",
+            "default": "."
+          },
+          "stdin": {
+            "type": "string",
+            "default": ""
+          },
+          "detach_after": {
+            "type": "integer",
+            "default": 30
+          },
+          "env": {
+            "type": "string",
+            "default": ""
+          },
+          "session": {
+            "type": "string",
+            "default": "default"
+          },
+          "dry_run": {
+            "type": "boolean",
+            "default": false
+          },
+          "commands": {
+            "type": "string",
+            "default": ""
+          },
+          "parallel": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "search_files",
+      "description": [
+        "按文件名子串或正则搜索文件（最多 max_results 条，默认 100）。",
+        "自动跳过 .git / node_modules / .venv / __pycache__ / .cache，",
+        "有 10 秒墙钟预算与 20 万条目上限，不会把整个文件系统遍历到挂死。"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "params": {
+        "properties": {
+          "pattern": {
+            "type": "string",
+            "default": "<required>"
+          },
+          "root": {
+            "type": "string",
+            "default": "."
+          },
+          "max_results": {
+            "type": "integer",
+            "default": 100
+          },
+          "session": {
+            "type": "string",
+            "default": "default"
+          }
+        },
+        "required": [
+          "pattern"
+        ]
+      }
+    },
+    {
+      "name": "ssh_x5",
+      "description": [
+        "通过 SSH 执行目标开发板/远程主机命令；主机由 AGENTDOCK_SSH_HOST 指定。",
+        "password 可省略：默认读 ~/.config/agentdock/ssh_password 或环境变量，",
+        "这样密码不会出现在对话上下文里；仅信任 ~/.ssh/known_hosts 中的主机指纹。",
+        "该工具用独立锁，不占本地命令通道。"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "params": {
+        "properties": {
+          "command": {
+            "type": "string",
+            "default": "<required>"
+          },
+          "password": {
+            "type": "string",
+            "default": ""
+          },
+          "timeout": {
+            "type": "integer",
+            "default": 45
+          },
+          "session": {
+            "type": "string",
+            "default": "ssh"
+          }
+        },
+        "required": [
+          "command"
+        ]
+      }
+    },
+    {
+      "name": "view_image",
+      "description": [
+        "查看本地图片（png/jpeg/gif/webp），也支持实时采集本机画面：",
+        "path=\"clipboard\"（或 \"clip\"）读取剪贴板图片；path=\"screen\"（或 \"screenshot\"）截取当前屏幕。",
+        "过大或超尺寸时自动用 ffmpeg 降采样后再发送，返回图片内容与尺寸/格式/原始大小信息。"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "params": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "default": "<required>"
+          },
+          "session": {
+            "type": "string",
+            "default": "default"
+          }
+        },
+        "required": [
+          "path"
+        ]
+      }
+    },
+    {
+      "name": "write_file",
+      "description": [
+        "新建文件或整文件覆盖/追加 UTF-8 内容（局部修改请用 edit_file，多文件 diff 用 apply_patch）。",
+        "mode=overwrite 创建或完全覆盖；mode=append 追加到末尾（文件不存在则创建）。"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "params": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "default": "<required>"
+          },
+          "content": {
+            "type": "string",
+            "default": "<required>"
+          },
+          "mode": {
+            "type": "string",
+            "default": "overwrite"
+          },
+          "session": {
+            "type": "string",
+            "default": "default"
+          }
+        },
+        "required": [
+          "content",
+          "path"
+        ]
+      }
+    }
+  ],
+  "fastmcp_dependent": {
+    "fastmcp_version": "4.1.8",
+    "server_version": "4.1.8",
+    "protocol_version": "2026-07-28",
+    "input_schemas": {
+      "apply_patch": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "patch": {
+            "type": "string"
+          },
+          "root": {
+            "default": ".",
+            "type": "string"
+          },
+          "dry_run": {
+            "default": false,
+            "type": "boolean"
+          },
+          "session": {
+            "default": "default",
+            "type": "string"
+          }
+        },
+        "required": [
+          "patch"
+        ]
+      },
+      "computer_use": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "args": {
+            "default": "{}",
+            "type": "string"
+          },
+          "session": {
+            "default": "agentdock",
+            "type": "string"
+          },
+          "timeout": {
+            "default": 30,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "action"
+        ]
+      },
+      "edit_file": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "default": "",
+            "type": "string"
+          },
+          "old_string": {
+            "default": "",
+            "type": "string"
+          },
+          "new_string": {
+            "default": "",
+            "type": "string"
+          },
+          "replace_all": {
+            "default": false,
+            "type": "boolean"
+          },
+          "edits": {
+            "default": "",
+            "type": "string"
+          },
+          "session": {
+            "default": "default",
+            "type": "string"
+          }
+        }
+      },
+      "get_system_info": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "session": {
+            "default": "default",
+            "type": "string"
+          }
+        }
+      },
+      "git_restore": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "paths": {
+            "default": ".",
+            "type": "string"
+          },
+          "ref": {
+            "default": "HEAD",
+            "type": "string"
+          },
+          "root": {
+            "default": ".",
+            "type": "string"
+          },
+          "session": {
+            "default": "default",
+            "type": "string"
+          }
+        }
+      },
+      "grep_files": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "pattern": {
+            "default": "",
+            "type": "string"
+          },
+          "root": {
+            "default": "",
+            "type": "string"
+          },
+          "glob": {
+            "default": "",
+            "type": "string"
+          },
+          "max_results": {
+            "default": 100,
+            "type": "integer"
+          },
+          "context": {
+            "default": 0,
+            "type": "integer"
+          },
+          "session": {
+            "default": "default",
+            "type": "string"
+          },
+          "patterns": {
+            "default": "",
+            "type": "string"
+          },
+          "paths": {
+            "default": "",
+            "type": "string"
+          },
+          "files_only": {
+            "default": false,
+            "type": "boolean"
+          }
+        }
+      },
+      "list_dir": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "default": "",
+            "type": "string"
+          },
+          "paths": {
+            "default": "",
+            "type": "string"
+          },
+          "depth": {
+            "default": 1,
+            "type": "integer"
+          },
+          "session": {
+            "default": "default",
+            "type": "string"
+          }
+        }
+      },
+      "memory": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "default": "index",
+            "type": "string"
+          },
+          "ids": {
+            "default": "",
+            "type": "string"
+          },
+          "topic_id": {
+            "default": "",
+            "type": "string"
+          },
+          "query": {
+            "default": "",
+            "type": "string"
+          },
+          "fact": {
+            "default": "",
+            "type": "string"
+          },
+          "topic_hint": {
+            "default": "",
+            "type": "string"
+          },
+          "content": {
+            "default": "",
+            "type": "string"
+          },
+          "summary": {
+            "default": "",
+            "type": "string"
+          },
+          "tags": {
+            "default": "",
+            "type": "string"
+          },
+          "expected_version": {
+            "default": -1,
+            "type": "integer"
+          },
+          "mode": {
+            "default": "replace",
+            "type": "string"
+          },
+          "mark_done": {
+            "default": "",
+            "type": "string"
+          },
+          "source_client": {
+            "default": "",
+            "type": "string"
+          },
+          "max_results": {
+            "default": 20,
+            "type": "integer"
+          },
+          "session": {
+            "default": "default",
+            "type": "string"
+          }
+        }
+      },
+      "process": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "default": "list",
+            "type": "string"
+          },
+          "pid": {
+            "default": 0,
+            "type": "integer"
+          },
+          "lines": {
+            "default": 40,
+            "type": "integer"
+          },
+          "timeout": {
+            "default": 20,
+            "type": "integer"
+          },
+          "session": {
+            "default": "default",
+            "type": "string"
+          }
+        }
+      },
+      "read_file": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "default": "",
+            "type": "string"
+          },
+          "paths": {
+            "default": "",
+            "type": "string"
+          },
+          "offset": {
+            "default": 1,
+            "type": "integer"
+          },
+          "limit": {
+            "default": 400,
+            "type": "integer"
+          },
+          "max_chars": {
+            "default": 0,
+            "type": "integer"
+          },
+          "download_link": {
+            "default": false,
+            "type": "boolean"
+          },
+          "session": {
+            "default": "default",
+            "type": "string"
+          }
+        }
+      },
+      "recycle_delete": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "default": "",
+            "type": "string"
+          },
+          "action": {
+            "default": "delete",
+            "type": "string"
+          },
+          "limit": {
+            "default": 20,
+            "type": "integer"
+          },
+          "session": {
+            "default": "default",
+            "type": "string"
+          }
+        }
+      },
+      "run_background": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string"
+          },
+          "log_path": {
+            "default": "",
+            "type": "string"
+          },
+          "cwd": {
+            "default": ".",
+            "type": "string"
+          },
+          "env": {
+            "default": "",
+            "type": "string"
+          },
+          "session": {
+            "default": "default",
+            "type": "string"
+          }
+        },
+        "required": [
+          "command"
+        ]
+      },
+      "run_command": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "default": "",
+            "type": "string"
+          },
+          "timeout": {
+            "default": 300,
+            "type": "integer"
+          },
+          "cwd": {
+            "default": ".",
+            "type": "string"
+          },
+          "stdin": {
+            "default": "",
+            "type": "string"
+          },
+          "detach_after": {
+            "default": 30,
+            "type": "integer"
+          },
+          "env": {
+            "default": "",
+            "type": "string"
+          },
+          "session": {
+            "default": "default",
+            "type": "string"
+          },
+          "dry_run": {
+            "default": false,
+            "type": "boolean"
+          },
+          "commands": {
+            "default": "",
+            "type": "string"
+          },
+          "parallel": {
+            "default": false,
+            "type": "boolean"
+          }
+        }
+      },
+      "search_files": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "pattern": {
+            "type": "string"
+          },
+          "root": {
+            "default": ".",
+            "type": "string"
+          },
+          "max_results": {
+            "default": 100,
+            "type": "integer"
+          },
+          "session": {
+            "default": "default",
+            "type": "string"
+          }
+        },
+        "required": [
+          "pattern"
+        ]
+      },
+      "ssh_x5": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string"
+          },
+          "password": {
+            "default": "",
+            "type": "string"
+          },
+          "timeout": {
+            "default": 45,
+            "type": "integer"
+          },
+          "session": {
+            "default": "ssh",
+            "type": "string"
+          }
+        },
+        "required": [
+          "command"
+        ]
+      },
+      "view_image": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "session": {
+            "default": "default",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ]
+      },
+      "write_file": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "content": {
+            "type": "string"
+          },
+          "mode": {
+            "default": "overwrite",
+            "type": "string"
+          },
+          "session": {
+            "default": "default",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "content"
+        ]
+      }
+    }
+  },
+  "http": {
+    "healthz": {
+      "status": 200,
+      "keys": [
+        "ok",
+        "pid",
+        "uptime_sec"
+      ]
+    },
+    "secret_healthz": {
+      "status": 200,
+      "keys": [
+        "ok",
+        "pid",
+        "uptime_sec"
+      ]
+    },
+    "healthz_via_proxy_header": {
+      "status": 404
+    },
+    "download_invalid_token": {
+      "status": 404,
+      "body": "Expired or invalid download token"
+    },
+    "download_valid_token": {
+      "status": 200,
+      "body": "hello world\nsecond line\nthird line\n"
+    },
+    "image_link": {
+      "status": 200,
+      "sha256": "0dcb618962d270d58450e1ff304f46d2e1a8471f228973a8a7f633631d3a5948"
+    },
+    "clients": {
+      "status": 200,
+      "keys": [
+        "active_calls",
+        "clients",
+        "ok",
+        "recent_calls"
+      ]
+    }
+  }
+}

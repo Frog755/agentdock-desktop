@@ -1,0 +1,232 @@
+{
+  "tool": "computer_use",
+  "cases": [
+    {
+      "case": "driver_missing",
+      "args": {
+        "action": "status"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "ERROR [NOT_FOUND] 未找到 cua-driver（<TMP>/fakebin/cua-driver）。请先安装或设置 AGENTDOCK_CUA_BIN。"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "empty_action",
+      "args": {
+        "action": ""
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "ERROR [ValueError] action 不能为空（示例: status / list_tools / list_windows / get_window_state / click）"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "list_tools",
+      "args": {
+        "action": "list_tools"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "click",
+            "type_text",
+            "get_window_state"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "describe",
+      "args": {
+        "action": "describe",
+        "args": "{\"tool\": \"click\"}"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "tool: click",
+            "params: {\"x\": \"int\", \"y\": \"int\"}"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "describe_without_name",
+      "args": {
+        "action": "describe",
+        "args": ""
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "ERROR [ValueError] describe 需要在 args 中提供工具名，例如 args='click' 或 args='{\"tool\":\"click\"}'"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "status",
+      "args": {
+        "action": "status"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "fake cua-driver: running (--socket <TMP>/run/cua.sock)",
+            "",
+            "check_permissions:",
+            "{\"accessibility\": true, \"screen_recording\": false}"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "doctor",
+      "args": {
+        "action": "doctor"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "doctor: all checks passed",
+            "",
+            "doctor: one warning on stderr"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "call_injects_session",
+      "args": {
+        "action": "list_windows",
+        "args": "{\"pid\": 42}"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "{",
+            "  \"tool\": \"list_windows\",",
+            "  \"payload\": {",
+            "    \"pid\": 42,",
+            "    \"session\": \"agentdock\"",
+            "  }",
+            "}"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "call_no_session_tool",
+      "args": {
+        "action": "get_screen_size"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "{",
+            "  \"tool\": \"get_screen_size\",",
+            "  \"payload\": {}",
+            "}"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "call_with_screenshot",
+      "args": {
+        "action": "get_window_state",
+        "args": "{\"pid\": 42}"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "{",
+            "  \"tool\": \"get_window_state\",",
+            "  \"screenshot_png_b64\": \"<已附带图片: 2×3 0.1KB>\"",
+            "}"
+          ]
+        },
+        {
+          "type": "image",
+          "mimeType": "image/png",
+          "bytes": 73,
+          "sha256": "0dcb618962d270d58450e1ff304f46d2e1a8471f228973a8a7f633631d3a5948"
+        }
+      ]
+    },
+    {
+      "case": "call_failure",
+      "args": {
+        "action": "fail_me"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "ERROR [RuntimeError] boom: fail_me exploded"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "bad_args_json",
+      "args": {
+        "action": "click",
+        "args": "{bad"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "ERROR [ValueError] args 不是合法 JSON：Expecting property name enclosed in double quotes: line 1 column 2 (char 1)"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "args_not_object",
+      "args": {
+        "action": "click",
+        "args": "[1, 2]"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "ERROR [ValueError] args 必须是 JSON 对象（如 '{\"pid\": 1234}'）"
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,157 @@
+{
+  "tool": "grep_files",
+  "cases": [
+    {
+      "case": "single_file_matches",
+      "args": {
+        "pattern": "needle",
+        "root": "grep"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "one.txt:2:find the needle here",
+            "one.txt:4:another needle line",
+            "",
+            "共 2 处命中（本次返回 2 行）"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "file_root_context",
+      "args": {
+        "pattern": "needle",
+        "root": "grep/one.txt",
+        "context": 1
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "one.txt-1-first line",
+            "one.txt:2:find the needle here",
+            "one.txt-3-middle",
+            "one.txt:4:another needle line",
+            "one.txt-5-common word",
+            "",
+            "共 2 处命中（本次返回 5 行）"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "glob_filter",
+      "args": {
+        "pattern": "common",
+        "root": "grep",
+        "glob": "*.md"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "two.md:2:common word",
+            "two.md:3:common again",
+            "",
+            "共 2 处命中（本次返回 2 行）"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "files_only",
+      "args": {
+        "pattern": "common",
+        "root": "grep",
+        "files_only": true
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "two.md (2)",
+            "one.txt (1)",
+            "",
+            "共 2 个文件、3 处命中（本次返回 2 行）"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "multi_patterns",
+      "args": {
+        "patterns": "needle|zzz_nomatch",
+        "root": "grep"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "===== needle @ grep",
+            "one.txt:2:find the needle here",
+            "one.txt:4:another needle line",
+            "",
+            "共 2 处命中（本次返回 2 行）",
+            "",
+            "===== zzz_nomatch @ grep",
+            "(无匹配)"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "no_match",
+      "args": {
+        "pattern": "zzz_nomatch",
+        "root": "grep"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "(无匹配)"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "missing_root",
+      "args": {
+        "pattern": "needle",
+        "root": "grep/nope"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "ERROR [NOT_FOUND] 路径不存在: <TMP>/ws/grep/nope"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "empty_pattern",
+      "args": {
+        "pattern": ""
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "ERROR [ValueError] 请提供 pattern，或用 patterns 一次搜多个模式"
+          ]
+        }
+      ]
+    }
+  ]
+}

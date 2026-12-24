@@ -1,0 +1,216 @@
+{
+  "tool": "recycle_delete",
+  "cases": [
+    {
+      "case": "delete_one",
+      "args": {
+        "path": "rd/rd_one.txt"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "OK 已移入回收站: <TMP>/ws/rd/rd_one.txt",
+            "（还原用 recycle_delete(action=\"list\") 找到条目，再 action=\"restore\"）"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "delete_multi_with_missing",
+      "args": {
+        "path": "rd/rd_two.txt|rd/missing.txt"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "OK 已移入回收站: <TMP>/ws/rd/rd_two.txt",
+            "SKIP 不存在: <TMP>/ws/rd/missing.txt",
+            "（还原用 recycle_delete(action=\"list\") 找到条目，再 action=\"restore\"）"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "outside_roots_denied",
+      "args": {
+        "path": "<TMP>/outside/x.txt"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "ERROR [DENIED] 写路径不在允许的根目录内: <TMP>/outside/x.txt（允许: <TMP>/ws）"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "list",
+      "args": {
+        "action": "list",
+        "limit": 10
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "  1. rd_two.txt",
+            "     原路径: <TMP>/ws/rd/rd_two.txt",
+            "     删除于: <TS>",
+            "  2. rd_one.txt",
+            "     原路径: <TMP>/ws/rd/rd_one.txt",
+            "     删除于: <TS>",
+            "  3. rm_me.txt",
+            "     原路径: <TMP>/ws/fixtures/rm_me.txt",
+            "     删除于: <TS>",
+            "（共显示 3 条；还原用 recycle_delete(action=\"restore\", path=\"<文件名或原路径>\")）"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "restore_one",
+      "args": {
+        "action": "restore",
+        "path": "rd_one.txt"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "OK 已还原: <TMP>/ws/rd/rd_one.txt"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "restore_not_in_trash",
+      "args": {
+        "action": "restore",
+        "path": "never_deleted.txt"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "SKIP 回收站里找不到: never_deleted.txt"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "restore_conflict",
+      "args": {
+        "action": "restore",
+        "path": "rd_two.txt"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "FAIL 原位置已存在同名文件，未覆盖: <TMP>/ws/rd/rd_two.txt（可先改名再还原）"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "snapshots_filtered",
+      "args": {
+        "action": "snapshots",
+        "path": "existing.txt"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "  1. 批次 <STAMP> | <TS> | write_file | session=default | 1 文件",
+            "       - <TMP>/ws/write/existing.txt",
+            "（共显示 1 个批次；一键回滚用 recycle_delete(action=\"rollback\", path=\"<batch_id 或 latest>\")）"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "snapshots_after_failed_patch",
+      "args": {
+        "action": "snapshots",
+        "path": "g.txt"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "  1. 批次 <STAMP> | <TS> | apply_patch | session=default | 1 文件",
+            "       - <TMP>/ws/patchrepo/g.txt",
+            "  2. 批次 <STAMP> | <TS> | apply_patch | session=default | 1 文件",
+            "       - <TMP>/ws/patchrepo/g.txt",
+            "  3. 批次 <STAMP> | <TS> | write_file | session=default | 1 文件",
+            "       - <TMP>/ws/write/existing.txt",
+            "（共显示 3 个批次；一键回滚用 recycle_delete(action=\"rollback\", path=\"<batch_id 或 latest>\")）"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "rollback_latest",
+      "args": {
+        "action": "rollback",
+        "path": "latest",
+        "session": "golden-rb"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "批次 <STAMP>（<TS> · write_file）回滚结果:",
+            "OK 已回滚: <TMP>/ws/rb/rb_target.txt ← <SNAP>-rb_target.txt",
+            "（回滚前已自动留存安全快照批次 <STAMP>，如需撤销回滚可再次 rollback）"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "rollback_unknown_batch",
+      "args": {
+        "action": "rollback",
+        "path": "<STAMP>"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "ERROR [ValueError] 未找到快照批次: <STAMP>（先用 recycle_delete(action=\"snapshots\") 查看可用批次）"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "unknown_action",
+      "args": {
+        "action": "purge"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "ERROR [ValueError] 未知 action: purge（可选 delete / list / restore / snapshots / rollback）"
+          ]
+        }
+      ]
+    }
+  ]
+}

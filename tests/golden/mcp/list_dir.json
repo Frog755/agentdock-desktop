@@ -1,0 +1,92 @@
+{
+  "tool": "list_dir",
+  "cases": [
+    {
+      "case": "depth_1",
+      "args": {
+        "path": "listing"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "DIR               sub",
+            "FILE           4  b.txt",
+            "FILE           4  c.md"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "depth_2",
+      "args": {
+        "path": "listing",
+        "depth": 2
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "DIR               sub",
+            "FILE           6  sub/inner.txt",
+            "FILE           4  b.txt",
+            "FILE           4  c.md"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "multi_paths",
+      "args": {
+        "paths": "listing|listing/sub"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "===== listing",
+            "DIR               sub",
+            "FILE           4  b.txt",
+            "FILE           4  c.md",
+            "",
+            "===== listing/sub",
+            "FILE           6  inner.txt"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "not_a_dir",
+      "args": {
+        "path": "listing/b.txt"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "ERROR [NOT_FOUND] 不是目录: <TMP>/ws/listing/b.txt"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "missing_dir",
+      "args": {
+        "path": "listing/nope"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "ERROR [NOT_FOUND] 不是目录: <TMP>/ws/listing/nope"
+          ]
+        }
+      ]
+    }
+  ]
+}

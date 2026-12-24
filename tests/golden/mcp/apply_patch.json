@@ -1,0 +1,176 @@
+{
+  "tool": "apply_patch",
+  "cases": [
+    {
+      "case": "dry_run",
+      "args": {
+        "patch": "--- a/p.txt\n+++ b/p.txt\n@@ -1,3 +1,3 @@\n a\n-b\n+B\n c\n",
+        "root": "patch",
+        "dry_run": true
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "OK [DRYRUN] patch 校验通过（-p1，root=<TMP>/ws/patch），将涉及 1 个文件（未改动任何文件）:",
+            "  p.txt"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "patch_tool",
+      "args": {
+        "patch": "--- a/p.txt\n+++ b/p.txt\n@@ -1,3 +1,3 @@\n a\n-b\n+B\n c\n",
+        "root": "patch"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "OK 已通过 patch 应用补丁（-p1，root=<TMP>/ws/patch），涉及 1 个文件:",
+            "  p.txt",
+            "写前快照（1 个，批次 <STAMP>，一键回滚: recycle_delete(action=\"rollback\", path=\"<STAMP>\")）:",
+            "  <TMP>/data/backups/<DATE>/<SNAP>-p.txt"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "new_file",
+      "args": {
+        "patch": "--- /dev/null\n+++ b/created.txt\n@@ -0,0 +1 @@\n+created\n",
+        "root": "patch"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "OK 已通过 patch 应用补丁（-p1，root=<TMP>/ws/patch），涉及 1 个文件:",
+            "  created.txt"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "path_escape_denied",
+      "args": {
+        "patch": "--- a/../escape.txt\n+++ b/../escape.txt\n@@ -0,0 +1 @@\n+x\n",
+        "root": "patch"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "ERROR [DENIED] 补丁路径逃出 root 目录: b/../escape.txt → <TMP>/ws/escape.txt"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "absolute_path_denied",
+      "args": {
+        "patch": "--- /etc/hostname\n+++ /etc/hostname\n@@ -1 +1 @@\n-a\n+b\n",
+        "root": "patch"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "ERROR [DENIED] 补丁路径不能是绝对路径: /etc/hostname"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "delete_file_denied",
+      "args": {
+        "patch": "--- a/p.txt\n+++ /dev/null\n@@ -1,3 +0,0 @@\n-a\n-B\n-c\n",
+        "root": "patch"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "ERROR [DENIED] 补丁包含删除文件（a/p.txt），硬删除已禁用；请改用 recycle_delete 删除后再应用其余改动"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "not_a_diff",
+      "args": {
+        "patch": "hello",
+        "root": "patch"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "ERROR [ValueError] 未在补丁中找到 ---/+++ 文件头，不是有效的统一 diff"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "git_apply",
+      "args": {
+        "patch": "--- a/g.txt\n+++ b/g.txt\n@@ -1,3 +1,3 @@\n x\n-y\n+Y\n z\n",
+        "root": "patchrepo"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "OK 已通过 git apply 应用补丁（-p1，root=<TMP>/ws/patchrepo），涉及 1 个文件:",
+            "  g.txt",
+            "写前快照（1 个，批次 <STAMP>，一键回滚: recycle_delete(action=\"rollback\", path=\"<STAMP>\")）:",
+            "  <TMP>/data/backups/<DATE>/<SNAP>-g.txt"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "git_apply_mismatch",
+      "args": {
+        "patch": "--- a/g.txt\n+++ b/g.txt\n@@ -1,3 +1,3 @@\n x\n-y\n+Y\n z\n",
+        "root": "patchrepo"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "ERROR [ValueError] git apply 校验失败（未改动任何文件）:",
+            "error: patch failed: g.txt:1",
+            "error: g.txt: patch does not apply"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "missing_root",
+      "args": {
+        "patch": "--- a/p.txt\n+++ b/p.txt\n@@ -1,3 +1,3 @@\n a\n-b\n+B\n c\n",
+        "root": "patch/nope"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "ERROR [NOT_FOUND] cwd 不是已存在的目录: <TMP>/ws/patch/nope"
+          ]
+        }
+      ]
+    }
+  ]
+}

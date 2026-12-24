@@ -1,0 +1,140 @@
+{
+  "tool": "write_file",
+  "cases": [
+    {
+      "case": "create",
+      "args": {
+        "path": "write/new.txt",
+        "content": "fresh\n"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "OK 已写入 <TMP>/ws/write/new.txt（6 字符）"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "create_nested_dirs",
+      "args": {
+        "path": "write/deep/er/file.txt",
+        "content": "deep\n"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "OK 已写入 <TMP>/ws/write/deep/er/file.txt（5 字符）"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "overwrite_with_snapshot",
+      "args": {
+        "path": "write/existing.txt",
+        "content": "new content\n"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "OK 已写入 <TMP>/ws/write/existing.txt（12 字符）",
+            "写前快照（批次 <STAMP>）: <TMP>/data/backups/<DATE>/<SNAP>-existing.txt",
+            "还原: cp <TMP>/data/backups/<DATE>/<SNAP>-existing.txt <TMP>/ws/write/existing.txt"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "append",
+      "args": {
+        "path": "write/log.txt",
+        "content": "more\n",
+        "mode": "append"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "OK 已追加到 <TMP>/ws/write/log.txt（+5 字符，现共 11 字节）"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "bad_mode",
+      "args": {
+        "path": "write/x.txt",
+        "content": "x",
+        "mode": "prepend"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "ERROR [ValueError] 未知 mode: prepend（可选 overwrite / append）"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "outside_roots_denied",
+      "args": {
+        "path": "<TMP>/outside/evil.txt",
+        "content": "x"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "ERROR [DENIED] 写路径不在允许的根目录内: <TMP>/outside/evil.txt（允许: <TMP>/ws）"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "traversal_denied",
+      "args": {
+        "path": "../outside/evil2.txt",
+        "content": "x"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "ERROR [DENIED] 写路径不在允许的根目录内: <TMP>/outside/evil2.txt（允许: <TMP>/ws）"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "overwrite_for_rollback",
+      "args": {
+        "path": "rb/rb_target.txt",
+        "content": "version 2\n",
+        "session": "golden-rb"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "OK 已写入 <TMP>/ws/rb/rb_target.txt（10 字符）",
+            "写前快照（批次 <STAMP>）: <TMP>/data/backups/<DATE>/<SNAP>-rb_target.txt",
+            "还原: cp <TMP>/data/backups/<DATE>/<SNAP>-rb_target.txt <TMP>/ws/rb/rb_target.txt"
+          ]
+        }
+      ]
+    }
+  ]
+}
