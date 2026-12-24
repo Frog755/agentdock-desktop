@@ -53,3 +53,15 @@
   - `scripts/server.py`
   - `agentdock_desktop/supervisor.py`、`agentdock_desktop/ui/index.html`
   - 基准脚本：`/home/frog/ai_workspace/deepseek_workspace/agentdock-v4-upgrade/scripts/`
+
+## [2026-12-24 21:00] 本机打包并替换运行实例
+
+- **背景/动机**: 用户要求合并最新改动、打包编译，并在本机直接替换旧版运行。
+- **核心操作**:
+  1. 确认 feat/nova-ui（v6）已全部包含在 feat/v4-upgrade 中；main 快进到 ac7b85c。main 上旧的未提交 UI 改动存入 stash@{0}，未丢弃。
+  2. 在隔离 venv 中按 CI 步骤用 PyInstaller 打包，libxcb-cursor 取自旧 AppImage；spec 排除 PyQt5/PyQt6/PySide2（本机装有 PyQt5 时 PyInstaller 会中止）。随后用 appimagetool 生成 AppImage。
+  3. 旧版先通过 /api/action/stop 停掉 Server 和隧道，再结束主进程；旧 AppImage 备份为 `~/.local/bin/AgentDock-x86_64.AppImage.v3.2.4.bak`；新版装到原路径，用桌面会话环境启动。
+- **影响/结果**: 新实例 v4.0.0：托盘为 Qt；4 条东京边缘连接；四个 condition 全部 True；公网 MCP 17 个工具可用，run_command 正常；SSE 每约 3 秒推送一次。开机自启与桌面图标指向的路径未变。
+- **关联文件**:
+  - `agentdock.spec`
+  - 构建产物：`/home/frog/ai_workspace/deepseek_workspace/agentdock-v4-upgrade/build/`
