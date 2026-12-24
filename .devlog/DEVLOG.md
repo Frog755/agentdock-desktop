@@ -65,3 +65,14 @@
 - **关联文件**:
   - `agentdock.spec`
   - 构建产物：`/home/frog/ai_workspace/deepseek_workspace/agentdock-v4-upgrade/build/`
+
+## [2026-12-24 21:35] 发布 v4.0.0，本机改为运行官方构建
+
+- **背景/动机**: 用户要求推送 main、CI 全部通过后发布 Release、更新 README，并在本机改用 Release 中的官方 AppImage。
+- **核心操作**:
+  1. 第一轮 CI 中 Windows 上 5 个重构保护测试失败，原因都是测试本身带了 POSIX 假设（`~` 展开、可执行位、无盘符链接、二进制名），改为按平台断言；第二轮四个测试任务全部通过。
+  2. README 换上用脱敏演示数据拍的新界面截图（单浏览器、前台、nice -n 15），并补充 v4 稳定性与性能说明；打 v4.0.0 tag 后，CI 完成打包和发布，latest.json 已指向 4.0.0。
+  3. 下载官方 AppImage 并校验 SHA256，停掉本地构建版后替换原路径，用桌面会话环境启动；本地构建产物（约 1.1G）已清理。
+- **影响/结果**: 本机运行官方 v4.0.0，状态全链路畅通；公网 MCP 调用正常，run_command 中位约 0.8 秒；检查更新显示已是最新。
+- **关联文件**:
+  - `tests/test_stage9_refactor_guard.py`、`README.md`、`docs/images/*.png`
