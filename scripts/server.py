@@ -6848,7 +6848,10 @@ if __name__ == "__main__":
     # 传输层参数（uvicorn 默认值在这套链路上都不合适）：
     #   timeout_keep_alive 默认 5s —— MCP 是长连接+突发请求模式，空闲 5 秒就被服务端单方面
     #     关掉，客户端下次调用要重建 TCP/TLS（经 Cloudflare 边缘约 200~400ms），表现为
-    #     「偶发首包卡顿 / 工具调用超时」。放到 75s，长空闲由 SSE 心跳(15s)兜底。
+    #     「偶发首包卡顿 / 工具调用超时」。
+    #     而且必须比 cloudflared 的源站空闲连接保留时间（originRequest.keepAliveTimeout，默认 90s）更长：
+    #     否则 uvicorn 先关掉一条 cloudflared 还以为可用的空闲连接，恰好落在这条连接上的 POST
+    #     （请求体不可重放，cloudflared 不会自动重试）直接变成 502。故默认 120s。
     #   h11 默认 16KB 请求头上限，对超长 JWT / 自定义头偏紧 → 64KB。
     #   backlog / limit_concurrency：突发连接时不把事件循环拖死。
     uvicorn.run(
@@ -6856,7 +6859,7 @@ if __name__ == "__main__":
         host="127.0.0.1",
         port=PORT,
         log_level="info",
-        timeout_keep_alive=75,
+        timeout_keep_alive=int(os.environ.get("AGENTDOCK_KEEPALIVE_SEC", "120")),
         timeout_graceful_shutdown=10,
         limit_concurrency=64,
         backlog=2048,
