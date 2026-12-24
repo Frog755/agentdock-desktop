@@ -2448,6 +2448,7 @@ body.has-savebar .page-wrap { padding-bottom: 140px; }
     { id: 'tun', name: '公网隧道', gx: 0, gy: 1, kind: 'white', go: 'network' },
     { id: 'guard', name: '安全护栏', gx: 1, gy: 1, kind: 'white', go: 'settings' },
   ];
+  const LED_OK = [0.12, 1.0, 0.48], LED_WARN = [1.0, 0.62, 0.14], LED_BLUE = [0.42, 0.6, 1.0], LED_IDLE = [0.5, 0.54, 0.6], LED_OFF = [0, 0, 0];
   const DOCK_GEO = { S: 112, G: 18, T: 28, L: 18 };
   const DOCK_PAL = { white: ['#262A35', '#BCC2D0'], blue: ['#172A70', '#6889F4'], off: ['#16181E', '#3F4451'] };
   const DOCK_PAL_L = { white: ['#AEB5C4', '#ECEEF3'], blue: ['#2A47B2', '#7B99FF'], off: ['#C3C7D0', '#E0E3E9'] };
@@ -2597,11 +2598,17 @@ body.has-savebar .page-wrap { padding-bottom: 140px; }
         busy: [srv && active, srv && active, false, false],
         power: srv ? 1 : 0,
         blueBusy: srv && active,
+        led: [
+          !srv ? LED_OFF : (active ? LED_BLUE : (online ? LED_OK : LED_IDLE)),
+          LED_OFF,
+          tunOff ? LED_OFF : (tun ? LED_OK : LED_WARN),
+          !srv ? LED_OFF : ((cfg.guard_mode === 'compat' || cfg.no_confirm) ? LED_WARN : LED_OK),
+        ],
+        blink: [srv && active, false, !tunOff && !tun, false],
       });
 
       const topId = (st.tool_history && st.tool_history[0] && st.tool_history[0].id) || null;
       if (srv && this.lastCallId && topId && topId !== this.lastCallId) this.pulse();
-      else if (srv && active && Date.now() - this.lastAmbient > 2600) this.pulse();
       this.lastCallId = topId;
     },
   };
@@ -2625,6 +2632,7 @@ uniform vec2 uRes;
 uniform float uTime;
 uniform vec2 uCam;
 uniform vec4 uSlab[4];
+uniform vec4 uLed[4];
 uniform vec4 uBlue;
 uniform float uDark;
 uniform float uLamp;
@@ -2632,9 +2640,14 @@ uniform float uBob;
 uniform vec3 uBgS;
 out vec4 outColor;
 
+// Geometry: each slab is a glazed ceramic cap on a bead-blasted aluminium body,
+// split by a machined parting groove.
 const float H = 0.13;
-const float RB = 0.055;
+const float RB = 0.034;
 const float RC = 0.25;
+const float GY = -0.032;
+const float GW = 0.0042;
+const float GD = 0.008;
 const float BASE = 0.42;
 const float FOCAL = 4.0;
 const float DIST = 7.4;
@@ -2646,28 +2659,35 @@ const vec2 C0 = vec2(-0.588, -0.588);
 const vec2 C1 = vec2(0.588, -0.588);
 const vec2 C2 = vec2(-0.588, 0.588);
 const vec2 C3 = vec2(0.588, 0.588);
+const vec2 LEDP = vec2(0.315, 0.315);
 
 vec3 gBmin;
 vec3 gBmax;
+float gPix;
 
 vec2 cen(int i) { return i == 0 ? C0 : (i == 1 ? C1 : (i == 2 ? C2 : C3)); }
 float slabY(int i) { return BASE + H + uSlab[i].x + uBob; }
 
+float rrect2(vec2 p, float hs, float r) {
+  vec2 q = abs(p) - vec2(hs - r);
+  return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+}
+
 float sdSlab(vec3 q) {
-  vec2 qq = abs(q.xz) - vec2(0.5 - RC);
-  float d2 = length(max(qq, 0.0)) + min(max(qq.x, qq.y), 0.0) - (RC - RB);
-  vec2 w = vec2(d2, abs(q.y) - (H - RB));
-  return min(max(w.x, w.y), 0.0) + length(max(w, 0.0)) - RB;
+  float d2 = rrect2(q.xz, 0.5, RC);
+  vec2 w = vec2(d2 + RB, abs(q.y) - (H - RB));
+  float d = min(max(w.x, w.y), 0.0) + length(max(w, 0.0)) - RB;
+  float g = max(abs(q.y - GY) - GW, -(d2 + GD));
+  return max(d, -g);
 }
 
 vec2 map(vec3 p) {
-  vec2 res = vec2(1e9, -1.0);
-  for (int i = 0; i < 4; i++) {
-    vec2 c = cen(i);
-    float d = sdSlab(p - vec3(c.x, slabY(i), c.y));
-    if (d < res.x) res = vec2(d, float(i));
-  }
-  return res;
+  // Nearest slab by quadrant, plus a conservative bound for the gap so marching never overshoots.
+  int i = (p.x > 0.0 ? 1 : 0) + (p.z > 0.0 ? 2 : 0);
+  vec2 c = cen(i);
+  float d = sdSlab(p - vec3(c.x, slabY(i), c.y));
+  float gap = min(abs(p.x), abs(p.z)) + 0.088;
+  return vec2(min(d, gap), float(i));
 }
 float mapD(vec3 p) { return map(p).x; }
 
@@ -2692,22 +2712,37 @@ vec2 march(vec3 ro, vec3 rd, float tmin, float tmax, int maxSteps) {
   return vec2(-1.0);
 }
 
+// Primary ray also records its closest approach, used for silhouette anti-aliasing.
+vec2 marchP(vec3 ro, vec3 rd, float tmin, float tmax, out float cR, out float cT) {
+  float t = tmin;
+  cR = 1e9;
+  cT = tmin;
+  for (int i = 0; i < 72; i++) {
+    vec2 h = map(ro + rd * t);
+    if (h.x < 0.0004 * t) return vec2(t, h.y);
+    float r = h.x / t;
+    if (r < cR) { cR = r; cT = t; }
+    t += h.x;
+    if (t > tmax) break;
+  }
+  return vec2(-1.0);
+}
+
 vec3 calcNormal(vec3 p) {
-  const float e = 0.0007;
+  const float e = 0.0006;
   const vec2 k = vec2(1.0, -1.0);
   return normalize(k.xyy * mapD(p + k.xyy * e) + k.yyx * mapD(p + k.yyx * e) + k.yxy * mapD(p + k.yxy * e) + k.xxx * mapD(p + k.xxx * e));
 }
 
-// iq soft shadow with inner penumbra
 float softShadow(vec3 ro, vec3 rd, float k) {
   vec2 bb = iBox(ro, rd, gBmin, gBmax);
   if (bb.y <= max(bb.x, 0.0)) return 1.0;
   float res = 1.0;
-  float t = max(bb.x, 0.02);
-  for (int i = 0; i < 22; i++) {
+  float t = max(bb.x, 0.012);
+  for (int i = 0; i < 24; i++) {
     float h = mapD(ro + rd * t);
     res = min(res, k * h / t);
-    t += clamp(h, 0.01, 0.2);
+    t += clamp(h, 0.006, 0.2);
     if (res < -1.0 || t > bb.y) break;
   }
   res = max(res, -1.0);
@@ -2717,17 +2752,39 @@ float softShadow(vec3 ro, vec3 rd, float k) {
 float calcAO(vec3 p, vec3 n) {
   float occ = 0.0;
   float sca = 1.0;
-  for (int i = 0; i < 3; i++) {
-    float h = 0.015 + 0.06 * float(i);
+  for (int i = 0; i < 4; i++) {
+    float h = 0.006 + 0.04 * float(i);
     occ += (h - mapD(p + n * h)) * sca;
-    sca *= 0.75;
+    sca *= 0.72;
   }
-  return clamp(1.0 - 2.8 * occ, 0.0, 1.0);
+  return clamp(1.0 - 3.2 * occ, 0.0, 1.0);
 }
 
-float rrect(vec2 p, float hs, float r) {
-  vec2 q = abs(p) - vec2(hs - r);
-  return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+float hash13(vec3 p3) {
+  p3 = fract(p3 * 0.1031);
+  p3 += dot(p3, p3.zyx + 31.32);
+  return fract((p3.x + p3.y) * p3.z);
+}
+float hash12(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+float vnoise(vec3 x) {
+  vec3 i = floor(x);
+  vec3 f = fract(x);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(hash13(i), hash13(i + vec3(1, 0, 0)), f.x), mix(hash13(i + vec3(0, 1, 0)), hash13(i + vec3(1, 1, 0)), f.x), f.y),
+             mix(mix(hash13(i + vec3(0, 0, 1)), hash13(i + vec3(1, 0, 1)), f.x), mix(hash13(i + vec3(0, 1, 1)), hash13(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+}
+// Perturb a normal with noise; amplitude fades once the pattern is smaller than a pixel.
+vec3 bumpN(vec3 n, vec3 p, float freq, float amp, float fpw) {
+  amp *= 1.0 - smoothstep(0.25, 0.75, freq * fpw);
+  if (amp < 1e-4) return n;
+  vec3 x = p * freq;
+  vec3 g = vec3(vnoise(x), vnoise(x.yzx + 17.3), vnoise(x.zxy + 41.7)) - 0.5;
+  g -= dot(g, n) * n;
+  return normalize(n - g * amp);
 }
 
 vec3 aces(vec3 x) {
@@ -2735,88 +2792,162 @@ vec3 aces(vec3 x) {
 }
 vec3 toDisplay(vec3 lin, float expo) { return pow(aces(lin * expo), vec3(1.0 / 2.2)); }
 
-float hash12(vec2 p) {
-  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
-  p3 += dot(p3, p3.yzx + 33.33);
-  return fract((p3.x + p3.y) * p3.z);
+// Photographic studio: graded backdrop, overhead key softbox, vertical rim strip, front fill.
+// Edge softness grows with roughness, which stands in for prefiltered reflections.
+// Precomputed softbox bases (constant per light) keep this cheap enough to call per material.
+float softboxB(vec3 r, vec3 k, vec3 tx, vec3 ty, vec2 hs, float s) {
+  float c = dot(r, k);
+  if (c <= 0.05) return 0.0;
+  vec2 uv = vec2(dot(r, tx), dot(r, ty)) / c;
+  vec2 q = abs(uv) - hs;
+  float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0);
+  return 1.0 - smoothstep(-s, s, d);
+}
+vec3 studio(vec3 r, float rough) {
+  float s = 0.015 + rough * 0.8;
+  float nrm = 1.0 / (1.0 + rough * 2.2);
+  vec3 sky = mix(vec3(0.60, 0.62, 0.68), vec3(0.008, 0.010, 0.016), uDark);
+  vec3 gr = mix(vec3(0.42, 0.42, 0.41), vec3(0.004, 0.004, 0.006), uDark);
+  vec3 c = mix(gr, sky, smoothstep(-0.3, 0.5, r.y));
+  c += mix(vec3(0.30, 0.30, 0.31), vec3(0.020, 0.023, 0.034), uDark) * exp(-abs(r.y - 0.05) * 7.0);
+  float L = uLamp * nrm;
+  c += softboxB(r, vec3(-0.28107, 0.92352, -0.26099), vec3(-0.68045, 0.00000, 0.73279), vec3(0.67675, 0.38356, 0.62841), vec2(0.62, 0.66), s) * mix(2.4, 5.2, uDark) * L;
+  c += softboxB(r, vec3(-0.53069, 0.66086, -0.53069), vec3(-0.70711, 0.00000, 0.70711), vec3(0.46730, 0.75051, 0.46730), vec2(0.85, 0.16), s) * mix(3.0, 6.5, uDark) * L;
+  c += softboxB(r, vec3(0.93257, 0.00000, -0.36099), vec3(-0.36099, 0.00000, -0.93257), vec3(0.00000, 1.00000, 0.00000), vec2(0.06, 1.3), s) * mix(1.6, 3.8, uDark) * L;
+  c += softboxB(r, vec3(-0.39873, 0.00000, 0.91707), vec3(0.91707, 0.00000, 0.39873), vec3(0.00000, 1.00000, -0.00000), vec2(0.045, 1.3), s) * mix(0.7, 1.5, uDark) * L;
+  c += softboxB(r, vec3(0.42158, 0.40151, 0.81305), vec3(0.88775, 0.00000, -0.46032), vec3(-0.18482, 0.91586, -0.35644), vec2(0.5, 0.2), s) * mix(0.4, 0.6, uDark) * L;
+  return c;
+}
+vec3 irr(vec3 n) {
+  vec3 up = mix(vec3(0.92, 0.93, 0.97), vec3(0.055, 0.062, 0.09), uDark);
+  vec3 dn = mix(vec3(0.38, 0.38, 0.37), vec3(0.008, 0.008, 0.01), uDark);
+  return mix(dn, up, n.y * 0.5 + 0.5);
 }
 
-vec3 envLin(vec3 r) {
-  vec3 sky = mix(vec3(0.66, 0.68, 0.74), vec3(0.014, 0.016, 0.026), uDark);
-  vec3 gr = mix(vec3(0.52, 0.52, 0.50), vec3(0.004), uDark);
-  vec3 e = mix(gr, sky, smoothstep(-0.2, 0.4, r.y));
-  e += smoothstep(0.80, 0.97, r.y) * uLamp * mix(vec3(1.8), vec3(3.2, 3.35, 3.8), uDark);
-  return e;
-}
-
-vec3 shadeSlab(vec3 p, vec3 n, vec3 rd, int id, bool cheap) {
+vec3 shadeSlab(vec3 p, vec3 n, vec3 rd, int id, bool cheap, float fpw) {
   vec4 s = uSlab[id];
+  vec2 c = cen(id);
+  vec3 q = p - vec3(c.x, slabY(id), c.y);
+  float d2 = rrect2(q.xz, 0.5, RC);
   bool isBlue = id == 1;
-  float top = smoothstep(0.55, 0.9, n.y);
-  vec3 alb = mix(vec3(0.80, 0.81, 0.84), vec3(0.78, 0.79, 0.82), uDark) * mix(0.9, 1.0, top);
-  if (isBlue) alb = mix(vec3(0.04, 0.07, 0.26), vec3(0.18, 0.30, 0.92), top);
-  alb = mix(alb, vec3(0.96, 0.60, 0.18), s.z * top * 0.85);
-  alb *= mix(1.0, mix(0.62, 0.20, uDark), s.y);
-  vec3 lf = normalize(vec3(0.55, 0.32, 0.78));
-  float keyI = mix(1.25, 2.2, uDark) * uLamp;
-  float fillI = mix(0.40, 0.15, uDark);
-  float sh = cheap ? 1.0 : softShadow(p + n * 0.003, LK, 9.0);
+  bool cap = q.y > GY;
+  float topness = smoothstep(0.6, 0.97, n.y);
+  vec3 v = -rd;
+  float sh = cheap ? 1.0 : softShadow(p + n * 0.003, LK, 12.0);
   float ao = cheap ? 1.0 : calcAO(p, n);
-  vec3 amb = mix(mix(vec3(0.20, 0.21, 0.24), vec3(0.02, 0.022, 0.032), uDark), mix(vec3(0.50, 0.52, 0.58), vec3(0.05, 0.06, 0.09), uDark), n.y * 0.5 + 0.5);
-  vec3 col = alb * (keyI * vec3(1.0, 0.98, 0.95) * max(dot(n, LK), 0.0) * sh + fillI * max(dot(n, lf), 0.0) + amb * ao);
+  float inGroove = (1.0 - smoothstep(GW * 0.6, GW * 2.4, abs(q.y - GY))) * smoothstep(-GD - 0.004, -GD * 0.3, d2);
+  ao *= 1.0 - 0.8 * inGroove;
+
+  vec3 nn = n;
+  if (!cheap) {
+    if (cap && !isBlue) nn = bumpN(nn, q, 34.0, 0.012, fpw);
+    else if (!cap) nn = bumpN(nn, q, 150.0, 0.11, fpw);
+    else nn = bumpN(nn, q, 90.0, 0.03, fpw);
+  }
+  float NdV = max(dot(nn, v), 1e-3);
+  float fr5 = pow(1.0 - NdV, 5.0);
+  vec3 r = reflect(rd, nn);
+  vec3 lpos = TARGET + LK * 5.2;
+  float fall = pow(27.0 / dot(lpos - p, lpos - p), 0.6);
+  float keyI = mix(1.2, 1.05, uDark) * uLamp * fall;
+  float NdL = max(dot(nn, LK), 0.0);
+  vec3 col;
+
+  if (cap && !isBlue) {
+    float smudge = cheap ? 0.5 : vnoise(q * 3.4 + float(id) * 7.13);
+    float rough = mix(0.05, 0.17, smudge);
+    vec3 alb = vec3(0.865, 0.866, 0.852);
+    alb = mix(alb, vec3(0.96, 0.70, 0.36), s.z * topness * 0.28);
+    alb *= mix(1.0, mix(0.82, 0.5, uDark), s.y);
+    col = alb * (keyI * NdL * sh * vec3(1.0, 0.975, 0.94) + irr(nn) * ao);
+    float F = 0.04 + (max(1.0 - rough, 0.04) - 0.04) * fr5;
+    col += studio(r, rough) * F * ao * mix(0.55, 1.0, sh);
+    // Status LED: recessed bezel, glass lens, glow on the glaze.
+    vec4 led = uLed[id];
+    float onTop = topness * step(H - 0.006, q.y);
+    float ld = length(q.xz - LEDP);
+    const float LR = 0.019;
+    float bezel = smoothstep(LR + 0.011, LR + 0.004, ld) * smoothstep(LR - 0.002, LR + 0.002, ld);
+    col *= 1.0 - 0.5 * bezel * onTop;
+    float lens = smoothstep(LR, LR - 0.0035, ld) * onTop;
+    float blink = 1.0;
+    vec3 lc = led.rgb * blink;
+    vec3 lensCol = vec3(0.02, 0.022, 0.026) + lc * mix(2.6, 1.7, uDark);
+    col = mix(col, lensCol, lens);
+    col += lc * exp(-ld * 30.0) * mix(0.5, 0.32, uDark) * onTop * (1.0 - lens);
+    // Lid seam: a pixel-footprint-aware line, so it stays continuous at any resolution.
+    float lw = max(0.0026, fpw * 0.9);
+    float seam = (1.0 - smoothstep(0.0, lw, abs(d2 + 0.06))) * (0.0026 / lw) * onTop;
+    float seamHi = (1.0 - smoothstep(0.0, lw, abs(d2 + 0.06 + lw * 1.6))) * (0.0026 / lw) * onTop;
+    col *= 1.0 - mix(0.22, 0.3, uDark) * seam;
+    col += vec3(0.07) * seamHi * uLamp;
+  } else if (cap) {
+    // Frosted glass lit from inside: brighter toward the edges, hot centre.
+    float pw = uBlue.x * (1.0 + 0.12 * uBlue.y + 0.85 * uBlue.z);
+    float edgeGlow = exp(d2 * 15.0);
+    float center = exp(-dot(q.xz, q.xz) * 4.5);
+    float frost = cheap ? 0.5 : vnoise(q * 60.0);
+    vec3 em = BLUE_L * pw * mix(0.62, 1.0, uDark) * (topness * (0.95 + 0.85 * edgeGlow + 0.45 * center + 0.06 * frost)
+                           + (1.0 - topness) * (0.28 + 0.95 * smoothstep(GY, H, q.y)));
+    col = vec3(0.10, 0.15, 0.40) * (keyI * NdL * sh * 0.35 + irr(nn) * ao * 0.55) + em;
+    float F = 0.04 + 0.96 * fr5;
+    col += studio(r, 0.14) * F * 0.85;
+  } else {
+    // Bead-blasted aluminium body; blue anodised under the gateway.
+    vec3 F0 = isBlue ? vec3(0.20, 0.30, 0.82) : vec3(0.80, 0.81, 0.83);
+    F0 *= mix(1.0, 0.6, s.y);
+    float rough = 0.36;
+    vec3 F = F0 + (max(vec3(1.0 - rough), F0) - F0) * fr5;
+    col = studio(r, rough) * F * ao * mix(0.5, 1.0, sh) + F0 * keyI * NdL * sh * 0.1 + F0 * irr(nn) * ao * 0.12;
+    if (isBlue) col += BLUE_L * uBlue.x * 0.05 * ao;
+  }
+
   if (!isBlue) {
-    vec3 bl = vec3(C1.x, slabY(1) + H + 0.05, C1.y) - p;
+    vec3 bl = vec3(C1.x, slabY(1) + H, C1.y) - p;
     float bd = length(bl);
-    col += alb * BLUE_L * uBlue.x * max(dot(n, bl / bd), 0.0) * 0.9 / (1.0 + 3.5 * bd * bd) * mix(0.5, 1.0, uDark);
+    col += (cap ? vec3(0.85) : vec3(0.5)) * BLUE_L * uBlue.x * max(dot(nn, bl / bd), 0.0) * 0.75 / (1.0 + 3.5 * bd * bd) * mix(0.4, 1.0, uDark) * ao;
   }
-  float fr = 0.04 + 0.96 * pow(1.0 - max(dot(n, -rd), 0.0), 5.0);
-  col += keyI * pow(max(dot(n, normalize(LK - rd)), 0.0), 90.0) * 0.55 * sh;
-  col += envLin(reflect(rd, n)) * fr * mix(0.5, 0.9, uDark) * ao;
-  if (isBlue) {
-    float pw = uBlue.x * (1.0 + 0.16 * uBlue.y * sin(uTime * 5.0) + 0.9 * uBlue.z);
-    col += BLUE_L * pw * (top * 2.1 + (1.0 - top) * 0.32);
-  }
-  col += vec3(1.0) * s.w * top * 0.10;
+  col += vec3(1.0) * s.w * topness * 0.05;
   return col;
 }
 
-vec3 shadeFloor(vec3 p, vec3 rd, float expo, out float fade) {
+vec3 shadeFloor(vec3 p, vec3 rd, float expo, float fpw, out float fade) {
   float r = length(p.xz);
   float sh = 1.0;
   float ao = 1.0;
   for (int i = 0; i < 4; i++) {
-    float hgt = BASE + uBob + uSlab[i].x + H;
+    float hgt = BASE + uBob + uSlab[i].x;
     vec2 c = cen(i);
-    float d = rrect(p.xz - c + LK.xz / LK.y * hgt, 0.5, RC);
-    float pen = 0.06 + hgt * 0.34;
+    float d = rrect2(p.xz - c + LK.xz / LK.y * (hgt + H), 0.5, RC);
+    float pen = 0.05 + hgt * 0.36;
     sh = min(sh, smoothstep(-pen, pen, d));
-    float dc = rrect(p.xz - c, 0.5, RC);
-    ao *= 1.0 - 0.55 * (1.0 - smoothstep(-0.25, 0.65, dc)) * exp(-(hgt - 0.55) * 1.6);
+    float dc = rrect2(p.xz - c, 0.5, RC);
+    ao *= 1.0 - 0.62 * (1.0 - smoothstep(-0.3, 0.7, dc)) * exp(-(hgt - 0.42) * 1.6);
   }
   float occ = min(sh, ao);
-  vec3 base = uBgS + mix(vec3(0.0), vec3(0.042, 0.047, 0.064), uDark) * exp(-r * r * 0.3) * uLamp;
-  vec3 tint = mix(vec3(0.70, 0.73, 0.82), vec3(0.22, 0.23, 0.29), uDark);
+  vec3 base = uBgS + mix(vec3(0.0), vec3(0.040, 0.045, 0.062), uDark) * exp(-r * r * 0.32) * uLamp;
+  vec3 tint = mix(vec3(0.70, 0.71, 0.75), vec3(0.18, 0.19, 0.25), uDark);
   vec3 col = mix(base * tint, base, occ);
-  vec2 g = p.xz / 0.2;
-  float dd = length(abs(fract(g) - 0.5));
-  float aa = fwidth(g.x) * 0.9;
-  float dots = 1.0 - smoothstep(0.045, 0.045 + aa, dd);
-  col = mix(col, mix(vec3(0.62, 0.63, 0.66), vec3(0.19, 0.21, 0.27), uDark), dots * exp(-r * r * 0.2) * occ * mix(0.35, 0.6, uDark));
   float br = length(p.xz - C1);
-  col += BLUE_S * uBlue.x * exp(-br * br * 1.5) * mix(0.09, 0.22, uDark);
+  col += BLUE_S * uBlue.x * exp(-br * br * 1.5) * mix(0.08, 0.2, uDark);
+  for (int i = 0; i < 4; i++) {
+    vec2 lp = cen(i) + LEDP;
+    float l = length(p.xz - lp);
+    col += uLed[i].rgb * exp(-l * l * 9.0) * mix(0.01, 0.03, uDark);
+  }
   if (uBlue.w >= 0.0) {
     float ring = exp(-pow((br - uBlue.w * 1.7) * 7.0, 2.0)) * (1.0 - smoothstep(0.2, 1.7, uBlue.w));
-    col += BLUE_S * ring * mix(0.24, 0.42, uDark);
+    col += BLUE_S * ring * mix(0.22, 0.4, uDark);
   }
-  if (uDark > 0.01 && max(abs(p.x), abs(p.z)) < 1.55) {
+  if (uDark > 0.01 && max(abs(p.x), abs(p.z)) < 1.6) {
     vec3 rr = reflect(rd, vec3(0.0, 1.0, 0.0));
     vec2 bb = iBox(p, rr, gBmin, gBmax);
     if (bb.y > max(bb.x, 0.0)) {
-      vec2 h = march(p, rr, max(bb.x, 0.0), bb.y, 24);
+      vec2 h = march(p, rr, max(bb.x, 0.0), bb.y, 18);
       if (h.x > 0.0) {
         vec3 q = p + rr * h.x;
-        vec3 c = toDisplay(shadeSlab(q, calcNormal(q), rr, int(h.y), true), expo);
-        col += c * (0.12 + 0.6 * pow(1.0 - max(-rd.y, 0.0), 4.0)) * 0.32 * uDark * exp(-h.x * 1.2);
+        vec3 c = toDisplay(shadeSlab(q, calcNormal(q), rr, int(h.y), true, 1.0), expo);
+        col += c * (0.1 + 0.6 * pow(1.0 - max(-rd.y, 0.0), 4.0)) * 0.3 * uDark * exp(-h.x * 1.3);
       }
     }
   }
@@ -2834,11 +2965,12 @@ float beam(vec3 ro, vec3 rd, float tMax) {
   float above = ro.y + rd.y * t - (slabY(1) + H);
   if (above < 0.0) return 0.0;
   float prof = exp(-h * h * 24.0) + exp(-h * h * 3.5) * 0.16;
-  return prof * exp(-above * 0.5) * smoothstep(0.0, 0.14, above) * inversesqrt(dd) * 0.26;
+  return prof * exp(-above * 0.5) * smoothstep(0.0, 0.14, above) * inversesqrt(dd) * 0.24;
 }
 
 void main() {
   vec2 uv = (2.0 * gl_FragCoord.xy - uRes) / uRes.y;
+  gPix = 2.0 / (uRes.y * FOCAL);
   float az = uCam.x;
   float el = uCam.y;
   vec3 ro = TARGET + DIST * vec3(cos(el) * sin(az), sin(el), cos(el) * cos(az));
@@ -2851,40 +2983,54 @@ void main() {
   float hi = max(max(uSlab[0].x, uSlab[1].x), max(uSlab[2].x, uSlab[3].x));
   gBmin = vec3(-1.12, BASE + uBob + lo - 0.02, -1.12);
   gBmax = vec3(1.12, BASE + 2.0 * H + uBob + hi + 0.02, 1.12);
-  float expo = mix(1.28, 0.74, uDark);
+  float expo = mix(1.3, 0.74, uDark);
 
   vec3 col = uBgS;
   float tHit = 1e9;
   float mask = 0.0;
+  float cR = 1e9;
+  float cT = 0.0;
   vec2 bb = iBox(ro, rd, gBmin, gBmax);
   vec2 h = vec2(-1.0);
-  if (bb.y > max(bb.x, 0.0)) h = march(ro, rd, max(bb.x, 0.0), bb.y, 90);
+  if (bb.y > max(bb.x, 0.0)) h = marchP(ro, rd, max(bb.x, 0.0), bb.y, cR, cT);
   if (h.x > 0.0) {
     vec3 p = ro + rd * h.x;
-    col = toDisplay(shadeSlab(p, calcNormal(p), rd, int(h.y), false), expo);
+    col = toDisplay(shadeSlab(p, calcNormal(p), rd, int(h.y), false, h.x * gPix), expo);
     tHit = h.x;
     mask = 1.0;
-  } else if (rd.y < 0.0) {
-    float tf = -ro.y / rd.y;
-    float fade;
-    col = shadeFloor(ro + rd * tf, rd, expo, fade);
-    col = mix(col, uBgS, fade);
-    tHit = tf;
+  } else {
+    if (rd.y < 0.0) {
+      float tf = -ro.y / rd.y;
+      float fade;
+      col = shadeFloor(ro + rd * tf, rd, expo, tf * gPix, fade);
+      col = mix(col, uBgS, fade);
+      tHit = tf;
+    }
+    float cov = 1.0 - smoothstep(0.0, gPix * 0.85, cR);
+    if (cov > 0.004) {
+      vec3 pe = ro + rd * cT;
+      vec2 he = map(pe);
+      vec3 ec = toDisplay(shadeSlab(pe, calcNormal(pe), rd, int(he.y), true, cT * gPix), expo);
+      col = mix(col, ec, cov);
+      mask = cov;
+    }
   }
 
-  float bp = uBlue.x * (0.74 + 0.26 * sin(uTime * 0.9) + 0.9 * uBlue.z);
-  col += BLUE_S * beam(ro, rd, tHit) * bp * mix(0.75, 1.25, uDark);
-  vec3 bc = vec3(C1.x, slabY(1) + H, C1.y);
-  vec3 bo = bc - ro;
-  float dp = length(cross(bo, rd));
-  float occl = dot(bo, rd) < tHit + 0.3 ? 1.0 : 0.4;
-  col += BLUE_S * exp(-dp * dp * 2.4) * bp * occl * mix(0.08, 0.2, uDark);
-
+  float pw = uBlue.x * (0.9 + 0.1 * uBlue.y + 0.9 * uBlue.z);
+  col += BLUE_S * beam(ro, rd, tHit) * pw * mix(0.32, 1.15, uDark);
+  float tp = (slabY(1) + H + 0.004 - ro.y) / rd.y;
+  if (tp > 0.0) {
+    vec3 pp = ro + rd * tp;
+    float dd = rrect2(pp.xz - C1, 0.5, RC);
+    float halo = exp(-max(dd, 0.0) * 10.0) * smoothstep(-0.01, 0.02, dd);
+    float vis = tp < tHit + 0.03 ? 1.0 : 0.3;
+    col += BLUE_S * halo * pw * vis * mix(0.04, 0.16, uDark);
+  }
   vec2 hv = uv - vec2(0.04, 0.12);
-  col += mix(vec3(0.0), vec3(0.030, 0.036, 0.065), uDark) * exp(-dot(hv, hv) * 1.6) * uLamp * (1.0 - mask);
+  col += mix(vec3(0.0), vec3(0.028, 0.034, 0.06), uDark) * exp(-dot(hv, hv) * 1.6) * uLamp * (1.0 - mask);
 
-  vec2 q = gl_FragCoord.xy / uRes;
-  float edge = smoothstep(0.0, 0.13, q.x) * smoothstep(1.0, 0.87, q.x) * smoothstep(0.0, 0.1, q.y) * smoothstep(1.0, 0.9, q.y);
+  vec2 qq = gl_FragCoord.xy / uRes;
+  float edge = smoothstep(0.0, 0.13, qq.x) * smoothstep(1.0, 0.87, qq.x) * smoothstep(0.0, 0.1, qq.y) * smoothstep(1.0, 0.9, qq.y);
   col = mix(uBgS, col, edge);
   col += (hash12(gl_FragCoord.xy + fract(uTime) * 97.0) - 0.5) / 255.0;
   outColor = vec4(col, 1.0);
@@ -2903,7 +3049,7 @@ void main() {
     pendingSize: null, io: null, ro: null,
 
     reset() {
-      this.s = DOCK_IDS.map(() => ({ y: 0, v: 0, held: 0, liftT: 0, off: 0, offT: 0, warn: 0, warnT: 0, hov: 0, hovT: 0, busyT: 0 }));
+      this.s = DOCK_IDS.map(() => ({ y: 0, v: 0, held: 0, liftT: 0, off: 0, offT: 0, warn: 0, warnT: 0, hov: 0, hovT: 0, busyT: 0, led: [0, 0, 0], ledT: [0, 0, 0], blink: 0 }));
       this.blue = { p: 0, pT: 1, busy: 0, busyT: 0, flare: 0, rip: -1 };
       this.cam = { az: Math.PI / 4, el: 0.575, vaz: 0, vel: 0, taz: Math.PI / 4, tel: 0.575 };
     },
@@ -2918,7 +3064,7 @@ void main() {
       if (!gl) return false;
       this.reset();
       this.canvas = cv; this.gl = gl; this.onFail = onFail; this.ready = false;
-      this.frames = 0; this.q = 0.85; this.dts = [];
+      this.frames = 0; this.q = 0.7; this.dts = []; this._stillDone = false; this._settleAt = 0; this._tier = '';
       host.classList.add('is-gl');
       host.appendChild(cv);
 
@@ -2980,7 +3126,7 @@ void main() {
       }
       gl.deleteShader(this._vs); gl.deleteShader(this._fs);
       const u = {};
-      ['uRes', 'uTime', 'uCam', 'uSlab', 'uBlue', 'uDark', 'uLamp', 'uBob', 'uBgS'].forEach(n => { u[n] = gl.getUniformLocation(this.prog, n); });
+      ['uRes', 'uTime', 'uCam', 'uSlab', 'uLed', 'uBlue', 'uDark', 'uLamp', 'uBob', 'uBgS'].forEach(n => { u[n] = gl.getUniformLocation(this.prog, n); });
       this.u = u;
       gl.useProgram(this.prog);
       this.ready = true;
@@ -3036,6 +3182,7 @@ void main() {
       st.off.forEach((v, i) => { this.s[i].offT = v ? 1 : 0; });
       st.warn.forEach((v, i) => { this.s[i].warnT = v ? 1 : 0; });
       st.busy.forEach((v, i) => { this.s[i].busyT = v ? 1 : 0; });
+      if (st.led) st.led.forEach((c, i) => { this.s[i].ledT = c.slice(0, 3); this.s[i].blink = st.blink && st.blink[i] ? 1 : 0; });
       this.blue.pT = st.power;
       this.blue.busyT = st.blueBusy ? 1 : 0;
       this.updateLiftTargets();
@@ -3101,12 +3248,13 @@ void main() {
       return best;
     },
 
-    bobValue() { return this.reduce ? 0 : 0.035 * Math.sin((performance.now() - this.t0) / 1000 * 0.75) * this.amb; },
+    bobValue() { return 0; },
 
     shouldRun() { return !!(this.ready && this.active && this.inView && this.docVis); },
 
     kick(force) {
       if (force) this._force = true;
+      this._stillDone = false;
       if (!this.raf && this.shouldRun()) {
         this.last = performance.now();
         this.raf = requestAnimationFrame((t) => this.frame(t));
@@ -3128,13 +3276,15 @@ void main() {
         s.off = approach(s.off, s.offT, dt, 5); mark(s.off, s.offT, 0.003);
         s.warn = approach(s.warn, s.warnT, dt, 5); mark(s.warn, s.warnT, 0.003);
         s.hov = approach(s.hov, s.hovT, dt, 10); mark(s.hov, s.hovT, 0.003);
+        for (let k = 0; k < 3; k++) { s.led[k] = approach(s.led[k], s.ledT[k], dt, 6); mark(s.led[k], s.ledT[k], 0.004); }
       }
       const b = this.blue;
       if (this.igniteAt && now >= this.igniteAt) { this.igniteAt = 0; b.flare = 1; b.rip = 0; }
       if (!this.igniteAt) { b.p = approach(b.p, b.pT, dt, 3.2); mark(b.p, b.pT, 0.003); } else hot = true;
       b.busy = approach(b.busy, b.busyT, dt, 4); mark(b.busy, b.busyT, 0.003);
-      if (b.flare > 0) { b.flare = Math.max(0, b.flare - dt * 1.3); hot = true; }
-      if (b.rip >= 0) { b.rip += dt; hot = true; if (b.rip > 1.9) b.rip = -1; }
+      // Light-only effects (flare, ripple) do not move geometry; they are drawn at the sharp tier.
+      if (b.flare > 0) b.flare = Math.max(0, b.flare - dt * 1.3);
+      if (b.rip >= 0) { b.rip += dt; if (b.rip > 1.9) b.rip = -1; }
       const c = this.cam;
       const aa = -42 * (c.az - c.taz) - 12 * c.vaz; c.vaz += aa * dt; c.az += c.vaz * dt;
       const ae = -42 * (c.el - c.tel) - 12 * c.vel; c.vel += ae * dt; c.el += c.vel * dt;
@@ -3145,19 +3295,22 @@ void main() {
       return hot;
     },
 
-    resize() {
+    resize(still) {
       const cv = this.canvas;
       const r = cv.getBoundingClientRect();
-      const pr = this.lockQ ? 1 : Math.min(window.devicePixelRatio || 1, 1.25) * this.q;
+      const dpr = window.devicePixelRatio || 1;
+      const pr = this.lockQ ? Math.min(dpr, 2) : (still ? Math.min(dpr, 1.25) : Math.min(dpr, 1.25) * this.q);
+      this._tier = still ? 'still' : 'motion';
       const w = Math.max(2, Math.round(r.width * pr)), h = Math.max(2, Math.round(r.height * pr));
       if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
       this.gl.viewport(0, 0, w, h);
       this.pendingSize = false;
     },
 
-    render(now) {
+    render(now, still) {
       const gl = this.gl, u = this.u;
-      if (this.pendingSize || this.canvas.width < 4) this.resize();
+      const tier = still ? 'still' : 'motion';
+      if (this.pendingSize || this.canvas.width < 4 || this._tier !== tier) this.resize(still);
       const flat = new Float32Array(16);
       this.s.forEach((s, i) => { flat[i * 4] = s.y; flat[i * 4 + 1] = s.off; flat[i * 4 + 2] = s.warn; flat[i * 4 + 3] = s.hov; });
       const bg = this.dark ? [8, 9, 12] : [244, 243, 239];
@@ -3166,6 +3319,9 @@ void main() {
       gl.uniform1f(u.uTime, t);
       gl.uniform2f(u.uCam, this.cam.az, this.cam.el);
       gl.uniform4fv(u.uSlab, flat);
+      const led = new Float32Array(16);
+      this.s.forEach((s, i) => { led[i * 4] = s.led[0]; led[i * 4 + 1] = s.led[1]; led[i * 4 + 2] = s.led[2]; led[i * 4 + 3] = s.blink; });
+      gl.uniform4fv(u.uLed, led);
       gl.uniform4f(u.uBlue, this.blue.p, this.blue.busy, this.blue.flare, this.blue.rip);
       gl.uniform1f(u.uDark, this.dark);
       gl.uniform1f(u.uLamp, this.lamp);
@@ -3175,14 +3331,17 @@ void main() {
       this.frames++;
     },
 
-    adapt(dt) {
+    adapt(ms, now) {
       if (this.lockQ) return;
+      const gap = this._lastAdaptAt ? now - this._lastAdaptAt : 16;
+      this._lastAdaptAt = now;
+      const dt = Math.max(ms, gap) / 1000;
       this.dts.push(dt);
-      if (this.dts.length < 40) return;
+      if (this.dts.length < 12) return;
       const sorted = this.dts.slice().sort((a, b) => a - b);
-      const med = sorted[20];
+      const med = sorted[6];
       this.dts = [];
-      if (med > 0.021 && this.q > 0.45) { this.q = Math.max(0.45, this.q * 0.8); this.pendingSize = true; }
+      if (med > 0.021 && this.q > 0.35) { this.q = Math.max(0.35, this.q * 0.78); this.pendingSize = true; }
       else if (med < 0.0125 && this.q < 1) { this.q = Math.min(1, this.q * 1.1); this.pendingSize = true; }
     },
 
@@ -3191,17 +3350,23 @@ void main() {
       if (!this.shouldRun()) return;
       const dt = Math.min(Math.max((now - this.last) / 1000, 0), 1 / 20);
       this.last = now;
-      const hot = this.step(dt, now);
-      const ambient = this.amb > 0.01;
-      const interval = (hot || this._force) ? 0 : (ambient ? 66 : Infinity);
-      if (now - this.lastRender >= interval - 1) {
-        const gap = (now - this.lastRender) / 1000;
-        this.render(now);
-        if (hot && gap < 0.2) this.adapt(gap);
+      // Anything that changes the picture (geometry, camera, light ripple) renders at the adaptive
+      // motion tier; once everything settles, one sharp frame is drawn and the loop sleeps.
+      const moving = this.step(dt, now) || this.blue.flare > 0 || this.blue.rip >= 0;
+      if (moving) {
+        const t0 = performance.now();
+        this.render(now, false);
+        this.adapt(performance.now() - t0, now);
         this.lastRender = now;
+        this._stillDone = false;
+        this._settleAt = now;
+      } else if (!this._stillDone && (this._force || now - this._settleAt > 140)) {
+        this.render(now, true);
+        this._stillDone = true;
         this._force = false;
+        this.lastRender = now;
       }
-      if (hot || ambient) this.raf = requestAnimationFrame((t) => this.frame(t));
+      if (moving || !this._stillDone) this.raf = requestAnimationFrame((t) => this.frame(t));
     },
 
     stats() {
