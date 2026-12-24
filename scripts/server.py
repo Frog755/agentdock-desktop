@@ -31,6 +31,7 @@ import pathlib
 import platform
 import re
 import secrets
+import select
 import shlex
 import shutil
 import signal
@@ -103,6 +104,42 @@ def _kill_proc_tree(pid: int, force: bool = True) -> None:
         os.killpg(os.getpgid(pid), sig)
     except (ProcessLookupError, PermissionError, OSError):
         pass
+
+
+def _pidfd_open(pid: int) -> int | None:
+    """Linux pidfd for *pid*（内核 5.3+）；不可用或进程已不存在时返回 None。"""
+    opener = getattr(os, "pidfd_open", None)
+    if opener is None or pid <= 0:
+        return None
+    try:
+        return opener(pid)
+    except OSError:
+        return None
+
+
+def _poll_exit(fd: int, timeout: float | None) -> bool:
+    """阻塞到 pidfd 可读（进程已退出）或超时；不轮询、不睡眠。"""
+    p = select.poll()
+    p.register(fd, select.POLLIN)
+    ms = -1 if timeout is None else max(0, int(timeout * 1000 + 0.999))
+    return bool(p.poll(ms))
+
+
+def _wait_proc(proc: subprocess.Popen, timeout: float | None = None) -> int:
+    """等同 proc.wait(timeout)，但不走 Popen 0.5→50ms 的睡眠轮询：Linux 上阻塞在 pidfd 上，
+    进程一退出立刻返回。超时抛 subprocess.TimeoutExpired（与 Popen.wait 相同）。"""
+    if proc.returncode is None:
+        fd = _pidfd_open(proc.pid)
+        if fd is not None:
+            try:
+                # 先拿到 fd 再看 returncode：若别的线程已回收（PID 可能被复用），就不用这个 fd 了
+                if proc.returncode is None and not _poll_exit(fd, timeout):
+                    raise subprocess.TimeoutExpired(proc.args, timeout)
+            finally:
+                os.close(fd)
+    return proc.wait(timeout=timeout)
+
+
 # 默认工作目录与文件访问白名单分离；未传绝对路径时，文件工具从此目录解析相对路径。
 # Ubuntu 本机工作区：与 Windows 下 D:\Develop\ai_workspace 隔离。
 DEFAULT_WORKSPACE = pathlib.Path(
@@ -2675,6 +2712,19 @@ def _clean_output(text: str) -> str:
     return "\n".join(out)
 
 
+def _count_lines_fast(path: pathlib.Path) -> int:
+    """与 sum(1 for _ in open(path, "rb")) 结果相同，但按 1MB 块数换行符，大输出快得多。"""
+    try:
+        lines, last = 0, b"\n"
+        with open(path, "rb") as f:
+            while chunk := f.read(1 << 20):
+                lines += chunk.count(b"\n")
+                last = chunk[-1:]
+        return lines + (0 if last == b"\n" else 1)
+    except OSError:
+        return 0
+
+
 def _read_head_tail(path: pathlib.Path, head: int = 3000, tail: int = 5000) -> str:
     """从落盘文件里取头尾各一段（前 60% + 后 40%，报错多在结尾），避免整份读进内存。"""
     size = path.stat().st_size
@@ -2814,7 +2864,7 @@ def _bash(
         if detachable:
             wait_for = detach_after
         try:
-            proc.wait(timeout=wait_for)
+            _wait_proc(proc, wait_for)
         except subprocess.TimeoutExpired:
             if detachable and proc.poll() is None:
                 # 转后台：登记进 process 注册表；看门狗不停（见下方 finally 的 detached 判断）
@@ -2838,7 +2888,7 @@ def _bash(
                 )
             _kill_proc_tree(proc.pid, force=False)
             try:
-                proc.wait(timeout=3)
+                _wait_proc(proc, 3)
             except subprocess.TimeoutExpired:
                 _kill_proc_tree(proc.pid, force=True)
             raise subprocess.TimeoutExpired(cmd=command, timeout=timeout)
@@ -2863,10 +2913,7 @@ def _bash(
         )
     rc = proc.returncode if proc else -1
     secs = time.perf_counter() - started
-    try:
-        total_lines = sum(1 for _ in open(out_path, "rb"))
-    except OSError:
-        total_lines = 0
+    total_lines = _count_lines_fast(out_path)
     shown_lines = text.count("\n") + 1
     cut = f" · 截断 {shown_lines}/{total_lines} 行" if total_lines > shown_lines else ""
     return _clip_output(text + f"\n[exit {rc} · {secs:.1f}s{cut} · 完整输出 {out_path}]")
@@ -3411,6 +3458,28 @@ def _bg_alive(pid: int, entry: dict) -> bool:
     return ticks is not None and _proc_start_ticks(pid) == ticks
 
 
+def _wait_bg_exit(pid: int, entry: dict, deadline: float) -> None:
+    """process(action="wait")：等后台任务结束或到 deadline。Linux 上阻塞在 pidfd，任务一退出就返回；
+    拿不到 pidfd（Windows / 旧内核）时退回每 0.5 秒检查一次。"""
+    fd = _pidfd_open(pid)
+    if fd is None:
+        while _bg_alive(pid, entry) and time.monotonic() < deadline:
+            time.sleep(0.5)
+        return
+    try:
+        # fd 先固定住进程，再核对启动时刻，防止等到一个复用了同一 PID 的无关进程
+        if _bg_alive(pid, entry):
+            _poll_exit(fd, max(0.0, deadline - time.monotonic()))
+    finally:
+        os.close(fd)
+    proc = entry.get("proc")
+    if proc is not None and proc.returncode is None and not _bg_alive(pid, entry):
+        try:  # 回收线程（threading.Thread(target=proc.wait)）可能还没写回退出码，稍等它一下
+            proc.wait(timeout=1)
+        except subprocess.TimeoutExpired:
+            pass
+
+
 def _bg_save() -> None:
     """把当前存活的后台任务写入 logs/bg/registry.json，服务重启后仍可 process(list/tail/kill)。"""
     with _BG_LOCK:
@@ -3601,8 +3670,8 @@ def process(
             if entry is None:
                 raise ValueError(f"PID {target} 不是本服务登记的任务；先用 process(action=\"list\") 查 PID")
             deadline = time.monotonic() + max(0, min(600, int(timeout or 0)))
-            while act == "wait" and _bg_alive(target, entry) and time.monotonic() < deadline:
-                time.sleep(0.5)
+            if act == "wait":
+                _wait_bg_exit(target, entry, deadline)
             alive = _bg_alive(target, entry)
             rc = entry["proc"].returncode if entry.get("proc") is not None else None
             rc_note = f"退出码 {rc}，" if rc is not None else "已退出（重启前任务），"
