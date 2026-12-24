@@ -353,6 +353,7 @@ class AgentDockSupervisor:
         self._red_streak = 0
         self._incident = False
         self._edge_lost_since: Optional[float] = None
+        self._clash_last = ""
         self._jsonl_cache: dict[pathlib.Path, tuple[tuple[int, int], list]] = {}
         self._pub_cache: Optional[tuple[float, str, tuple[int, float, str]]] = None
         self._logs: dict[str, collections.deque[str]] = {
@@ -731,29 +732,30 @@ class AgentDockSupervisor:
                 continue
         return None, []
 
-    def _resolve_clash_endpoint(self) -> Optional[str]:
-        for cand in _clash_api_candidates(self.cfg.clash_api):
+    def _resolve_clash_endpoint(self) -> tuple[Optional[str], dict[str, Any]]:
+        """First Clash API candidate that answers /proxies, plus that response (reused by the caller).
+        The last working endpoint is tried first, so dead candidates do not cost a timeout every probe."""
+        cands = _clash_api_candidates(self.cfg.clash_api)
+        if self._clash_last in cands:
+            cands.remove(self._clash_last)
+            cands.insert(0, self._clash_last)
+        for cand in cands:
             if cand.startswith("unix://"):
                 sock = cand[7:]
                 st, data, _ = _http_get_json(f"unix://{sock}|/proxies", timeout=1.0)
             else:
                 st, data, _ = _http_get_json(f"{cand.rstrip('/')}/proxies", timeout=1.0)
             if st == 200 and "proxies" in data:
-                return cand
-        return None
+                self._clash_last = cand
+                return cand, data
+        return None, {}
 
     def _probe_clash(self) -> dict[str, Any]:
         if not self.cfg.clash_enabled:
             return {"enabled": False, "reachable": False, "api": "", "group": "", "current": "", "nodes": []}
-        endpoint = self._resolve_clash_endpoint()
+        endpoint, data = self._resolve_clash_endpoint()
         if not endpoint:
             return {"enabled": True, "reachable": False, "api": self.cfg.clash_api, "group": self.cfg.clash_group, "current": "", "nodes": []}
-        if endpoint.startswith("unix://"):
-            st, data, _ = _http_get_json(f"unix://{endpoint[7:]}|/proxies", timeout=1.5)
-        else:
-            st, data, _ = _http_get_json(f"{endpoint.rstrip('/')}/proxies", timeout=1.5)
-        if st != 200 or "proxies" not in data:
-            return {"enabled": True, "reachable": False, "api": endpoint, "group": self.cfg.clash_group, "current": "", "nodes": []}
         proxies = data["proxies"]
         group_name = self.cfg.clash_group
         if not group_name or group_name not in proxies:
