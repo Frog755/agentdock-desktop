@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import collections
+import functools
 import http.client
 import json
 import math
@@ -19,6 +20,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import datetime
 from typing import Any, Callable, Optional
 
 from .config import (
@@ -82,6 +84,15 @@ def _edge_city(location: str) -> str:
 
 def classify_mcp_client(user_agent: str = "", client_info: str = "", origin: str = "") -> dict[str, str]:
     """Identify AI platform from MCP clientInfo / User-Agent / Origin."""
+    return dict(_classify_cached(user_agent, client_info, origin))
+
+
+@functools.lru_cache(maxsize=1024)
+def _classify_cached(user_agent: str, client_info: str, origin: str) -> tuple[tuple[str, str], ...]:
+    return tuple(_classify(user_agent, client_info, origin).items())
+
+
+def _classify(user_agent: str, client_info: str, origin: str) -> dict[str, str]:
     blob = f"{client_info} {user_agent} {origin}".lower()
     if any(k in blob for k in ("openai-mcp", "chatgpt", "openai")):
         return {"id": "chatgpt", "name": "ChatGPT 网页端", "category": "ai", "badge": "OpenAI"}
@@ -112,6 +123,8 @@ _BACKOFF_MAX = 300.0
 _BACKOFF_RESET_AFTER = 600.0
 _CRASHLOOP_AFTER = 3
 _STARTING_GRACE = 15.0
+# Named tunnels: zero edge connections for this long while cloudflared is still running -> restart it.
+_EDGE_LOSS_RESTART = 90.0
 _CF_RELEASE_API = "https://api.github.com/repos/cloudflare/cloudflared/releases/latest"
 
 
@@ -339,6 +352,8 @@ class AgentDockSupervisor:
         self._conditions: dict[str, dict[str, Any]] = {}
         self._red_streak = 0
         self._incident = False
+        self._edge_lost_since: Optional[float] = None
+        self._jsonl_cache: dict[pathlib.Path, tuple[tuple[int, int], list]] = {}
         self._pub_cache: Optional[tuple[float, str, tuple[int, float, str]]] = None
         self._logs: dict[str, collections.deque[str]] = {
             "server": collections.deque(maxlen=600),
@@ -932,55 +947,15 @@ class AgentDockSupervisor:
                         seen_paths.add(rp)
                         jsonl_files.append(p)
 
-        from datetime import datetime
-
         for p in sorted(jsonl_files):
-            try:
-                size = p.stat().st_size
-                with open(p, "rb") as fh:
-                    if size > 262144:
-                        fh.seek(size - 262144)
-                        fh.readline()
-                    raw_lines = fh.read().decode("utf-8", errors="ignore").splitlines()
-            except OSError:
-                continue
-            for ln in raw_lines:
-                if '"client"' not in ln:
-                    continue
-                try:
-                    rec = json.loads(ln)
-                except ValueError:
-                    continue
-                ua = str(rec.get("client", "") or "")
-                if not ua:
-                    continue
-                ts_str = str(rec.get("ts", "") or "")
-                ts_val = 0.0
-                if ts_str:
-                    try:
-                        ts_val = datetime.fromisoformat(ts_str).timestamp()
-                    except ValueError:
-                        ts_val = 0.0
-                tool = str(rec.get("tool", "") or "")
+            for ua, ts_val, tool, rec in self._jsonl_records(p):
                 cid = classify_mcp_client(ua)["id"]
                 # Avoid double-counting calls already counted live from /clients if same timestamp window
                 add_calls = 0 if cid in live_seen_keys else 1
                 _merge(ua, "", "", ts_val, add_calls, tool, False)
                 if tool not in skip_tools and ts_val > 0:
-                    args_obj = rec.get("args") if isinstance(rec.get("args"), dict) else {}
-                    jsonl_calls.append({
-                        "id": f"jsonl-{int(ts_val * 1000)}-{tool}",
-                        "ts": ts_val,
-                        "time_str": time.strftime("%H:%M:%S", time.localtime(ts_val)),
-                        "tool": tool,
-                        "ok": bool(rec.get("ok", True)),
-                        "duration_ms": int(rec.get("duration_ms", 0) or 0),
-                        "platform": _plat_of(ua),
-                        "summary": self._redact_text(self._summarize_args(tool, args_obj)),
-                        "args": {str(k): self._redact_text(str(v)) for k, v in args_obj.items()},
-                        "code": str(rec.get("code", "") or ""),
-                        "rule": str(rec.get("rule", "") or ""),
-                    })
+                    # Rows are built (and secrets redacted) only for the few that reach tool_history below.
+                    jsonl_calls.append({"ts": ts_val, "_src": (ua, tool, rec)})
 
         result: list[dict[str, Any]] = []
         for item in grouped.values():
@@ -1005,9 +980,69 @@ class AgentDockSupervisor:
             if len(tool_history) >= 40:
                 break
             if jc["ts"] < oldest_live_ts - 0.5:
-                tool_history.append(jc)
+                ua, tool, rec = jc["_src"]
+                ts_val = jc["ts"]
+                args_obj = rec.get("args") if isinstance(rec.get("args"), dict) else {}
+                tool_history.append({
+                    "id": f"jsonl-{int(ts_val * 1000)}-{tool}",
+                    "ts": ts_val,
+                    "time_str": time.strftime("%H:%M:%S", time.localtime(ts_val)),
+                    "tool": tool,
+                    "ok": bool(rec.get("ok", True)),
+                    "duration_ms": int(rec.get("duration_ms", 0) or 0),
+                    "platform": _plat_of(ua),
+                    "summary": self._redact_text(self._summarize_args(tool, args_obj)),
+                    "args": {str(k): self._redact_text(str(v)) for k, v in args_obj.items()},
+                    "code": str(rec.get("code", "") or ""),
+                    "rule": str(rec.get("rule", "") or ""),
+                })
         tool_history.sort(key=lambda x: x["ts"], reverse=True)
         return result, active_calls, tool_history[:40]
+
+    def _jsonl_records(self, path: pathlib.Path) -> list[tuple[str, float, str, dict[str, Any]]]:
+        """Parsed (client, ts, tool, record) rows from the last 256 KB of one call log.
+
+        Cached by (size, mtime): older days' files never change, so each status probe re-parses at most
+        the file that is currently being written."""
+        try:
+            st = path.stat()
+        except OSError:
+            return []
+        key = (st.st_size, st.st_mtime_ns)
+        cache = self._jsonl_cache.get(path)
+        if cache is not None and cache[0] == key:
+            return cache[1]
+        try:
+            with open(path, "rb") as fh:
+                if st.st_size > 262144:
+                    fh.seek(st.st_size - 262144)
+                    fh.readline()
+                raw_lines = fh.read().decode("utf-8", errors="ignore").splitlines()
+        except OSError:
+            return []
+        rows: list[tuple[str, float, str, dict[str, Any]]] = []
+        for ln in raw_lines:
+            if '"client"' not in ln:
+                continue
+            try:
+                rec = json.loads(ln)
+            except ValueError:
+                continue
+            ua = str(rec.get("client", "") or "")
+            if not ua:
+                continue
+            ts_str = str(rec.get("ts", "") or "")
+            ts_val = 0.0
+            if ts_str:
+                try:
+                    ts_val = datetime.fromisoformat(ts_str).timestamp()
+                except ValueError:
+                    ts_val = 0.0
+            rows.append((ua, ts_val, str(rec.get("tool", "") or ""), rec))
+        if len(self._jsonl_cache) > 16:
+            self._jsonl_cache.clear()
+        self._jsonl_cache[path] = (key, rows)
+        return rows
 
     def probe_status(
         self,
@@ -1412,6 +1447,7 @@ class AgentDockSupervisor:
             public_max_age=120.0 if is_sysd else 60.0,
             include_activity=False,
         )
+        self._check_edge_loss(snap)
         overall = snap["overall"]
         if overall == "red":
             self._red_streak += 1
@@ -1423,6 +1459,38 @@ class AgentDockSupervisor:
         if overall == "green" and self._incident:
             self._incident = False
             self._alert("info", "AgentDock 已恢复", snap["headline"])
+
+    def _check_edge_loss(self, snap: dict[str, Any]) -> None:
+        """Restart cloudflared when a named tunnel keeps running with zero edge connections for 90 s.
+
+        In a real outage (2026-12-24 11:16-11:30) cloudflared's own retry gaps grew to about 5 minutes,
+        so service came back minutes after the network did. A fresh process retries all connections at
+        once; repeated restarts still go through the tunnel restart backoff. Quick tunnels are left alone
+        because a restart would hand out a new trycloudflare URL."""
+        tun = snap.get("tunnel") or {}
+        if (
+            self.backend() != "managed"
+            or not self._wanted_running
+            or self.cfg.tunnel_mode not in ("named_token", "named_config")
+            or not tun.get("running")
+            or tun.get("ready_connections") != 0
+        ):
+            self._edge_lost_since = None
+            return
+        now = time.monotonic()
+        if self._edge_lost_since is None:
+            self._edge_lost_since = now
+            return
+        if now - self._edge_lost_since < _EDGE_LOSS_RESTART:
+            return
+        self._edge_lost_since = None
+        self._emit_log("watchdog", f"edge connections at 0 for >= {_EDGE_LOSS_RESTART:.0f}s; restarting cloudflared")
+        self._stop_managed_proc("_tunnel_proc")
+        with self._lock:
+            self._restart["tunnel"].record_exit(time.monotonic())
+        self._component_down("tunnel", f"Cloudflare 边缘连接全部断开超过 {_EDGE_LOSS_RESTART:.0f} 秒，已重启 cloudflared")
+        self._notify_change()
+        self._wake.set()
 
     def _watchdog_loop(self) -> None:
         interval = 30.0 if self.backend() == "systemd" else 15.0

@@ -272,6 +272,46 @@ class CloudflaredInstallTests(unittest.TestCase):
 
 
 
+
+class EdgeLossTests(unittest.TestCase):
+    def _sup(self, mode: str, alerts: list):
+        sup = AgentDockSupervisor(_cfg(tunnel_mode=mode, tunnel_token="t" * 40), on_alert=lambda *a: alerts.append(a),
+                                  enable_watchdog_loop=False)
+        sup._wanted_running = True
+        sup._stop_managed_proc = mock.Mock()
+        return sup
+
+    def _snap(self, ready):
+        return {"tunnel": {"running": True, "ready_connections": ready}}
+
+    def test_named_tunnel_restarts_after_sustained_edge_loss(self):
+        alerts: list = []
+        sup = self._sup("named_token", alerts)
+        sup._check_edge_loss(self._snap(0))            # loss starts
+        sup._check_edge_loss(self._snap(0))            # still within 90 s
+        sup._stop_managed_proc.assert_not_called()
+        sup._edge_lost_since -= 91                     # pretend 91 s passed
+        sup._check_edge_loss(self._snap(0))
+        sup._stop_managed_proc.assert_called_once_with("_tunnel_proc")
+        self.assertEqual(sup._restart["tunnel"].failures, 1)
+        self.assertEqual([a[0] for a in alerts], ["warn"])
+        self.assertIsNone(sup._edge_lost_since)
+
+    def test_recovery_resets_the_timer_and_quick_tunnels_are_never_restarted(self):
+        alerts: list = []
+        sup = self._sup("named_config", alerts)
+        sup._check_edge_loss(self._snap(0))
+        sup._check_edge_loss(self._snap(2))            # edge came back
+        self.assertIsNone(sup._edge_lost_since)
+        quick = self._sup("quick", alerts)
+        quick._check_edge_loss(self._snap(0))
+        self.assertIsNone(quick._edge_lost_since)
+        quick._stop_managed_proc.assert_not_called()
+        unknown = self._sup("named_config", alerts)
+        unknown._check_edge_loss(self._snap(None))     # metrics unreadable: do nothing
+        self.assertIsNone(unknown._edge_lost_since)
+
+
 class EventStreamTests(unittest.TestCase):
     def test_sse_pushes_on_change_and_releases_on_close(self):
         import http.client
