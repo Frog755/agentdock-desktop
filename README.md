@@ -50,22 +50,22 @@ flowchart LR
 
 ## 界面预览
 
-> 控制台前端单文件内嵌字体与矢量图标，离线即可秒开；支持首次配置向导与 5 个高频工作区标签页。
+> 控制台前端是单个 HTML 文件，字体与矢量图标都已内嵌，离线也能秒开。状态由 `/api/events` 服务器推送实时刷新；首次运行进入 4 步配置向导。以下截图均使用脱敏演示数据。
 
 ### 1. 概览仪表盘与 4 步初次配置向导
 
-| 概览仪表盘（全链路状态 · 已连接平台识别 · 出口延迟） | 初次配置向导（环境体检 · Secret · 工作区 · 公网隧道） |
+| 总览（实时渲染的 Dock：AI 平台 / MCP 网关 / 公网隧道 / 安全护栏 · 工具调用动态） | 初次配置向导（环境体检 · Secret · 工作区与护栏 · 公网隧道） |
 | :---: | :---: |
 | ![AgentDock Overview](docs/images/overview.png) | ![AgentDock Wizard](docs/images/wizard.png) |
 
-### 2. 平台接入指南、服务网络与模块化配置
+### 2. 平台接入、服务网络与分类设置
 
-| 接入管理（公网地址显隐 · 4 大网页端 AI 自定义连接器教程） | 服务与网络（隧道边缘连接 · MCP 状态 · Clash 节点一键切换） |
+| 接入管理（公网地址脱敏显隐 · 已连接平台识别 · 4 大网页端 AI 连接器教程） | 服务与网络（MCP 服务 · 隧道边缘连接 · 自愈看门狗 · Clash 节点切换） |
 | :---: | :---: |
 | ![AgentDock Connect](docs/images/connect.png) | ![AgentDock Network](docs/images/network.png) |
 
 <details>
-<summary>展开查看：模块化配置面板（按模块独立编辑，点击即可局部保存与重启）</summary>
+<summary>展开查看：系统设置（连接与访问 / 安全与权限 / 应用与更新 / 高级与维护，底部统一保存）</summary>
 
 ![AgentDock Settings](docs/images/settings.png)
 
@@ -162,6 +162,11 @@ python -m venv .venv
 
 ## 核心特性与安全护栏
 
+- **v4 链路稳定性与执行效率**（详见 [CHANGELOG](CHANGELOG.md)）
+  - **连接不再意外断开**：服务端空闲连接保持 120 秒，长于 cloudflared 默认 90 秒的源站连接复用时间，避免复用连接时 POST 请求随机返回 502。命名隧道的边缘连接持续 90 秒为 0 时，自动重启 cloudflared。
+  - **故障自愈且不打扰**：进程退出后按 0/10/20/40…300 秒指数退避重启；同一次故障只通知首次、进入退避与恢复三次。`/api/status` 新增 `conditions` 字段，逐项给出 Server、隧道、公网、Clash 的状态、原因和开始时间。
+  - **命令执行更快、反馈更准**：Linux 下通过 pidfd 事件等待命令结束，`process wait` 在任务退出时立即返回；长输出只保留一个准确的截断说明，标明省略了多少行、多少字节。
+  - **控制面更省**：控制台改为 SSE 推送状态；状态探测缓存调用日志，耗时约为原来的四分之一；本机探活不再写访问日志，日志里的密钥一律打码。
 - **开箱即用 4 步向导**
   1. **环境体检**：自动识别 Windows / Linux、检测端口占用，支持在面板内**一键下载安装官方 `cloudflared`**。
   2. **Secret 自由选择**：支持一键生成 **28 位高强度随机密钥**，也支持输入**自定义固定密钥**（带实时强度评估与风险提示），方便多平台长期复用固定 URL。
@@ -171,7 +176,7 @@ python -m venv .venv
   - **控制面隔离**：Web 控制中心固定监听 `127.0.0.1:18322`，经 `LocalhostSecurityMiddleware` 校验 `Host` 与 `Origin`，防 DNS Rebinding 与跨站请求，且不通过隧道暴露。
   - **路径与删除护栏**：读操作灵活排查；所有写/改/删操作严格限制在 `AGENTDOCK_ROOTS` 白名单内（基于 `pathlib` 规范化层级判断）。`strict` 模式下拦截硬删除命令，强制改走 `recycle_delete` 移入系统回收站并保留写前快照与一键回滚。
   - **可选内核沙箱（Linux）**：支持 `AGENTDOCK_SANDBOX=bwrap`（Bubblewrap）挂载根目录只读、仅允许白名单目录写入。
-  - **桌面托管与 Web 一键更新**：Linux 下可自动接管已有 `systemd --user` 单元；跨平台 Managed 模式下纯 Python 静默守护（Windows 使用 `CREATE_NO_WINDOW` + `pwsh` + `taskkill /T` + `HKCU\...\Run` 开机自启），异常断开时自动拉起并通过系统托盘弹窗通知。支持在本地 Web 控制台直接检查 GitHub Releases、校验 `SHA256SUMS.txt` 并一键完成在线升级重启（兼容预编译包、Git 源码与 pip 安装三种形态）。
+  - **桌面托管与 Web 一键更新**：Linux 下可自动接管已有的 `systemd --user` 单元；Managed 模式在各平台上都由 Python 静默守护进程（Windows 使用 `CREATE_NO_WINDOW` + `pwsh` + `taskkill /T` + `HKCU\...\Run` 开机自启），进程异常退出时按退避策略自动拉起，并通过系统托盘提示。可在本地 Web 控制台直接检查 GitHub Releases、校验 `SHA256SUMS.txt`，一键完成在线升级和重启（预编译包、AppImage、Git 源码、pip 安装四种形态都支持）；`cloudflared` 一键安装同样会校验官方 SHA256。
 
 ---
 
@@ -208,17 +213,18 @@ agentdock-desktop/
 │   ├── app.py              # 单实例探测、控制面服务器与托盘生命周期编排
 │   ├── config.py           # 跨平台配置存储、Secret 强度评估与 cloudflared 配置发现
 │   ├── platform_compat.py  # Windows / Linux 进程树、Shell、自启与 cloudflared 下载适配
-│   ├── supervisor.py       # 跨平台进程托管、公网 /<SECRET>/healthz 探活与 Clash API 联动
+│   ├── supervisor.py       # 进程托管调和循环（指数退避 · conditions · 边缘断连自愈）、公网探活与 Clash 联动
 │   ├── tray.py             # PySide6 / PyQt5 / pystray 系统托盘与智能浏览器窗口路由
 │   ├── updater.py          # 跨平台版本检查、SHA256 校验与一键自更新编排
-│   ├── web_api.py          # 本地控制面 Starlette API 与 Host/Origin 安全中间件
-│   └── ui/index.html       # 单文件 Web 控制台（向导 + 仪表盘，字体与图标内嵌）
+│   ├── web_api.py          # 本地控制面 Starlette API、/api/events SSE 推送与 Host/Origin 安全中间件
+│   └── ui/index.html       # 单文件 Web 控制台（向导 + 仪表盘 + WebGL Dock，字体与图标内嵌）
 ├── scripts/
 │   ├── server.py           # FastMCP 网关与 17 个核心工具实现
 │   ├── agent_rules.py      # MCP initialize 握手自动下发的规范契约
 │   ├── memory_store.py     # 跨平台本地共享记忆引擎
 │   └── trash_core.py       # 回收站删除目标校验与解析核心
-├── tests/                  # 阶段 1~4 跨平台生命周期自动化测试
+├── tests/                  # 阶段 1~9：配置/托管/Web/桌面/更新/CLI、MCP 行为基线（17 工具 158 例）、退避与重构保护
+│   └── golden/mcp/         # MCP 工具行为基线数据（UPDATE_GOLDEN=1 可重新录制）
 ├── docs/images/            # README 演示界面截图（脱敏 demo 模式渲染）
 ├── agentdock.spec          # PyInstaller 双端打包配置
 ├── pyproject.toml
@@ -228,9 +234,12 @@ agentdock-desktop/
 ### 运行测试与本地打包
 
 ```bash
-# 运行全部桌面与服务端生命周期单元测试
+# 运行全部单元测试（含 MCP 行为基线；基线用例仅在 Linux 上运行）
 pip install -e ".[dev]"
 python -m unittest discover -s tests -p "test_stage*.py" -v
+
+# 服务端护栏与工具脚本测试（Linux）
+python scripts/guard_test.py && python scripts/exit_and_batch_test.py && python scripts/read_budget_test.py
 
 # 使用 PyInstaller 本地打包（生成 dist/AgentDock/）
 pip install -e ".[build]"
