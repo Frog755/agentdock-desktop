@@ -287,9 +287,8 @@ html[data-theme="dark"] .top-bar.is-scrolled { background: rgba(10, 12, 17, 0.78
 .page-wrap { width: 100%; max-width: 1300px; margin: 0 auto; padding: 14px 36px 88px; flex: 1; position: relative; z-index: 1; }
 .page-view { display: none; }
 .page-view.is-active { display: block; }
-.page-view.is-active > * { animation: riseIn 0.6s var(--ease) backwards; }
-.page-view.is-active > *:nth-child(2) { animation-delay: 0.05s; }
-.page-view.is-active > *:nth-child(3) { animation-delay: 0.1s; }
+.page-view.is-active { animation: viewFade 0.16s ease-out; }
+@keyframes viewFade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes riseIn { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: translateY(0); } }
 
 /* Buttons */
@@ -1060,6 +1059,126 @@ details.fold-panel[open] summary .ico { transform: rotate(90deg); }
   .ro-grid { grid-template-columns: minmax(0, 1fr); }
 }
 
+
+/* ---------- v5: real-time Dock renderer layer ---------- */
+html.theme-switching *, html.theme-switching *::before, html.theme-switching *::after { transition: none !important; }
+.dock-gl { position: absolute; inset: 0; width: 100%; height: 100%; display: block; opacity: 0; transition: opacity 0.9s var(--ease-out); z-index: 1; touch-action: pan-y; }
+.dock-gl.is-ready { opacity: 1; }
+.dock-scene.gl-ready > .dock-scale, .dock-scene.gl-ready > .dock-lamp { opacity: 0; transition: opacity 0.6s ease; pointer-events: none; }
+.dock-scene.gl-ready .dock-float { animation: none; }
+.dock-scene.gl-ready::before { opacity: 0; }
+
+
+/* ---------- v5: Preferences pane ---------- */
+.prefs { display: grid; grid-template-columns: 236px minmax(0, 720px); gap: 48px; align-items: start; justify-content: center; padding-top: 6px; }
+.prefs-nav { position: sticky; top: calc(var(--top-h) + 12px); display: flex; flex-direction: column; gap: 4px; }
+.prefs-tab { display: flex; align-items: flex-start; gap: 12px; width: 100%; padding: 12px 14px; border: 0; border-radius: 14px; background: transparent; text-align: left; color: var(--ink-2); transition: background 0.18s var(--ease-out); }
+.prefs-tab:hover { background: var(--bg-hover); }
+.prefs-tab.is-on { background: var(--bg-elev); box-shadow: var(--shadow-sm); color: var(--ink-1); }
+html[data-theme="dark"] .prefs-tab.is-on { background: rgba(255, 255, 255, 0.06); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06); }
+.prefs-tab-ic { width: 32px; height: 32px; border-radius: 10px; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; background: var(--bg-hover); color: var(--ink-3); transition: background 0.2s, color 0.2s; }
+.prefs-tab.is-on .prefs-tab-ic { background: var(--accent-soft); color: var(--accent); }
+.prefs-tab-ic .ico { width: 16px; height: 16px; }
+.prefs-tab-txt { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding-top: 1px; }
+.prefs-tab-txt b { font-size: 13.5px; font-weight: 600; }
+.prefs-tab-txt small { font-size: 11.5px; color: var(--ink-3); line-height: 1.4; }
+
+.prefs-head { margin: 2px 0 26px; }
+.prefs-head h2 { margin: 0; font-family: var(--font-display); font-size: 30px; font-weight: 600; letter-spacing: -0.03em; line-height: 1.15; }
+.prefs-head p { margin: 8px 0 0; font-size: 13.5px; color: var(--ink-3); }
+.prefs-pane.is-in { animation: paneIn 0.22s var(--ease-out); }
+@keyframes paneIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+
+.pgroup { margin-bottom: 30px; }
+.pgroup-title { margin: 0 0 10px 4px; font-size: 12px; font-weight: 600; color: var(--ink-3); letter-spacing: 0.02em; }
+.pgroup-box { border-radius: 18px; background: var(--bg-elev); box-shadow: var(--shadow-card); overflow: hidden; }
+html[data-theme="dark"] .pgroup-box { background: linear-gradient(180deg, #101218 0%, #0D0F13 100%); }
+.pgroup-foot { margin: 10px 4px 0; font-size: 12px; color: var(--ink-3); line-height: 1.6; }
+
+.prow { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 16px 20px; min-height: 62px; }
+.prow + .prow::before { content: ''; position: absolute; left: 20px; right: 0; top: 0; height: 1px; background: var(--border-soft); }
+.prow.is-stack { flex-direction: column; align-items: stretch; gap: 12px; }
+.prow.is-block { display: block; padding: 14px; }
+.prow-txt { min-width: 0; flex: 1; }
+.prow-label { display: flex; align-items: center; gap: 8px; font-size: 13.5px; font-weight: 500; color: var(--ink-1); }
+.prow-desc { margin-top: 4px; font-size: 12px; color: var(--ink-3); line-height: 1.55; word-break: break-word; }
+.prow-desc .mono { font-size: 11.5px; color: var(--ink-2); }
+.prow-ctl { flex-shrink: 0; display: flex; align-items: center; gap: 8px; }
+.prow.is-stack .prow-ctl { display: block; }
+.prow-count { font-family: var(--font-mono); font-size: 11px; color: var(--ink-3); background: var(--bg-hover); border-radius: 6px; padding: 0 6px; line-height: 18px; }
+.prow-warn { font-size: 11px; font-weight: 600; color: var(--amber); }
+.prow.is-dirty::after { content: ''; position: absolute; left: 0; top: 14px; bottom: 14px; width: 3px; border-radius: 0 3px 3px 0; background: var(--accent); }
+.pseg .seg-btn { height: 28px; padding: 0 14px; }
+
+.pkey { display: flex; gap: 10px; align-items: center; }
+.pkey .input { flex: 1; min-width: 0; }
+.pkey-meter:empty { display: none; }
+.pkey-meter { margin-top: 4px; }
+
+.pchoice { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.pchoice-item { position: relative; display: flex; align-items: flex-start; gap: 12px; padding: 14px; border: 0; border-radius: 13px; background: transparent; text-align: left; color: var(--ink-1); transition: background 0.18s var(--ease-out), box-shadow 0.18s var(--ease-out); }
+.pchoice-item:hover { background: var(--bg-hover); }
+.pchoice-item.is-on { background: var(--accent-soft); box-shadow: inset 0 0 0 1.5px var(--accent-border); }
+.pchoice-radio { width: 16px; height: 16px; margin-top: 2px; border-radius: 50%; flex-shrink: 0; box-shadow: inset 0 0 0 1.5px var(--border-strong); transition: box-shadow 0.18s var(--ease-out); }
+.pchoice-item.is-on .pchoice-radio { box-shadow: inset 0 0 0 5px var(--accent); }
+.pchoice-txt { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.pchoice-txt b { font-size: 13px; font-weight: 600; }
+.pchoice-txt small { font-size: 11.5px; color: var(--ink-3); line-height: 1.5; }
+.pchoice-item em { position: absolute; top: 12px; right: 12px; font-style: normal; font-size: 10.5px; font-weight: 600; color: var(--accent); }
+
+.pfacts { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 30px; padding: 16px 20px; border-radius: 18px; background: var(--bg-hover); }
+.pfacts small { display: block; font-size: 11.5px; color: var(--ink-3); margin-bottom: 4px; }
+.pfacts b { font-size: 13.5px; font-weight: 500; color: var(--ink-1); word-break: break-all; }
+
+.pver { display: flex; align-items: center; gap: 14px; padding: 6px; }
+.pver-mark .brand-mark { width: 40px; height: 40px; }
+.pver-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.pver-txt b { font-size: 14.5px; font-weight: 600; }
+.pver-txt small { font-size: 12px; color: var(--ink-3); }
+.pver-result:not(:empty) { margin-top: 12px; }
+.pver-result .callout { border-radius: 12px; }
+
+.savebar {
+  position: fixed; left: 50%; bottom: 26px; z-index: 120; display: flex; align-items: center; gap: 10px;
+  padding: 8px 8px 8px 18px; border-radius: 16px; max-width: calc(100vw - 32px);
+  background: rgba(20, 23, 31, 0.94); color: #EEF0F5; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 20px 50px -12px rgba(0, 0, 0, 0.5);
+  backdrop-filter: blur(20px) saturate(160%); -webkit-backdrop-filter: blur(20px) saturate(160%);
+  transform: translate(-50%, calc(100% + 40px)); opacity: 0; pointer-events: none;
+  transition: transform 0.32s var(--ease-out), opacity 0.2s ease;
+}
+body:not(.side-collapsed) .savebar { left: calc(50% + var(--side-w) / 2); }
+body.side-collapsed .savebar { left: calc(50% + var(--side-w-mini) / 2); }
+body[data-view="settings"] .savebar.is-on { transform: translate(-50%, 0); opacity: 1; pointer-events: auto; }
+.savebar.is-busy { opacity: 0.7; pointer-events: none; }
+.savebar-dot { width: 7px; height: 7px; border-radius: 2px; background: #7598FF; box-shadow: 0 0 10px rgba(117, 152, 255, 0.8); flex-shrink: 0; }
+.savebar-txt { display: flex; flex-direction: column; min-width: 0; margin-right: 10px; }
+.savebar-txt b { font-size: 12.5px; font-weight: 600; }
+.savebar-txt span { font-size: 11px; color: #9AA3B6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 260px; }
+.savebar .btn-ghost { color: #B8C0D0; }
+.savebar .btn-ghost:hover { background: rgba(255, 255, 255, 0.08); color: #FFFFFF; }
+.savebar .btn-secondary { background: rgba(255, 255, 255, 0.08); color: #EEF0F5; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12); }
+.savebar .btn-primary { background: #ECEFF5; color: #0B0D12; box-shadow: none; }
+body.has-savebar .page-wrap { padding-bottom: 140px; }
+
+@media (max-width: 1100px) { .prefs { grid-template-columns: 200px minmax(0, 1fr); gap: 28px; } .prefs-tab-txt small { display: none; } }
+@media (max-width: 860px) {
+  .prefs { grid-template-columns: minmax(0, 1fr); gap: 18px; }
+  .prefs-nav { position: static; flex-direction: row; overflow-x: auto; gap: 6px; padding-bottom: 2px; }
+  .prefs-tab { width: auto; flex-shrink: 0; padding: 8px 12px 8px 8px; align-items: center; }
+  .prefs-tab-ic { width: 28px; height: 28px; }
+  .pchoice { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 700px) {
+  .savebar, body:not(.side-collapsed) .savebar, body.side-collapsed .savebar { left: 50%; bottom: 14px; }
+  .savebar-txt span { display: none; }
+  .prow { flex-wrap: wrap; gap: 12px; }
+  .prow-ctl .input { width: 100% !important; }
+  .prefs-head h2 { font-size: 25px; }
+}
+
+.dock-scene.gl-ready .dock-beam, .dock-scene.gl-ready .slab .ly { animation: none; }
+.dock-scene.gl-ready .dock-scale { visibility: hidden; }
+
   </style>
 </head>
 <body>
@@ -1758,7 +1877,7 @@ details.fold-panel[open] summary .ico { transform: rotate(90deg); }
     connect: { title: '接入管理', desc: '把网页端 AI 安全连接到你的电脑 · 自定义连接器配置指南' },
     network: { title: '服务与网络', desc: 'MCP 服务、Cloudflare 隧道与 Clash 出口节点调度' },
     logs: { title: '实时日志', desc: '服务、隧道与看门狗运行日志流 · 支持过滤与导出' },
-    settings: { title: '系统设置', desc: '按模块独立编辑与局部保存 · 安全护栏与在线更新' },
+    settings: { title: '系统设置', desc: '连接、安全、应用与高级选项 · 修改后在底部统一保存' },
   };
 
   function navigate(view, opts = {}) {
@@ -1766,6 +1885,7 @@ details.fold-panel[open] summary .ico { transform: rotate(90deg); }
     const prev = state.view;
     state.view = view;
     document.body.setAttribute('data-view', view);
+    if (typeof DockGL !== 'undefined') DockGL.setActive(view === 'overview');
     if (prev !== view && typeof LogsView !== 'undefined' && prev === 'logs') LogsView.leave();
     if (typeof location !== 'undefined' && location.hash !== '#' + view) {
       try { history.replaceState(null, '', '#' + view); } catch (_) {}
@@ -1780,12 +1900,17 @@ details.fold-panel[open] summary .ico { transform: rotate(90deg); }
     if (view === 'network') NetworkView.onEnter();
     if (view === 'logs') LogsView.enter();
     if (view === 'settings') SettingsView.onEnter();
+    document.body.classList.toggle('has-savebar', view === 'settings' && SettingsView._built && SettingsView.dirtyKeys().length > 0);
     if (!opts.keepScroll) window.scrollTo({ top: 0, behavior: 'instant' in window ? 'instant' : 'auto' });
   }
 
   function applyTheme(theme) {
     state.theme = theme === 'dark' ? 'dark' : 'light';
-    document.documentElement.setAttribute('data-theme', state.theme);
+    const root = document.documentElement;
+    root.classList.add('theme-switching');
+    root.setAttribute('data-theme', state.theme);
+    requestAnimationFrame(() => requestAnimationFrame(() => root.classList.remove('theme-switching')));
+    if (typeof DockGL !== 'undefined') DockGL.setTheme(state.theme === 'dark');
     try { localStorage.setItem('ad-nova-theme', state.theme); } catch (_) {}
     const btn = $('#themeBtn');
     if (btn) {
@@ -2016,7 +2141,7 @@ details.fold-panel[open] summary .ico { transform: rotate(90deg); }
       { group: '地址与接入', label: '复制本机 MCP 地址', icon: 'link', kw: 'copy local bendi 本机地址', run: () => copyText(localUrl, '本机 MCP 地址') },
       { group: '地址与接入', label: '轮换 Secret 密钥', icon: 'key', kw: 'rotate secret key huanxin 密钥', run: () => ConnectView.rotateSecret() },
       { group: '系统', label: state.theme === 'dark' ? '切换为瓷白浅色主题' : '切换为夜航深色主题', icon: state.theme === 'dark' ? 'sun' : 'moon', kw: 'theme dark light zhuti heiye 主题', run: () => applyTheme(state.theme === 'dark' ? 'light' : 'dark') },
-      { group: '系统', label: '检查软件更新', icon: 'download', kw: 'update gengxin 更新', run: () => { navigate('settings'); setTimeout(() => { SettingsView.checkUpdates(true); }, 80); } },
+      { group: '系统', label: '检查软件更新', icon: 'download', kw: 'update gengxin 更新', run: () => { SettingsView.cat = 'system'; navigate('settings'); SettingsView.renderPane(); SettingsView.checkUpdates(true); } },
       { group: '系统', label: '打开诊断与运行报告', icon: 'stethoscope', kw: 'diag zhenduan report 诊断', run: () => openDiagnostics() },
     ];
   }
@@ -2375,10 +2500,16 @@ details.fold-panel[open] summary .ico { transform: rotate(90deg); }
       this.cur = { rx: 56, rz: 45 };
       this.tgt = { rx: 56, rz: 45 };
       this.applyRig();
+      this.host = host;
+      DockGL.destroy();
+      DockGL.onHover = (id) => $$('#hv4Legend li').forEach(li => li.classList.toggle('is-hover', li.getAttribute('data-slab') === id));
+      DockGL.onPick = (id) => { const s = DOCK_SLABS.find(x => x.id === id); if (s) navigate(s.go); };
+      const glOk = DockGL.init(host, hero, () => host.classList.remove('is-gl', 'gl-ready'));
+      if (glOk) DockGL.setTheme(state.theme === 'dark');
       const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
       if (hero && !reduce) {
         hero.addEventListener('pointermove', (e) => {
-          if (e.pointerType === 'touch') return;
+          if (e.pointerType === 'touch' || host.classList.contains('gl-ready')) return;
           const r = hero.getBoundingClientRect();
           this.tgt.rz = 45 + ((e.clientX - r.left) / r.width - 0.5) * 16;
           this.tgt.rx = 56 - ((e.clientY - r.top) / r.height - 0.5) * 10;
@@ -2394,7 +2525,10 @@ details.fold-panel[open] summary .ico { transform: rotate(90deg); }
       });
     },
 
-    hover(id, on) { $$(`[data-slab="${id}"]`).forEach(el => el.classList.toggle('is-hover', on)); },
+    hover(id, on) {
+      $$(`[data-slab="${id}"]`).forEach(el => el.classList.toggle('is-hover', on));
+      DockGL.setHover(on ? DOCK_SLABS.findIndex(x => x.id === id) : -1);
+    },
 
     applyRig() {
       if (!this.rig) return;
@@ -2423,6 +2557,7 @@ details.fold-panel[open] summary .ico { transform: rotate(90deg); }
       const rig = this.rig;
       if (!rig) return;
       this.lastAmbient = Date.now();
+      DockGL.pulse();
       const mcp = rig.querySelector('.slab[data-slab="mcp"]');
       mcp.classList.add('is-pulse');
       clearTimeout(this._pt);
@@ -2456,6 +2591,13 @@ details.fold-panel[open] summary .ico { transform: rotate(90deg); }
       set('guard', 'is-off', !srv);
       set('guard', 'is-warn', srv && (cfg.guard_mode === 'compat' || !!cfg.no_confirm));
       if (this.rig) this.rig.classList.toggle('mcp-off', !srv);
+      DockGL.setState({
+        off: [!srv, !srv, tunOff || !tun, !srv],
+        warn: [false, false, false, srv && (cfg.guard_mode === 'compat' || !!cfg.no_confirm)],
+        busy: [srv && active, srv && active, false, false],
+        power: srv ? 1 : 0,
+        blueBusy: srv && active,
+      });
 
       const topId = (st.tool_history && st.tool_history[0] && st.tool_history[0].id) || null;
       if (srv && this.lastCallId && topId && topId !== this.lastCallId) this.pulse();
@@ -2463,6 +2605,615 @@ details.fold-panel[open] summary .ico { transform: rotate(90deg); }
       this.lastCallId = topId;
     },
   };
+
+
+/* ==== 03d-dock-gl.js ==== */
+  // ==========================================================================
+  // dock-gl.js — Real-time renderer for "The Dock" signature.
+  // Signed-distance-field raymarching (iq), soft shadows, analytic contact
+  // shadows, glossy floor reflection, emissive gateway slab with a volumetric
+  // beam, ACES filmic tone mapping. One canvas, one focal object.
+  // Rendering pauses off-view / off-screen / hidden tab and rests after 45 s idle.
+  // ==========================================================================
+  const DOCK_VS = `#version 300 es
+layout(location = 0) in vec2 aPos;
+void main() { gl_Position = vec4(aPos, 0.0, 1.0); }`;
+
+  const DOCK_FS = `#version 300 es
+precision highp float;
+uniform vec2 uRes;
+uniform float uTime;
+uniform vec2 uCam;
+uniform vec4 uSlab[4];
+uniform vec4 uBlue;
+uniform float uDark;
+uniform float uLamp;
+uniform float uBob;
+uniform vec3 uBgS;
+out vec4 outColor;
+
+const float H = 0.13;
+const float RB = 0.055;
+const float RC = 0.25;
+const float BASE = 0.42;
+const float FOCAL = 4.0;
+const float DIST = 7.4;
+const vec3 TARGET = vec3(0.0, 0.62, 0.0);
+const vec3 BLUE_S = vec3(0.459, 0.596, 1.0);
+const vec3 BLUE_L = vec3(0.18, 0.31, 1.0);
+const vec3 LK = vec3(-0.3756, 0.8943, -0.1967);
+const vec2 C0 = vec2(-0.588, -0.588);
+const vec2 C1 = vec2(0.588, -0.588);
+const vec2 C2 = vec2(-0.588, 0.588);
+const vec2 C3 = vec2(0.588, 0.588);
+
+vec3 gBmin;
+vec3 gBmax;
+
+vec2 cen(int i) { return i == 0 ? C0 : (i == 1 ? C1 : (i == 2 ? C2 : C3)); }
+float slabY(int i) { return BASE + H + uSlab[i].x + uBob; }
+
+float sdSlab(vec3 q) {
+  vec2 qq = abs(q.xz) - vec2(0.5 - RC);
+  float d2 = length(max(qq, 0.0)) + min(max(qq.x, qq.y), 0.0) - (RC - RB);
+  vec2 w = vec2(d2, abs(q.y) - (H - RB));
+  return min(max(w.x, w.y), 0.0) + length(max(w, 0.0)) - RB;
+}
+
+vec2 map(vec3 p) {
+  vec2 res = vec2(1e9, -1.0);
+  for (int i = 0; i < 4; i++) {
+    vec2 c = cen(i);
+    float d = sdSlab(p - vec3(c.x, slabY(i), c.y));
+    if (d < res.x) res = vec2(d, float(i));
+  }
+  return res;
+}
+float mapD(vec3 p) { return map(p).x; }
+
+vec2 iBox(vec3 ro, vec3 rd, vec3 bmin, vec3 bmax) {
+  vec3 inv = 1.0 / rd;
+  vec3 t0 = (bmin - ro) * inv;
+  vec3 t1 = (bmax - ro) * inv;
+  vec3 a = min(t0, t1);
+  vec3 b = max(t0, t1);
+  return vec2(max(max(a.x, a.y), a.z), min(min(b.x, b.y), b.z));
+}
+
+vec2 march(vec3 ro, vec3 rd, float tmin, float tmax, int maxSteps) {
+  float t = tmin;
+  for (int i = 0; i < 96; i++) {
+    if (i >= maxSteps) break;
+    vec2 h = map(ro + rd * t);
+    if (h.x < 0.0005 * t) return vec2(t, h.y);
+    t += h.x;
+    if (t > tmax) break;
+  }
+  return vec2(-1.0);
+}
+
+vec3 calcNormal(vec3 p) {
+  const float e = 0.0007;
+  const vec2 k = vec2(1.0, -1.0);
+  return normalize(k.xyy * mapD(p + k.xyy * e) + k.yyx * mapD(p + k.yyx * e) + k.yxy * mapD(p + k.yxy * e) + k.xxx * mapD(p + k.xxx * e));
+}
+
+// iq soft shadow with inner penumbra
+float softShadow(vec3 ro, vec3 rd, float k) {
+  vec2 bb = iBox(ro, rd, gBmin, gBmax);
+  if (bb.y <= max(bb.x, 0.0)) return 1.0;
+  float res = 1.0;
+  float t = max(bb.x, 0.02);
+  for (int i = 0; i < 22; i++) {
+    float h = mapD(ro + rd * t);
+    res = min(res, k * h / t);
+    t += clamp(h, 0.01, 0.2);
+    if (res < -1.0 || t > bb.y) break;
+  }
+  res = max(res, -1.0);
+  return 0.25 * (1.0 + res) * (1.0 + res) * (2.0 - res);
+}
+
+float calcAO(vec3 p, vec3 n) {
+  float occ = 0.0;
+  float sca = 1.0;
+  for (int i = 0; i < 3; i++) {
+    float h = 0.015 + 0.06 * float(i);
+    occ += (h - mapD(p + n * h)) * sca;
+    sca *= 0.75;
+  }
+  return clamp(1.0 - 2.8 * occ, 0.0, 1.0);
+}
+
+float rrect(vec2 p, float hs, float r) {
+  vec2 q = abs(p) - vec2(hs - r);
+  return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+}
+
+vec3 aces(vec3 x) {
+  return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+}
+vec3 toDisplay(vec3 lin, float expo) { return pow(aces(lin * expo), vec3(1.0 / 2.2)); }
+
+float hash12(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+
+vec3 envLin(vec3 r) {
+  vec3 sky = mix(vec3(0.66, 0.68, 0.74), vec3(0.014, 0.016, 0.026), uDark);
+  vec3 gr = mix(vec3(0.52, 0.52, 0.50), vec3(0.004), uDark);
+  vec3 e = mix(gr, sky, smoothstep(-0.2, 0.4, r.y));
+  e += smoothstep(0.80, 0.97, r.y) * uLamp * mix(vec3(1.8), vec3(3.2, 3.35, 3.8), uDark);
+  return e;
+}
+
+vec3 shadeSlab(vec3 p, vec3 n, vec3 rd, int id, bool cheap) {
+  vec4 s = uSlab[id];
+  bool isBlue = id == 1;
+  float top = smoothstep(0.55, 0.9, n.y);
+  vec3 alb = mix(vec3(0.80, 0.81, 0.84), vec3(0.78, 0.79, 0.82), uDark) * mix(0.9, 1.0, top);
+  if (isBlue) alb = mix(vec3(0.04, 0.07, 0.26), vec3(0.18, 0.30, 0.92), top);
+  alb = mix(alb, vec3(0.96, 0.60, 0.18), s.z * top * 0.85);
+  alb *= mix(1.0, mix(0.62, 0.20, uDark), s.y);
+  vec3 lf = normalize(vec3(0.55, 0.32, 0.78));
+  float keyI = mix(1.25, 2.2, uDark) * uLamp;
+  float fillI = mix(0.40, 0.15, uDark);
+  float sh = cheap ? 1.0 : softShadow(p + n * 0.003, LK, 9.0);
+  float ao = cheap ? 1.0 : calcAO(p, n);
+  vec3 amb = mix(mix(vec3(0.20, 0.21, 0.24), vec3(0.02, 0.022, 0.032), uDark), mix(vec3(0.50, 0.52, 0.58), vec3(0.05, 0.06, 0.09), uDark), n.y * 0.5 + 0.5);
+  vec3 col = alb * (keyI * vec3(1.0, 0.98, 0.95) * max(dot(n, LK), 0.0) * sh + fillI * max(dot(n, lf), 0.0) + amb * ao);
+  if (!isBlue) {
+    vec3 bl = vec3(C1.x, slabY(1) + H + 0.05, C1.y) - p;
+    float bd = length(bl);
+    col += alb * BLUE_L * uBlue.x * max(dot(n, bl / bd), 0.0) * 0.9 / (1.0 + 3.5 * bd * bd) * mix(0.5, 1.0, uDark);
+  }
+  float fr = 0.04 + 0.96 * pow(1.0 - max(dot(n, -rd), 0.0), 5.0);
+  col += keyI * pow(max(dot(n, normalize(LK - rd)), 0.0), 90.0) * 0.55 * sh;
+  col += envLin(reflect(rd, n)) * fr * mix(0.5, 0.9, uDark) * ao;
+  if (isBlue) {
+    float pw = uBlue.x * (1.0 + 0.16 * uBlue.y * sin(uTime * 5.0) + 0.9 * uBlue.z);
+    col += BLUE_L * pw * (top * 2.1 + (1.0 - top) * 0.32);
+  }
+  col += vec3(1.0) * s.w * top * 0.10;
+  return col;
+}
+
+vec3 shadeFloor(vec3 p, vec3 rd, float expo, out float fade) {
+  float r = length(p.xz);
+  float sh = 1.0;
+  float ao = 1.0;
+  for (int i = 0; i < 4; i++) {
+    float hgt = BASE + uBob + uSlab[i].x + H;
+    vec2 c = cen(i);
+    float d = rrect(p.xz - c + LK.xz / LK.y * hgt, 0.5, RC);
+    float pen = 0.06 + hgt * 0.34;
+    sh = min(sh, smoothstep(-pen, pen, d));
+    float dc = rrect(p.xz - c, 0.5, RC);
+    ao *= 1.0 - 0.55 * (1.0 - smoothstep(-0.25, 0.65, dc)) * exp(-(hgt - 0.55) * 1.6);
+  }
+  float occ = min(sh, ao);
+  vec3 base = uBgS + mix(vec3(0.0), vec3(0.042, 0.047, 0.064), uDark) * exp(-r * r * 0.3) * uLamp;
+  vec3 tint = mix(vec3(0.70, 0.73, 0.82), vec3(0.22, 0.23, 0.29), uDark);
+  vec3 col = mix(base * tint, base, occ);
+  vec2 g = p.xz / 0.2;
+  float dd = length(abs(fract(g) - 0.5));
+  float aa = fwidth(g.x) * 0.9;
+  float dots = 1.0 - smoothstep(0.045, 0.045 + aa, dd);
+  col = mix(col, mix(vec3(0.62, 0.63, 0.66), vec3(0.19, 0.21, 0.27), uDark), dots * exp(-r * r * 0.2) * occ * mix(0.35, 0.6, uDark));
+  float br = length(p.xz - C1);
+  col += BLUE_S * uBlue.x * exp(-br * br * 1.5) * mix(0.09, 0.22, uDark);
+  if (uBlue.w >= 0.0) {
+    float ring = exp(-pow((br - uBlue.w * 1.7) * 7.0, 2.0)) * (1.0 - smoothstep(0.2, 1.7, uBlue.w));
+    col += BLUE_S * ring * mix(0.24, 0.42, uDark);
+  }
+  if (uDark > 0.01 && max(abs(p.x), abs(p.z)) < 1.55) {
+    vec3 rr = reflect(rd, vec3(0.0, 1.0, 0.0));
+    vec2 bb = iBox(p, rr, gBmin, gBmax);
+    if (bb.y > max(bb.x, 0.0)) {
+      vec2 h = march(p, rr, max(bb.x, 0.0), bb.y, 24);
+      if (h.x > 0.0) {
+        vec3 q = p + rr * h.x;
+        vec3 c = toDisplay(shadeSlab(q, calcNormal(q), rr, int(h.y), true), expo);
+        col += c * (0.12 + 0.6 * pow(1.0 - max(-rd.y, 0.0), 4.0)) * 0.32 * uDark * exp(-h.x * 1.2);
+      }
+    }
+  }
+  fade = smoothstep(2.4, 4.6, r);
+  return col;
+}
+
+float beam(vec3 ro, vec3 rd, float tMax) {
+  vec2 o = ro.xz - C1;
+  vec2 d = rd.xz;
+  float dd = max(dot(d, d), 1e-4);
+  float t = -dot(o, d) / dd;
+  if (t < 0.0 || t > tMax) return 0.0;
+  float h = length(o + d * t);
+  float above = ro.y + rd.y * t - (slabY(1) + H);
+  if (above < 0.0) return 0.0;
+  float prof = exp(-h * h * 24.0) + exp(-h * h * 3.5) * 0.16;
+  return prof * exp(-above * 0.5) * smoothstep(0.0, 0.14, above) * inversesqrt(dd) * 0.26;
+}
+
+void main() {
+  vec2 uv = (2.0 * gl_FragCoord.xy - uRes) / uRes.y;
+  float az = uCam.x;
+  float el = uCam.y;
+  vec3 ro = TARGET + DIST * vec3(cos(el) * sin(az), sin(el), cos(el) * cos(az));
+  vec3 ww = normalize(TARGET - ro);
+  vec3 uu = normalize(cross(ww, vec3(0.0, 1.0, 0.0)));
+  vec3 vv = cross(uu, ww);
+  vec3 rd = normalize(uv.x * uu + uv.y * vv + FOCAL * ww);
+
+  float lo = min(min(uSlab[0].x, uSlab[1].x), min(uSlab[2].x, uSlab[3].x));
+  float hi = max(max(uSlab[0].x, uSlab[1].x), max(uSlab[2].x, uSlab[3].x));
+  gBmin = vec3(-1.12, BASE + uBob + lo - 0.02, -1.12);
+  gBmax = vec3(1.12, BASE + 2.0 * H + uBob + hi + 0.02, 1.12);
+  float expo = mix(1.28, 0.74, uDark);
+
+  vec3 col = uBgS;
+  float tHit = 1e9;
+  float mask = 0.0;
+  vec2 bb = iBox(ro, rd, gBmin, gBmax);
+  vec2 h = vec2(-1.0);
+  if (bb.y > max(bb.x, 0.0)) h = march(ro, rd, max(bb.x, 0.0), bb.y, 90);
+  if (h.x > 0.0) {
+    vec3 p = ro + rd * h.x;
+    col = toDisplay(shadeSlab(p, calcNormal(p), rd, int(h.y), false), expo);
+    tHit = h.x;
+    mask = 1.0;
+  } else if (rd.y < 0.0) {
+    float tf = -ro.y / rd.y;
+    float fade;
+    col = shadeFloor(ro + rd * tf, rd, expo, fade);
+    col = mix(col, uBgS, fade);
+    tHit = tf;
+  }
+
+  float bp = uBlue.x * (0.74 + 0.26 * sin(uTime * 0.9) + 0.9 * uBlue.z);
+  col += BLUE_S * beam(ro, rd, tHit) * bp * mix(0.75, 1.25, uDark);
+  vec3 bc = vec3(C1.x, slabY(1) + H, C1.y);
+  vec3 bo = bc - ro;
+  float dp = length(cross(bo, rd));
+  float occl = dot(bo, rd) < tHit + 0.3 ? 1.0 : 0.4;
+  col += BLUE_S * exp(-dp * dp * 2.4) * bp * occl * mix(0.08, 0.2, uDark);
+
+  vec2 hv = uv - vec2(0.04, 0.12);
+  col += mix(vec3(0.0), vec3(0.030, 0.036, 0.065), uDark) * exp(-dot(hv, hv) * 1.6) * uLamp * (1.0 - mask);
+
+  vec2 q = gl_FragCoord.xy / uRes;
+  float edge = smoothstep(0.0, 0.13, q.x) * smoothstep(1.0, 0.87, q.x) * smoothstep(0.0, 0.1, q.y) * smoothstep(1.0, 0.9, q.y);
+  col = mix(uBgS, col, edge);
+  col += (hash12(gl_FragCoord.xy + fract(uTime) * 97.0) - 0.5) / 255.0;
+  outColor = vec4(col, 1.0);
+}`;
+
+  const DOCK_C = [[-0.588, -0.588], [0.588, -0.588], [-0.588, 0.588], [0.588, 0.588]];
+  const DOCK_IDS = ['ai', 'mcp', 'tun', 'guard'];
+
+  function approach(x, t, dt, rate) { return x + (t - x) * (1 - Math.exp(-rate * dt)); }
+
+  const DockGL = {
+    canvas: null, gl: null, prog: null, u: null, vbo: null, ext: null, ready: false, onFail: null, introPlayed: false,
+    raf: 0, last: 0, lastRender: 0, t0: 0, q: 1, lockQ: false, dts: [], frames: 0,
+    active: true, inView: true, docVis: true, dark: 1, reduce: false, lastInteract: 0, amb: 1,
+    s: null, blue: null, cam: null, lamp: 1, igniteAt: 0, hoverId: -1, onHover: null, onPick: null,
+    pendingSize: null, io: null, ro: null,
+
+    reset() {
+      this.s = DOCK_IDS.map(() => ({ y: 0, v: 0, held: 0, liftT: 0, off: 0, offT: 0, warn: 0, warnT: 0, hov: 0, hovT: 0, busyT: 0 }));
+      this.blue = { p: 0, pT: 1, busy: 0, busyT: 0, flare: 0, rip: -1 };
+      this.cam = { az: Math.PI / 4, el: 0.575, vaz: 0, vel: 0, taz: Math.PI / 4, tel: 0.575 };
+    },
+
+    init(host, hero, onFail) {
+      this.reduce = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+      this.lockQ = new URLSearchParams(location.search).get('dockq') === 'hi';
+      const cv = document.createElement('canvas');
+      cv.className = 'dock-gl';
+      cv.setAttribute('aria-hidden', 'true');
+      const gl = cv.getContext('webgl2', { antialias: false, depth: false, stencil: false, powerPreference: 'low-power' });
+      if (!gl) return false;
+      this.reset();
+      this.canvas = cv; this.gl = gl; this.onFail = onFail; this.ready = false;
+      this.frames = 0; this.q = 0.85; this.dts = [];
+      host.classList.add('is-gl');
+      host.appendChild(cv);
+
+      const vs = gl.createShader(gl.VERTEX_SHADER); gl.shaderSource(vs, DOCK_VS); gl.compileShader(vs);
+      const fs = gl.createShader(gl.FRAGMENT_SHADER); gl.shaderSource(fs, DOCK_FS); gl.compileShader(fs);
+      const prog = gl.createProgram();
+      gl.attachShader(prog, vs); gl.attachShader(prog, fs);
+      gl.bindAttribLocation(prog, 0, 'aPos');
+      gl.linkProgram(prog);
+      this.prog = prog; this._vs = vs; this._fs = fs;
+      this.ext = gl.getExtension('KHR_parallel_shader_compile');
+      this.vbo = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+
+      cv.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.fail(); });
+      this.io = new IntersectionObserver((ents) => { this.inView = ents.some(x => x.isIntersecting); this.kick(); });
+      this.io.observe(cv);
+      this.ro = new ResizeObserver(() => { this.pendingSize = true; this.kick(); });
+      this.ro.observe(cv);
+      if (!this._docBound) {
+        this._docBound = true;
+        document.addEventListener('visibilitychange', () => { this.docVis = !document.hidden; this.kick(); });
+      }
+      this.docVis = !document.hidden;
+      this.lastInteract = performance.now();
+
+      if (hero) {
+        hero.addEventListener('pointermove', (e) => {
+          if (e.pointerType === 'touch' || !this.ready) return;
+          const r = hero.getBoundingClientRect();
+          if (!this.reduce) {
+            this.cam.taz = Math.PI / 4 + ((e.clientX - r.left) / r.width - 0.5) * 0.28;
+            this.cam.tel = 0.575 - ((e.clientY - r.top) / r.height - 0.5) * 0.12;
+          }
+          this.setPointerHover(this.pick(e.clientX, e.clientY));
+          this.touch();
+        });
+        hero.addEventListener('pointerleave', () => { this.cam.taz = Math.PI / 4; this.cam.tel = 0.575; this.setPointerHover(-1); this.kick(); });
+        cv.addEventListener('click', (e) => { const id = this.pick(e.clientX, e.clientY); if (id >= 0 && this.onPick) this.onPick(DOCK_IDS[id]); });
+      }
+      this.waitCompile();
+      return true;
+    },
+
+    waitCompile() {
+      const gl = this.gl;
+      if (!gl) return;
+      if (this.ext && !gl.getProgramParameter(this.prog, this.ext.COMPLETION_STATUS_KHR)) {
+        requestAnimationFrame(() => this.waitCompile());
+        return;
+      }
+      if (!gl.getProgramParameter(this.prog, gl.LINK_STATUS)) {
+        console.warn('[AgentDock] Dock renderer unavailable, using CSS fallback:', gl.getProgramInfoLog(this.prog) || gl.getShaderInfoLog(this._fs));
+        this.fail();
+        return;
+      }
+      gl.deleteShader(this._vs); gl.deleteShader(this._fs);
+      const u = {};
+      ['uRes', 'uTime', 'uCam', 'uSlab', 'uBlue', 'uDark', 'uLamp', 'uBob', 'uBgS'].forEach(n => { u[n] = gl.getUniformLocation(this.prog, n); });
+      this.u = u;
+      gl.useProgram(this.prog);
+      this.ready = true;
+      this.t0 = performance.now();
+      this.startIntro();
+      this.canvas.classList.add('is-ready');
+      if (this.canvas.parentElement) this.canvas.parentElement.classList.add('gl-ready');
+      this.kick();
+    },
+
+    startIntro() {
+      const now = performance.now();
+      if (this.reduce || this.introPlayed) {
+        this.lamp = 1; this.blue.p = this.blue.pT;
+        return;
+      }
+      this.introPlayed = true;
+      this.lamp = 0;
+      const delays = [0, 300, 90, 180];
+      this.s.forEach((s, i) => { s.y = 2.1 + i * 0.12; s.v = 0; s.held = now + delays[i]; });
+      this.blue.p = 0;
+      this.igniteAt = now + 880;
+    },
+
+    fail() {
+      const cb = this.onFail;
+      this.destroy();
+      if (cb) cb();
+    },
+
+    destroy() {
+      if (this.raf) cancelAnimationFrame(this.raf);
+      this.raf = 0;
+      if (this.io) this.io.disconnect();
+      if (this.ro) this.ro.disconnect();
+      if (this.gl) {
+        const lose = this.gl.getExtension('WEBGL_lose_context');
+        if (lose) lose.loseContext();
+      }
+      if (this.canvas && this.canvas.parentElement) {
+        this.canvas.parentElement.classList.remove('is-gl', 'gl-ready');
+        this.canvas.remove();
+      }
+      this.canvas = null; this.gl = null; this.ready = false; this.onFail = null;
+    },
+
+    touch() { this.lastInteract = performance.now(); this.kick(); },
+    setActive(on) { this.active = !!on; if (on) this.touch(); },
+    setTheme(dark) { this.dark = dark ? 1 : 0; this.kick(true); },
+
+    setState(st) {
+      if (!this.s) return;
+      st.off.forEach((v, i) => { this.s[i].offT = v ? 1 : 0; });
+      st.warn.forEach((v, i) => { this.s[i].warnT = v ? 1 : 0; });
+      st.busy.forEach((v, i) => { this.s[i].busyT = v ? 1 : 0; });
+      this.blue.pT = st.power;
+      this.blue.busyT = st.blueBusy ? 1 : 0;
+      this.updateLiftTargets();
+      this.kick();
+    },
+
+    updateLiftTargets() {
+      this.s.forEach((s, i) => { s.liftT = s.busyT * 0.1 + (this.hoverId === i ? 0.13 : 0) - s.offT * 0.06; s.hovT = this.hoverId === i ? 1 : 0; });
+    },
+
+    setHover(idx) { this.hoverId = idx; this.updateLiftTargets(); this.kick(); },
+    setPointerHover(idx) {
+      if (idx === this._ptrHover) return;
+      this._ptrHover = idx;
+      if (this.canvas) this.canvas.style.cursor = idx >= 0 ? 'pointer' : '';
+      this.setHover(idx);
+      if (this.onHover) this.onHover(idx >= 0 ? DOCK_IDS[idx] : null);
+    },
+
+    pulse() {
+      if (!this.ready) return;
+      this.s[1].v += 1.5;
+      this.blue.flare = 1;
+      this.blue.rip = 0;
+      this.touch();
+    },
+
+    camBasis() {
+      const T = [0, 0.62, 0], D = 7.4;
+      const az = this.cam.az, el = this.cam.el;
+      const ro = [T[0] + D * Math.cos(el) * Math.sin(az), T[1] + D * Math.sin(el), T[2] + D * Math.cos(el) * Math.cos(az)];
+      const norm = (v) => { const l = Math.hypot(v[0], v[1], v[2]); return [v[0] / l, v[1] / l, v[2] / l]; };
+      const ww = norm([T[0] - ro[0], T[1] - ro[1], T[2] - ro[2]]);
+      const uu = norm([-ww[2], 0, ww[0]]);
+      const vv = [uu[1] * ww[2] - uu[2] * ww[1], uu[2] * ww[0] - uu[0] * ww[2], uu[0] * ww[1] - uu[1] * ww[0]];
+      return { ro, ww, uu, vv };
+    },
+
+    pick(cx, cy) {
+      if (!this.ready || !this.canvas) return -1;
+      const r = this.canvas.getBoundingClientRect();
+      if (cx < r.left || cx > r.right || cy < r.top || cy > r.bottom) return -1;
+      const ux = (2 * (cx - r.left) - r.width) / r.height;
+      const uy = (2 * (r.bottom - cy) - r.height) / r.height;
+      const { ro, ww, uu, vv } = this.camBasis();
+      const d = [0, 1, 2].map(k => ux * uu[k] + uy * vv[k] + 4.0 * ww[k]);
+      const dl = Math.hypot(d[0], d[1], d[2]);
+      const rd = d.map(x => x / dl);
+      let best = -1, bt = 1e9;
+      const bob = this.bobValue();
+      for (let i = 0; i < 4; i++) {
+        const cy0 = 0.42 + 0.13 + this.s[i].y + bob;
+        const mn = [DOCK_C[i][0] - 0.5, cy0 - 0.13, DOCK_C[i][1] - 0.5], mx = [DOCK_C[i][0] + 0.5, cy0 + 0.13, DOCK_C[i][1] + 0.5];
+        let tn = -1e9, tf = 1e9;
+        for (let k = 0; k < 3; k++) {
+          const inv = 1 / rd[k];
+          let a = (mn[k] - ro[k]) * inv, b = (mx[k] - ro[k]) * inv;
+          if (a > b) { const t = a; a = b; b = t; }
+          tn = Math.max(tn, a); tf = Math.min(tf, b);
+        }
+        if (tf >= Math.max(tn, 0) && tn < bt) { bt = tn; best = i; }
+      }
+      return best;
+    },
+
+    bobValue() { return this.reduce ? 0 : 0.035 * Math.sin((performance.now() - this.t0) / 1000 * 0.75) * this.amb; },
+
+    shouldRun() { return !!(this.ready && this.active && this.inView && this.docVis); },
+
+    kick(force) {
+      if (force) this._force = true;
+      if (!this.raf && this.shouldRun()) {
+        this.last = performance.now();
+        this.raf = requestAnimationFrame((t) => this.frame(t));
+      }
+    },
+
+    step(dt, now) {
+      let hot = false;
+      const mark = (a, b, eps) => { if (Math.abs(a - b) > eps) hot = true; };
+      for (let i = 0; i < 4; i++) {
+        const s = this.s[i];
+        if (s.held) {
+          if (now < s.held) { hot = true; continue; }
+          s.held = 0;
+        }
+        const a = -150 * (s.y - s.liftT) - 15 * s.v;
+        s.v += a * dt; s.y += s.v * dt;
+        if (Math.abs(s.y - s.liftT) > 0.0006 || Math.abs(s.v) > 0.003) hot = true; else { s.y = s.liftT; s.v = 0; }
+        s.off = approach(s.off, s.offT, dt, 5); mark(s.off, s.offT, 0.003);
+        s.warn = approach(s.warn, s.warnT, dt, 5); mark(s.warn, s.warnT, 0.003);
+        s.hov = approach(s.hov, s.hovT, dt, 10); mark(s.hov, s.hovT, 0.003);
+      }
+      const b = this.blue;
+      if (this.igniteAt && now >= this.igniteAt) { this.igniteAt = 0; b.flare = 1; b.rip = 0; }
+      if (!this.igniteAt) { b.p = approach(b.p, b.pT, dt, 3.2); mark(b.p, b.pT, 0.003); } else hot = true;
+      b.busy = approach(b.busy, b.busyT, dt, 4); mark(b.busy, b.busyT, 0.003);
+      if (b.flare > 0) { b.flare = Math.max(0, b.flare - dt * 1.3); hot = true; }
+      if (b.rip >= 0) { b.rip += dt; hot = true; if (b.rip > 1.9) b.rip = -1; }
+      const c = this.cam;
+      const aa = -42 * (c.az - c.taz) - 12 * c.vaz; c.vaz += aa * dt; c.az += c.vaz * dt;
+      const ae = -42 * (c.el - c.tel) - 12 * c.vel; c.vel += ae * dt; c.el += c.vel * dt;
+      if (Math.abs(c.az - c.taz) > 0.0004 || Math.abs(c.vaz) > 0.002 || Math.abs(c.el - c.tel) > 0.0004 || Math.abs(c.vel) > 0.002) hot = true;
+      this.lamp = approach(this.lamp, 1, dt, 2.4); mark(this.lamp, 1, 0.003);
+      const ambT = (!this.reduce && (this.blue.busyT > 0 || now - this.lastInteract < 20000)) ? 1 : 0;
+      this.amb = approach(this.amb, ambT, dt, 1.5);
+      return hot;
+    },
+
+    resize() {
+      const cv = this.canvas;
+      const r = cv.getBoundingClientRect();
+      const pr = this.lockQ ? 1 : Math.min(window.devicePixelRatio || 1, 1.25) * this.q;
+      const w = Math.max(2, Math.round(r.width * pr)), h = Math.max(2, Math.round(r.height * pr));
+      if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+      this.gl.viewport(0, 0, w, h);
+      this.pendingSize = false;
+    },
+
+    render(now) {
+      const gl = this.gl, u = this.u;
+      if (this.pendingSize || this.canvas.width < 4) this.resize();
+      const flat = new Float32Array(16);
+      this.s.forEach((s, i) => { flat[i * 4] = s.y; flat[i * 4 + 1] = s.off; flat[i * 4 + 2] = s.warn; flat[i * 4 + 3] = s.hov; });
+      const bg = this.dark ? [8, 9, 12] : [244, 243, 239];
+      const t = this.reduce ? 3.0 : (now - this.t0) / 1000;
+      gl.uniform2f(u.uRes, this.canvas.width, this.canvas.height);
+      gl.uniform1f(u.uTime, t);
+      gl.uniform2f(u.uCam, this.cam.az, this.cam.el);
+      gl.uniform4fv(u.uSlab, flat);
+      gl.uniform4f(u.uBlue, this.blue.p, this.blue.busy, this.blue.flare, this.blue.rip);
+      gl.uniform1f(u.uDark, this.dark);
+      gl.uniform1f(u.uLamp, this.lamp);
+      gl.uniform1f(u.uBob, this.bobValue());
+      gl.uniform3f(u.uBgS, bg[0] / 255, bg[1] / 255, bg[2] / 255);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      this.frames++;
+    },
+
+    adapt(dt) {
+      if (this.lockQ) return;
+      this.dts.push(dt);
+      if (this.dts.length < 40) return;
+      const sorted = this.dts.slice().sort((a, b) => a - b);
+      const med = sorted[20];
+      this.dts = [];
+      if (med > 0.021 && this.q > 0.45) { this.q = Math.max(0.45, this.q * 0.8); this.pendingSize = true; }
+      else if (med < 0.0125 && this.q < 1) { this.q = Math.min(1, this.q * 1.1); this.pendingSize = true; }
+    },
+
+    frame(now) {
+      this.raf = 0;
+      if (!this.shouldRun()) return;
+      const dt = Math.min(Math.max((now - this.last) / 1000, 0), 1 / 20);
+      this.last = now;
+      const hot = this.step(dt, now);
+      const ambient = this.amb > 0.01;
+      const interval = (hot || this._force) ? 0 : (ambient ? 66 : Infinity);
+      if (now - this.lastRender >= interval - 1) {
+        const gap = (now - this.lastRender) / 1000;
+        this.render(now);
+        if (hot && gap < 0.2) this.adapt(gap);
+        this.lastRender = now;
+        this._force = false;
+      }
+      if (hot || ambient) this.raf = requestAnimationFrame((t) => this.frame(t));
+    },
+
+    stats() {
+      const r = (x) => Math.round(x * 1000) / 1000;
+      return { ready: this.ready, frames: this.frames, q: this.q, running: !!this.raf, w: this.canvas ? this.canvas.width : 0, h: this.canvas ? this.canvas.height : 0,
+        amb: r(this.amb || 0), idleMs: Math.round(performance.now() - this.lastInteract), lamp: r(this.lamp),
+        blue: this.blue ? { p: r(this.blue.p), pT: this.blue.pT, busy: r(this.blue.busy), busyT: this.blue.busyT, flare: r(this.blue.flare), rip: r(this.blue.rip) } : null,
+        cam: this.cam ? { az: r(this.cam.az), taz: r(this.cam.taz), vaz: r(this.cam.vaz) } : null,
+        slabs: this.s ? this.s.map(x => [r(x.y), r(x.liftT), r(x.v), x.held]) : null };
+    },
+  };
+  window.__dockStats = () => DockGL.stats();
 
 
 /* ==== 04-overview.js ==== */
@@ -3924,522 +4675,396 @@ details.fold-panel[open] summary .ico { transform: rotate(90deg); }
 
 /* ==== 08-settings.js ==== */
   // ==========================================================================
-  // settings.js — Read-only summary cards + slide-over module editor drawers
+  // settings.js — Preferences pane. Four categories, grouped rows, each change
+  // applies through one sticky save bar. Restart is only offered when a changed
+  // field needs it.
   // ==========================================================================
-  const SET_MODULES = [
-    { id: 'tunnel', title: '公网隧道', icon: 'cloud', fields: ['tunnel_mode', 'tunnel_token', 'tunnel_name', 'public_domain', 'tunnel_protocol'], restartHint: '保存并重启后，隧道会重新建立连接，约需数秒。' },
-    { id: 'guard', title: '安全与权限', icon: 'shield-check', fields: ['guard_mode', 'no_confirm', 'sandbox', 'max_chars', 'stateless_http'], restartHint: '安全策略变更将在重启 MCP 服务后对所有连接生效。' },
-    { id: 'workspace', title: '工作区', icon: 'folder', fields: ['workspace', 'roots'], restartHint: '工作区与写白名单变更需要重启 MCP 服务后生效。' },
-    { id: 'key', title: '密钥与端口', icon: 'key', fields: ['secret', 'port', 'ctrl_port', 'secret_mode'], restartHint: '更换密钥后旧公网地址立即失效；控制台端口需重启桌面应用后使用。' },
-    { id: 'runtime', title: '系统', icon: 'cpu', fields: ['runtime_backend', 'autostart', 'update_prerelease'], restartHint: '运行后端变更建议重启桌面应用以完整接管或释放服务。' },
-    { id: 'clash', title: 'Clash 出口联动', icon: 'route', fields: ['clash_enabled', 'clash_api', 'clash_group'], restartHint: '保存并重启后隧道会经新的代理出口重新连接。' },
+  const SET_CATEGORIES = [
+    { id: 'access', title: '连接与访问', sub: '网页端 AI 如何找到这台电脑', icon: 'link' },
+    { id: 'security', title: '安全与权限', sub: 'AI 能在这台电脑上做什么', icon: 'shield-check' },
+    { id: 'system', title: '应用与更新', sub: '启动方式、后台托管与版本', icon: 'cpu' },
+    { id: 'advanced', title: '高级与维护', sub: '端口、协议、诊断与重置', icon: 'sliders' },
   ];
+
+  const SET_FIELDS = ['tunnel_mode', 'tunnel_token', 'tunnel_name', 'public_domain', 'tunnel_protocol',
+    'secret', 'secret_mode', 'port', 'ctrl_port', 'workspace', 'roots', 'guard_mode', 'no_confirm', 'sandbox',
+    'max_chars', 'stateless_http', 'clash_enabled', 'clash_api', 'clash_group', 'runtime_backend', 'autostart',
+    'update_prerelease', 'github_mirror'];
+  const RESTART_FIELDS = new Set(['tunnel_mode', 'tunnel_token', 'tunnel_name', 'public_domain', 'tunnel_protocol',
+    'secret', 'port', 'workspace', 'roots', 'guard_mode', 'no_confirm', 'sandbox', 'max_chars', 'stateless_http',
+    'clash_enabled', 'clash_api', 'clash_group']);
+  const FIELD_LABEL = {
+    tunnel_mode: '公网接入方式', tunnel_token: 'Tunnel Token', tunnel_name: '隧道名称', public_domain: '公网域名',
+    tunnel_protocol: '传输协议', secret: '访问密钥', port: 'MCP 端口', ctrl_port: '控制台端口', workspace: '默认工作区',
+    roots: '允许写入的目录', guard_mode: '删除保护', no_confirm: '免确认模式', sandbox: '内核沙箱', max_chars: '单次输出上限',
+    stateless_http: '无状态会话', clash_enabled: 'Clash 出口', clash_api: 'Clash API', clash_group: '策略组',
+    runtime_backend: '托管方式', autostart: '开机启动', update_prerelease: '测试版更新', github_mirror: '下载镜像',
+  };
 
   function pickFields(cfg, fields) {
     const out = {};
-    fields.forEach(k => {
-      const v = cfg[k];
-      out[k] = Array.isArray(v) ? [...v] : v;
-    });
+    fields.forEach(k => { const v = cfg[k]; out[k] = Array.isArray(v) ? [...v] : v; });
     return out;
   }
-
-  function switchHTML(mod, field, title, desc, val) {
-    return `<div class="switch-row">
-      <div class="switch-txt"><strong>${esc(title)}</strong><small>${esc(desc)}</small></div>
-      <button type="button" class="switch ${val ? 'is-on' : ''}" data-set-switch="1" data-mod="${mod}" data-field="${field}" aria-pressed="${!!val}"></button>
-    </div>`;
+  function sameVal(a, b) {
+    if (Array.isArray(a) || Array.isArray(b)) return JSON.stringify(a || []) === JSON.stringify(b || []);
+    if (typeof a === 'boolean' || typeof b === 'boolean') return !!a === !!b;
+    return String(a == null ? '' : a) === String(b == null ? '' : b);
   }
 
   const SettingsView = {
     _built: false,
-    _scrollBound: false,
-    _editorMod: null,
+    cat: 'access',
+    draft: null,
+    base: null,
 
     onEnter() {
       if (!this._built) this.render();
-      else this.renderAllRO();
+      else if (!this.dirtyKeys().length) this.resetDraft(true);
+    },
+
+    resetDraft(rerender) {
+      const cfg = state.config || {};
+      this.base = pickFields(cfg, SET_FIELDS);
+      this.base.secret = '';
+      this.base.tunnel_token = '';
+      this.base.sandbox = cfg.sandbox === 'bwrap';
+      this.draft = JSON.parse(JSON.stringify(this.base));
+      if (rerender) this.renderPane();
+      this.refreshBar();
+    },
+
+    dirtyKeys() {
+      if (!this.draft) return [];
+      return SET_FIELDS.filter(k => !sameVal(this.draft[k], this.base[k]));
     },
 
     render() {
       const root = $('#view-settings');
       root.innerHTML = `
-        <div class="settings-layout">
-          <aside class="settings-toc" id="settingsToc" aria-label="设置模块目录">
-            ${SET_MODULES.map(m => `<button class="toc-link" data-toc="card-${m.id}">${icon(m.icon)}<span>${esc(m.title)}</span></button>`).join('')}
-            <button class="toc-link" data-toc="card-update">${icon('download')}<span>软件在线更新</span></button>
-            <button class="toc-link" data-toc="card-agent">${icon('terminal')}<span>Agent 自动化与文档</span></button>
-          </aside>
-          <div>
-            <div class="ro-grid" id="roGrid">
-              ${SET_MODULES.map(m => `<div class="card ro-card" id="card-${m.id}" data-ro-card="${m.id}"></div>`).join('')}
-            </div>
-
-            <div class="stack">
-              <div class="card" id="card-update">
-                <div class="card-head-row">
-                  <h3 class="card-title">${icon('download')}<span>软件在线更新</span></h3>
-                </div>
-                <div id="modFields-update"></div>
-              </div>
-
-              <div class="card" id="card-agent">
-                <div class="card-head-row">
-                  <h3 class="card-title">${icon('terminal')}<span>本机文档与 Agent 自动化配置</span></h3>
-                  <button class="btn btn-primary btn-sm" data-action="copy-agent-prompt" data-kind="general">${icon('sparkles')}<span>复制给本机 Agent 改配置</span></button>
-                </div>
-                <div class="card-body" style="padding-top:10px">
-                  <p class="muted small" style="margin:0 0 12px">AgentDock 支持通过 CLI（<code class="code-inline">AgentDock config show/set</code>）或本机回环 API 读写配置。复制上方指令发给本机 Claude Code / Codex 等助手，即可安全地帮你调整设置。</p>
-                  <div class="ro-rows" id="agentPathsList"></div>
-                  <div class="row between" style="margin-top:16px;padding-top:12px">
-                    <span class="small muted">桌面与开始菜单快捷方式</span>
-                    <button class="btn btn-secondary btn-sm" data-create-shortcut>${icon('monitor')}<span>创建桌面快捷方式</span></button>
-                  </div>
-                </div>
-              </div>
-
-              <div class="card danger-zone">
-                <div class="card-head-row">
-                  <h3 class="card-title" style="color:var(--red)">${icon('alert')}<span>危险区</span></h3>
-                </div>
-                <div class="card-body row between" style="padding-top:10px;gap:14px">
-                  <div>
-                    <div style="font-weight:600;font-size:13px">重新运行初次配置向导</div>
-                    <div class="small muted">保留现有密钥与工作区预填，重新进入 4 步初始化流程</div>
-                  </div>
-                  <button class="btn btn-danger-soft btn-sm" data-reset-wizard>重新运行向导</button>
-                </div>
-              </div>
-            </div>
+        <div class="prefs">
+          <nav class="prefs-nav" id="prefsNav" aria-label="设置分类">
+            ${SET_CATEGORIES.map(c => `<button class="prefs-tab" data-cat="${c.id}">
+              <span class="prefs-tab-ic">${icon(c.icon)}</span>
+              <span class="prefs-tab-txt"><b>${esc(c.title)}</b><small>${esc(c.sub)}</small></span>
+            </button>`).join('')}
+          </nav>
+          <div class="prefs-main">
+            <div id="prefsPane" class="prefs-pane"></div>
           </div>
+        </div>
+        <div class="savebar" id="saveBar" role="region" aria-label="未保存的更改">
+          <span class="savebar-dot"></span>
+          <span class="savebar-txt" id="saveBarTxt"></span>
+          <button class="btn btn-ghost btn-sm" data-sb="discard">放弃更改</button>
+          <button class="btn btn-secondary btn-sm" data-sb="save">保存</button>
+          <button class="btn btn-primary btn-sm" data-sb="restart">${icon('restart')}<span>保存并重启服务</span></button>
         </div>`;
-
-      this.renderAllRO();
-      this.renderUpdateBody();
       this._built = true;
-
-      $('#settingsToc').addEventListener('click', (e) => {
-        const b = e.target.closest('[data-toc]');
-        if (!b) return;
-        const target = document.getElementById(b.getAttribute('data-toc'));
-        if (!target) return;
-        window.scrollTo({ top: target.getBoundingClientRect().top + window.scrollY - 86, behavior: 'smooth' });
-        $$('#settingsToc .toc-link').forEach(x => x.classList.toggle('is-on', x === b));
-      });
-
-      $('#view-settings').addEventListener('click', (e) => {
-        const ed = e.target.closest('[data-edit-mod]');
-        if (ed) { this.openEditor(ed.getAttribute('data-edit-mod')); return; }
-
-        const copyPathBtn = e.target.closest('[data-copy-path]');
-        if (copyPathBtn) { copyText(copyPathBtn.getAttribute('data-copy-path'), '路径'); return; }
-
-        const desktopBtn = e.target.closest('[data-create-shortcut]');
-        if (desktopBtn) {
-          runAction(desktopBtn, async () => {
-            const r = await api('/api/desktop-shortcut', { method: 'POST', body: {} });
-            toast('success', r.message || '桌面快捷方式已创建');
-          }, { loadingText: '创建中…' }).catch(() => {});
-          return;
-        }
-        if (e.target.closest('[data-reset-wizard]')) { this.resetOnboarding(); return; }
-        if (e.target.closest('[data-check-updates]')) { this.checkUpdates(true); return; }
-        if (e.target.closest('[data-apply-update]')) { this.applyUpdate(); return; }
-        const saveUpdCfg = e.target.closest('[data-save-upd-cfg]');
-        if (saveUpdCfg) { this.saveUpdatePrefs(saveUpdCfg); return; }
-      });
-
-      if (!this._scrollBound) {
-        this._scrollBound = true;
-        window.addEventListener('scroll', debounce(() => {
-          if (state.view !== 'settings' || state.wizard.active) return;
-          const ids = [...SET_MODULES.map(m => 'card-' + m.id), 'card-update', 'card-agent'];
-          let current = ids[0];
-          for (const id of ids) {
-            const el = document.getElementById(id);
-            if (el && el.getBoundingClientRect().top < 170) current = id;
-          }
-          $$('#settingsToc .toc-link').forEach(b => b.classList.toggle('is-on', b.getAttribute('data-toc') === current));
-        }, 80));
-      }
-
+      this.resetDraft(false);
+      this.renderPane();
+      if (!this._bound) { this._bound = true; this.bind(root); }
       this.checkUpdates(false, true);
     },
 
-    renderAllRO() {
-      SET_MODULES.forEach(m => this.renderROCard(m.id));
-      this.renderAgentPaths();
+    setCat(id) {
+      if (this.cat === id) return;
+      this.cat = id;
+      this.renderPane();
+      window.scrollTo({ top: 0 });
     },
 
-    renderAgentPaths() {
-      const box = $('#agentPathsList');
-      if (!box) return;
-      const paths = (state.boot && state.boot.paths) || {};
-      const rows = [
-        ['配置文件', paths.config_file],
-        ['Agent 指南', paths.agent_guide],
-        ['Clash 与省流手册', paths.clash_guide],
-        ['运维手册 Runbook', paths.runbook],
-      ].filter(r => r[1]);
-      box.innerHTML = rows.map(([k, p]) => `<div class="ro-kv">
-        <span class="ro-k">${esc(k)}</span>
-        <span class="ro-v" style="display:flex;align-items:center;gap:6px">
-          <span class="mono muted" style="font-weight:400;font-size:11px;max-width:250px;overflow:hidden;text-overflow:ellipsis" title="${esc(p)}">${esc(p)}</span>
-          <button class="btn btn-ghost btn-icon btn-sm" style="width:24px;height:24px" data-copy-path="${esc(p)}" title="复制路径">${icon('copy', 'ico-sm')}</button>
-        </span>
-      </div>`).join('');
+    renderPane() {
+      const pane = $('#prefsPane');
+      if (!pane) return;
+      $$('#prefsNav .prefs-tab').forEach(b => b.classList.toggle('is-on', b.getAttribute('data-cat') === this.cat));
+      const c = SET_CATEGORIES.find(x => x.id === this.cat);
+      pane.innerHTML = `<header class="prefs-head"><h2>${esc(c.title)}</h2><p>${esc(c.sub)}</p></header>` + this['pane_' + this.cat]();
+      pane.classList.remove('is-in');
+      void pane.offsetWidth;
+      pane.classList.add('is-in');
+      if (this.cat === 'system') this.renderUpdateResult();
+      this.markDirtyRows();
     },
 
-    renderROCard(mod) {
-      const el = $(`[data-ro-card="${mod}"]`);
-      if (!el) return;
-      const m = SET_MODULES.find(x => x.id === mod);
-      const c = state.config || {};
-      const st = state.status || {};
-      let main = '', sub = '', rows = [];
+    // ---------- row primitives ----------
+    group(title, rows, foot) {
+      return `<section class="pgroup">${title ? `<h3 class="pgroup-title">${esc(title)}</h3>` : ''}<div class="pgroup-box">${rows.join('')}</div>${foot ? `<p class="pgroup-foot">${foot}</p>` : ''}</section>`;
+    },
+    row(label, desc, control, opts = {}) {
+      return `<div class="prow ${opts.stack ? 'is-stack' : ''}" ${opts.field ? `data-row="${opts.field}"` : ''}>
+        <div class="prow-txt"><div class="prow-label">${esc(label)}${opts.badge || ''}</div>${desc ? `<div class="prow-desc">${desc}</div>` : ''}</div>
+        <div class="prow-ctl">${control}</div></div>`;
+    },
+    toggle(field) {
+      const on = !!this.draft[field];
+      return `<button type="button" class="switch ${on ? 'is-on' : ''}" data-tg="${field}" role="switch" aria-checked="${on}" aria-label="${esc(FIELD_LABEL[field] || field)}"></button>`;
+    },
+    segmented(field, opts) {
+      return `<div class="seg pseg" role="radiogroup">${opts.map(([v, t]) => `<button type="button" role="radio" aria-checked="${this.draft[field] === v}" class="seg-btn ${this.draft[field] === v ? 'is-on' : ''}" data-sg="${field}" data-v="${esc(v)}">${esc(t)}</button>`).join('')}</div>`;
+    },
+    text(field, opts = {}) {
+      return `<input class="input ${opts.mono === false ? '' : 'input-mono'}" ${opts.type ? `type="${opts.type}"` : ''} data-tx="${field}" ${opts.int ? 'data-int="1" inputmode="numeric"' : ''} value="${esc(this.draft[field] == null ? '' : this.draft[field])}" placeholder="${esc(opts.ph || '')}" autocomplete="off" spellcheck="false" style="${opts.w ? `width:${opts.w}` : ''}" />`;
+    },
+    choice(field, opts) {
+      return `<div class="pchoice">${opts.map(o => `<button type="button" class="pchoice-item ${this.draft[field] === o.id ? 'is-on' : ''}" data-ch="${field}" data-v="${o.id}">
+        <span class="pchoice-radio"></span><span class="pchoice-txt"><b>${esc(o.title)}</b><small>${esc(o.desc)}</small></span>${o.tag ? `<em>${esc(o.tag)}</em>` : ''}</button>`).join('')}</div>`;
+    },
 
-      if (mod === 'tunnel') {
-        main = TUNNEL_MODE_LABEL[c.tunnel_mode] || c.tunnel_mode;
-        sub = c.tunnel_mode === 'quick' ? '零配置临时公网地址，重启可能变更' : (c.tunnel_mode === 'named_token' ? 'Cloudflare Token 固定域名' : (c.tunnel_mode === 'named_config' ? '复用本机 ~/.cloudflared/config.yml' : '仅监听 127.0.0.1 本机回环'));
-        rows = [
-          ['传输协议', String(c.tunnel_protocol || 'auto').toUpperCase()],
-          ['公网域名', c.public_domain || (st.tunnel?.public_base ? st.tunnel.public_base.replace(/^https?:\/\//, '') : '自动分配（trycloudflare）')],
-          ['边缘连接', st.tunnel?.running ? `${st.tunnel.ready_connections ?? '—'} 条在线` : '隧道未运行'],
-        ];
-      } else if (mod === 'guard') {
-        const strict = c.guard_mode !== 'compat';
-        main = c.no_confirm ? '免确认极速模式' : (strict ? '严格分级护栏' : '兼容模式');
-        sub = strict ? '硬删除拦截进回收站 · 覆盖前自动快照' : '减少命令拦截，仍受写白名单约束';
-        rows = [
-          ['防误删护栏', strict ? 'strict · 进回收站' : 'compat'],
-          ['免确认极速', c.no_confirm ? '<span style="color:var(--amber)">已开启</span>' : '未开启'],
-          ['单次输出上限', `${Number(c.max_chars || 16000).toLocaleString()} 字符`],
-          ['内核沙箱', c.sandbox === 'bwrap' ? 'bwrap 已启用' : '未开启'],
-        ];
-      } else if (mod === 'workspace') {
-        const ws = c.workspace || '—';
-        main = `<span class="mono" style="font-size:15.5px">${esc(ws.split('/').filter(Boolean).slice(-2).join('/') || ws)}</span>`;
-        sub = '默认工作目录（相对路径基准）';
-        rows = [
-          ['完整路径', ws],
-          ['允许写入根目录', `${(c.roots || []).length} 个目录`],
-          ['首个白名单目录', (c.roots || [])[0] || '—'],
-        ];
-      } else if (mod === 'key') {
-        main = `端口 ${esc(c.port || 8322)}`;
-        sub = c.secret_mode === 'custom' ? '自定义固定密钥' : '高强度随机密钥';
-        rows = [
-          ['MCP 服务端口', String(c.port || 8322)],
-          ['控制台端口', String(c.ctrl_port || 18322)],
-          ['当前 Secret', `<span class="mono">${esc(c.secret_masked || '已设置')}</span>`],
-        ];
-      } else if (mod === 'runtime') {
-        const rb = c.runtime_backend || 'auto';
-        main = rb === 'managed' ? 'managed 托管' : (rb === 'systemd' ? 'systemd 服务' : 'auto 自动托管');
-        sub = `${String(state.boot?.os || 'linux').toUpperCase()} · ${st.backend === 'systemd' ? 'systemd 用户单元' : '纯 Python 进程守护'}`;
-        rows = [
-          ['开机自启', c.autostart ? '<span style="color:var(--green)">已开启</span>' : '未开启'],
-          ['更新通道', c.update_prerelease ? '包含测试版 (alpha/beta)' : '仅正式版'],
-          ['看门狗', st.watchdog?.running ? '守护中' : '未运行'],
-        ];
-      } else if (mod === 'clash') {
-        main = c.clash_enabled ? '出口联动已启用' : '未启用出口联动';
-        sub = c.clash_enabled ? `策略组：${c.clash_group || '自动匹配'}` : '让隧道流量经本地代理转发以降低抖动';
-        const curNode = displayNodeName(st.clash?.current || '');
-        rows = [
-          ['当前出口', curNode || (c.clash_enabled ? '未选择' : '—')],
-          ['API 地址', c.clash_api || 'http://127.0.0.1:9097'],
-          ['策略组名', c.clash_group || '自动探测'],
-        ];
+    // ---------- panes ----------
+    pane_access() {
+      const d = this.draft, cfg = state.config || {};
+      const tm = d.tunnel_mode;
+      const pub = getPublicUrl(state.status, cfg);
+      const mode = this.choice('tunnel_mode', TUNNEL_MODES.map(m => ({ id: m.id, title: m.title, desc: m.desc, tag: m.id === 'quick' ? '推荐' : '' })));
+      const tunnelRows = [];
+      if (tm === 'named_token') {
+        tunnelRows.push(this.row('Tunnel Token', '在 Cloudflare Zero Trust → Tunnels 获取', this.text('tunnel_token', { type: 'password', ph: cfg.has_tunnel_token ? '已保存，留空不变' : '粘贴 Token' }), { field: 'tunnel_token', stack: true }));
       }
-
-      el.innerHTML = `
-        <div class="ro-head">
-          <div class="ro-title"><span class="ro-ic">${icon(m.icon)}</span><span>${esc(m.title)}</span></div>
-          <button class="btn btn-ghost btn-sm" data-edit-mod="${mod}">${icon('sliders')}<span>编辑</span></button>
+      if (tm === 'named_token' || tm === 'named_config') {
+        tunnelRows.push(this.row('公网域名', '网页端 AI 访问时使用的域名', this.text('public_domain', { ph: 'mcp.example.com' }), { field: 'public_domain', stack: true }));
+      }
+      if (tm === 'named_config') {
+        tunnelRows.push(this.row('隧道名称或 UUID', '对应 ~/.cloudflared/config.yml 里的隧道', this.text('tunnel_name', { ph: '自动识别' }), { field: 'tunnel_name', stack: true }));
+      }
+      const keyRows = [
+        this.row('访问密钥', `当前 <span class="mono">${esc(cfg.secret_masked || '已设置')}</span> · 嵌在地址的 <span class="mono">/&lt;SECRET&gt;/mcp</span> 路径中`,
+          `<div class="pkey">${this.text('secret', { ph: '留空则保持不变' })}<button type="button" class="btn btn-secondary btn-sm" data-gen-secret>${icon('zap')}<span>随机生成</span></button></div><div id="secStrengthBox" class="pkey-meter">${d.secret ? this.localStrengthHTML(d.secret) : ''}</div>`,
+          { field: 'secret', stack: true }),
+      ];
+      return `
+        <div class="pfacts">
+          <div><small>公网地址</small><b class="mono">${pub ? esc(maskUrlParts(pub).ok ? maskUrlParts(pub).prefix.replace(/^https?:\/\//, '') : pub) : (tm === 'off' ? '未开启公网' : '隧道启动后生成')}</b></div>
+          <button class="btn btn-secondary btn-sm" data-action="copy-public-url" ${pub ? '' : 'disabled'}>${icon('copy')}<span>复制完整地址</span></button>
         </div>
-        <div class="ro-main">${main}</div>
-        <div class="ro-sub">${sub}</div>
-        <div class="ro-rows">${rows.map(([k, v]) => `<div class="ro-kv"><span class="ro-k">${esc(k)}</span><span class="ro-v" title="${esc(v.replace(/<[^>]*>/g, ''))}">${v}</span></div>`).join('')}</div>`;
+        ${this.group('公网接入方式', [`<div class="prow is-block">${mode}</div>`, ...tunnelRows])}
+        ${this.group('访问密钥', keyRows, '更换密钥后旧地址立即失效，需要到各平台连接器里更新一次。')}
+        ${this.group('', [this.row('Clash 出口加速', '让隧道经本地 Clash / Mihomo 策略组转发，降低晚高峰抖动。节点切换在「服务与网络」页。', this.toggle('clash_enabled'), { field: 'clash_enabled' }),
+          ...(d.clash_enabled ? [
+            this.row('Clash API 地址', 'HTTP 或 unix:// 套接字', this.text('clash_api', { ph: 'http://127.0.0.1:9097', w: '260px' }), { field: 'clash_api' }),
+            this.row('策略组名称', '留空自动匹配含 AgentDock 的组', this.text('clash_group', { ph: '自动识别', w: '260px' }), { field: 'clash_group' }),
+          ] : [])])}`;
     },
 
-    openEditor(mod) {
-      const m = SET_MODULES.find(x => x.id === mod);
-      if (!m) return;
-      this._editorMod = mod;
-      state.settings.drafts[mod] = pickFields(state.config || {}, m.fields);
-      const d = state.settings.drafts[mod];
+    pane_security() {
+      const d = this.draft, b = state.boot || {};
+      const roots = d.roots || [];
+      return `
+        ${this.group('工作区', [
+          this.row('默认工作区', 'AI 执行命令和解析相对路径时的起点', `<div class="pkey">${this.text('workspace', { ph: b.default_workspace || '' })}<button type="button" class="btn btn-secondary btn-sm" data-browse>${icon('folder')}<span>浏览</span></button></div>`, { field: 'workspace', stack: true }),
+          this.row('允许写入的目录', '写入、修改、删除都只能发生在这些目录里', `<div class="chips-box">${this.chipsListHTML('security', 'roots', roots)}<input class="chips-input" data-chip-in placeholder="输入绝对路径后按回车" autocomplete="off" /></div>`, { field: 'roots', stack: true, badge: `<span class="prow-count">${roots.length}</span>` }),
+        ])}
+        ${this.group('删除与确认', [
+          this.row('删除保护', d.guard_mode === 'compat' ? '兼容模式：减少命令拦截，仍受写入目录约束。' : '严格模式：硬删除命令会被拦截并改为移入回收站，覆盖前自动快照。', this.segmented('guard_mode', [['strict', '严格'], ['compat', '兼容']]), { field: 'guard_mode' }),
+          this.row('免确认模式', '高危操作不再逐条确认。只在完全信任接入的 AI 时开启。', this.toggle('no_confirm'), { field: 'no_confirm', badge: d.no_confirm ? '<span class="prow-warn">已开启</span>' : '' }),
+          ...(b.os === 'linux' ? [this.row('Bubblewrap 内核沙箱', '根目录只读挂载，只放行允许写入的目录', this.toggle('sandbox'), { field: 'sandbox' })] : []),
+        ])}
+        ${this.group('输出', [
+          this.row('单次输出上限', '超出部分自动截断，范围 1,000–200,000 字符', this.text('max_chars', { int: true, w: '120px' }), { field: 'max_chars' }),
+        ])}`;
+    },
 
-      openDrawer({
-        title: `编辑 · ${m.title}`,
-        sub: '仅修改此模块的配置项 · 保存后立即写入本地配置',
-        bodyHTML: `<div id="editorBody" style="padding:4px 28px 108px">${this.moduleFieldsHTML(mod, d)}</div>`,
-        onMount: (body) => {
-          this.bindEditorEvents(body, mod);
-          const panel = body.closest('.drawer-panel');
-          if (panel && !panel.querySelector('.editor-foot')) {
-            const foot = document.createElement('div');
-            foot.className = 'editor-foot';
-            foot.innerHTML = `
-              <span class="editor-foot-hint" id="editorFootHint">${esc(m.restartHint || '')}</span>
-              <div class="row" style="gap:8px;flex-wrap:nowrap">
-                <button class="btn btn-ghost" id="edCancel">取消</button>
-                <button class="btn btn-secondary" data-ed-save="0">仅保存</button>
-                <button class="btn btn-primary" data-ed-save="1">${icon('restart')}<span>保存并重启</span></button>
-              </div>`;
-            panel.appendChild(foot);
-            foot.querySelector('#edCancel').addEventListener('click', () => closeDrawer());
-            foot.querySelectorAll('[data-ed-save]').forEach(b => b.addEventListener('click', () => {
-              this.saveFromEditor(mod, b.getAttribute('data-ed-save') === '1', b);
-            }));
-          }
-        },
+    pane_system() {
+      const b = state.boot || {}, inst = b.install || {};
+      return `
+        ${this.group('启动', [
+          this.row('开机自动启动', '登录桌面后自动启动 AgentDock 和托盘图标', this.toggle('autostart'), { field: 'autostart' }),
+          this.row('桌面快捷方式', '在桌面和应用菜单中添加 AgentDock 图标', `<button type="button" class="btn btn-secondary btn-sm" data-create-shortcut>${icon('monitor')}<span>创建</span></button>`),
+        ])}
+        ${this.group('软件更新', [
+          `<div class="prow is-block"><div class="pver">
+            <div class="pver-mark">${brandMarkSVG('brand-mark')}</div>
+            <div class="pver-txt"><b>AgentDock v${esc(state.version || b.version || '')}</b><small>${esc(inst.label || inst.mode || '')}</small></div>
+            <button type="button" class="btn btn-secondary btn-sm" data-check-updates>${icon('restart')}<span>检查更新</span></button>
+          </div><div id="updateResultBox" class="pver-result"></div></div>`,
+          this.row('接收测试版', '包括 alpha / beta 预发布版本', this.toggle('update_prerelease'), { field: 'update_prerelease' }),
+          this.row('下载加速镜像', 'GitHub 访问慢时填入加速前缀，留空直连', this.text('github_mirror', { ph: 'https://gh-proxy.com/', w: '260px' }), { field: 'github_mirror' }),
+        ])}
+        ${this.group('本机 Agent', [
+          this.row('交给本机 Agent 修改配置', '复制一段指令，粘贴给 Claude Code、Codex 等本地助手，它会通过 CLI 安全地改配置', `<button type="button" class="btn btn-secondary btn-sm" data-action="copy-agent-prompt" data-kind="general">${icon('sparkles')}<span>复制指令</span></button>`),
+        ])}`;
+    },
+
+    pane_advanced() {
+      const d = this.draft, b = state.boot || {}, paths = b.paths || {};
+      const backends = [['auto', '自动'], ['managed', '进程托管']];
+      if (b.os === 'linux') backends.push(['systemd', 'systemd']);
+      const pathRows = [['配置文件', paths.config_file], ['数据目录', paths.data_dir], ['Agent 指南', paths.agent_guide], ['Clash 手册', paths.clash_guide], ['运维手册', paths.runbook]]
+        .filter(x => x[1]).map(([k, v]) => this.row(k, `<span class="mono">${esc(v)}</span>`, `<button type="button" class="btn btn-ghost btn-icon btn-sm" data-copy-path="${esc(v)}" aria-label="复制路径">${icon('copy', 'ico-sm')}</button>`));
+      return `
+        ${this.group('网络', [
+          this.row('MCP 服务端口', '本机网关监听的端口', this.text('port', { int: true, w: '110px' }), { field: 'port' }),
+          this.row('控制台端口', '本页面的端口，修改后需重启桌面应用', this.text('ctrl_port', { int: true, w: '110px' }), { field: 'ctrl_port' }),
+          this.row('隧道传输协议', '代理或弱网下选 http2 最稳', this.segmented('tunnel_protocol', [['auto', 'auto'], ['http2', 'http2'], ['quic', 'quic']]), { field: 'tunnel_protocol' }),
+          this.row('无状态会话', '每个请求独立处理，适合网页端连接', this.toggle('stateless_http'), { field: 'stateless_http' }),
+        ])}
+        ${this.group('运行时', [
+          this.row('托管方式', '切换后建议重启桌面应用', this.segmented('runtime_backend', backends), { field: 'runtime_backend' }),
+        ])}
+        ${this.group('本机文件', pathRows)}
+        ${this.group('', [
+          this.row('重新运行配置向导', '保留现有密钥与目录预填，重新走一遍 4 步初始化', `<button type="button" class="btn btn-danger-soft btn-sm" data-reset-wizard>重新运行</button>`),
+        ])}`;
+    },
+
+    // ---------- events ----------
+    bind(root) {
+      root.addEventListener('click', (e) => {
+        const t = e.target;
+        const tab = t.closest('[data-cat]'); if (tab) { this.setCat(tab.getAttribute('data-cat')); return; }
+        const tg = t.closest('[data-tg]');
+        if (tg) { const f = tg.getAttribute('data-tg'); this.draft[f] = !this.draft[f]; this.afterChange(f, f === 'clash_enabled' || f === 'no_confirm'); return; }
+        const sg = t.closest('[data-sg]');
+        if (sg) { const f = sg.getAttribute('data-sg'); this.draft[f] = sg.getAttribute('data-v'); this.afterChange(f, f === 'guard_mode' ? 'soft' : false); return; }
+        const ch = t.closest('[data-ch]');
+        if (ch) { const f = ch.getAttribute('data-ch'); this.draft[f] = ch.getAttribute('data-v'); this.afterChange(f, true); return; }
+        const rm = t.closest('[data-chip-remove]');
+        if (rm) { this.draft.roots.splice(Number(rm.getAttribute('data-chip-remove')), 1); this.afterChange('roots', true); return; }
+        if (t.closest('[data-gen-secret]')) { this.genSecret(t.closest('[data-gen-secret]')); return; }
+        if (t.closest('[data-browse]')) { this.browse(t.closest('[data-browse]')); return; }
+        const sb = t.closest('[data-sb]');
+        if (sb) { const a = sb.getAttribute('data-sb'); if (a === 'discard') this.resetDraft(true); else this.save(a === 'restart', sb); return; }
+        const cp = t.closest('[data-copy-path]'); if (cp) { copyText(cp.getAttribute('data-copy-path'), '路径'); return; }
+        const sc = t.closest('[data-create-shortcut]');
+        if (sc) { runAction(sc, async () => { const r = await api('/api/desktop-shortcut', { method: 'POST', body: {} }); toast('success', r.message || '已创建快捷方式'); }, { loadingText: '创建中…' }).catch(() => {}); return; }
+        if (t.closest('[data-reset-wizard]')) { this.resetOnboarding(); return; }
+        if (t.closest('[data-check-updates]')) { this.checkUpdates(true); return; }
+        if (t.closest('[data-apply-update]')) { this.applyUpdate(); return; }
       });
-    },
-
-    bindEditorEvents(box, mod) {
-      const fieldSel = 'input[data-field][data-mod], select[data-field][data-mod], textarea[data-field][data-mod]';
-      const refreshHint = () => {
-        const hint = $('#editorFootHint');
-        if (hint) hint.innerHTML = `<span class="stxt blue" style="font-size:11.5px">● 配置已修改，尚未保存</span>`;
-      };
-      box.addEventListener('input', (e) => {
-        const el = e.target.closest(fieldSel);
+      root.addEventListener('input', (e) => {
+        const el = e.target.closest('[data-tx]');
         if (!el) return;
-        this.handleFieldInput(el, false);
-        refreshHint();
+        const f = el.getAttribute('data-tx');
+        this.draft[f] = el.getAttribute('data-int') ? (el.value === '' ? '' : Number(el.value)) : el.value;
+        if (f === 'secret') { const box = $('#secStrengthBox'); if (box) box.innerHTML = el.value ? this.localStrengthHTML(el.value) : ''; }
+        this.afterChange(f, false);
       });
-      box.addEventListener('change', (e) => {
-        const el = e.target.closest(fieldSel);
-        if (!el || el.type === 'text' || el.type === 'number') return;
-        this.handleFieldInput(el, false);
+      root.addEventListener('keydown', (e) => {
+        const inp = e.target.closest('[data-chip-in]');
+        if (!inp || (e.key !== 'Enter' && e.key !== ',')) return;
+        e.preventDefault();
+        const v = inp.value.trim().replace(/,$/, '');
+        if (v && !this.draft.roots.includes(v)) this.draft.roots.push(v);
+        inp.value = '';
+        this.afterChange('roots', true);
+        const again = $('#prefsPane [data-chip-in]'); if (again) again.focus();
       });
-      box.addEventListener('keydown', (e) => {
-        const inp = e.target.closest('.chips-input');
-        if (!inp) return;
-        if (e.key === 'Enter' || e.key === ',') {
+      if (!this._keyBound) {
+        this._keyBound = true;
+        window.addEventListener('keydown', (e) => {
+          if (state.view !== 'settings' || !(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== 's') return;
           e.preventDefault();
-          this.addChip(mod, inp.getAttribute('data-chips-field'), inp);
-        }
-      });
-      box.addEventListener('click', (e) => {
-        const sw = e.target.closest('[data-set-switch]');
-        if (sw) {
-          const field = sw.getAttribute('data-field');
-          const cur = !!state.settings.drafts[mod][field];
-          state.settings.drafts[mod][field] = !cur;
-          sw.classList.toggle('is-on', !cur);
-          sw.setAttribute('aria-pressed', String(!cur));
-          refreshHint();
-          return;
-        }
-        const choice = e.target.closest('[data-set-choice]');
-        if (choice) {
-          const field = choice.getAttribute('data-field');
-          state.settings.drafts[mod][field] = choice.getAttribute('data-val');
-          $$('.choice-card', choice.parentElement).forEach(c => c.classList.toggle('is-on', c === choice));
-          this.afterDraftChange(mod, true);
-          refreshHint();
-          return;
-        }
-        const addChipBtn = e.target.closest('[data-chip-add-btn]');
-        if (addChipBtn) {
-          const inp = $(`#chipInput-${mod}-${addChipBtn.getAttribute('data-field')}`);
-          if (inp) this.addChip(mod, addChipBtn.getAttribute('data-field'), inp);
-          return;
-        }
-        const rmChip = e.target.closest('[data-chip-remove]');
-        if (rmChip) {
-          const field = rmChip.getAttribute('data-field');
-          const arr = state.settings.drafts[mod][field] || [];
-          arr.splice(Number(rmChip.getAttribute('data-chip-remove')), 1);
-          this.renderChipsList(mod, field);
-          refreshHint();
-          return;
-        }
-        const browse = e.target.closest('[data-browse-target]');
-        if (browse) {
-          this.browseFolder(mod, browse.getAttribute('data-browse-target'), browse);
-          return;
-        }
-        const regen = e.target.closest('[data-gen-sec-setting]');
-        if (regen) {
-          runAction(regen, async () => {
-            const r = await api('/api/secret/generate', { method: 'POST', body: { length: 28 } });
-            const inp = $('#set-secret-input');
-            if (inp) inp.value = r.secret;
-            state.settings.drafts[mod].secret = r.secret;
-            state.settings.drafts[mod].secret_mode = 'random';
-            if ($('#secStrengthBox')) $('#secStrengthBox').innerHTML = this.strengthHTML(r.eval);
-          }, { loadingText: '生成中…' }).catch(() => {});
-        }
-      });
-    },
-
-    handleFieldInput(el, rerenderExtras) {
-      const mod = el.getAttribute('data-mod');
-      const field = el.getAttribute('data-field');
-      let val = el.type === 'checkbox' ? el.checked : el.value;
-      if (el.getAttribute('data-type') === 'int') val = parseInt(val, 10);
-      state.settings.drafts[mod][field] = (el.getAttribute('data-type') === 'int' && isNaN(val)) ? '' : val;
-      this.afterDraftChange(mod, rerenderExtras || field === 'secret');
-    },
-
-    afterDraftChange(mod, rerenderExtras) {
-      const cur = state.settings.drafts[mod];
-      if (rerenderExtras && mod && cur && 'secret' in cur) {
-        const sb = $('#secStrengthBox');
-        if (sb && cur.secret) sb.innerHTML = this.localStrengthHTML(cur.secret);
-        else if (sb) sb.innerHTML = `<div class="field-hint">留空则保持当前密钥不变（当前：${esc(state.config?.secret_masked || '已设置')}）</div>`;
+          if (this.dirtyKeys().length) this.save(this.needsRestart(), null);
+        });
+        window.addEventListener('beforeunload', (e) => { if (this._built && this.dirtyKeys().length) { e.preventDefault(); e.returnValue = ''; } });
       }
     },
 
-    moduleFieldsHTML(mod, d) {
-      const cfg = state.config || {};
-      const b = state.boot || {};
-      const portBusyNow = !!b.port_in_use && !(state.status && state.status.server && state.status.server.running);
-      if (mod === 'key') {
-        return `
-          <div class="field">
-            <label class="field-label">访问密钥 Secret <span class="pill pill-sm">当前：${esc(cfg.secret_masked || '已设置')}</span></label>
-            <div class="input-affix">
-              <div style="position:relative;flex:1;display:flex;align-items:center">
-                <input class="input input-mono" id="set-secret-input" type="text" data-mod="key" data-field="secret" value="${esc(d.secret || '')}" placeholder="留空保持不变；输入新值可更换密钥" autocomplete="off" spellcheck="false" />
-              </div>
-              <button type="button" class="btn btn-secondary" data-gen-sec-setting>${icon('zap')}<span>随机 28 位</span></button>
-            </div>
-            <div id="secStrengthBox">${d.secret ? this.localStrengthHTML(d.secret) : `<div class="field-hint">Secret 嵌入在访问 URL 的 <span class="code-inline">/&lt;SECRET&gt;/mcp</span> 路径中，是网页端 AI 的唯一凭证。</div>`}</div>
-          </div>
-          <div class="grid-2" style="margin-top:14px;gap:14px">
-            <div class="field" style="margin:0">
-              <label class="field-label">MCP 服务端口</label>
-              <input class="input input-mono" type="number" min="1024" max="65535" data-type="int" data-mod="key" data-field="port" value="${esc(d.port)}" />
-              <div class="field-hint">范围 1024~65535，${state.status && state.status.server && state.status.server.running ? '当前服务正在正常监听' : (portBusyNow ? '<span style="color:var(--amber)">端口被其他进程占用，建议修改</span>' : '当前可用')}</div>
-            </div>
-            <div class="field" style="margin:0">
-              <label class="field-label">控制台端口（ctrl_port）</label>
-              <input class="input input-mono" type="number" min="1024" max="65535" data-type="int" data-mod="key" data-field="ctrl_port" value="${esc(d.ctrl_port)}" />
-              <div class="field-hint">修改后需重启桌面应用并在新端口打开面板</div>
-            </div>
-          </div>`;
+    afterChange(field, rerender) {
+      if (rerender === true) this.renderPane();
+      else if (rerender === 'soft') {
+        const row = $(`#prefsPane [data-row="${field}"]`);
+        const tmp = document.createElement('div');
+        tmp.innerHTML = this['pane_' + this.cat]();
+        const fresh = tmp.querySelector(`[data-row="${field}"]`);
+        if (row && fresh) row.replaceWith(fresh);
+      } else {
+        $$(`#prefsPane [data-tg="${field}"]`).forEach(b => { b.classList.toggle('is-on', !!this.draft[field]); b.setAttribute('aria-checked', String(!!this.draft[field])); });
+        $$(`#prefsPane [data-sg="${field}"]`).forEach(b => { const on = b.getAttribute('data-v') === this.draft[field]; b.classList.toggle('is-on', on); b.setAttribute('aria-checked', String(on)); });
       }
-      if (mod === 'workspace') {
-        return `
-          <div class="field" style="margin:0">
-            <label class="field-label">默认工作区（Workspace）</label>
-            <div class="input-affix">
-              <input class="input input-mono" data-mod="workspace" data-field="workspace" value="${esc(d.workspace)}" placeholder="${esc(b.default_workspace || '')}" />
-              <button type="button" class="btn btn-secondary" data-browse-mod="workspace" data-browse-target="workspace">${icon('folder')}<span>浏览…</span></button>
-            </div>
-            <div class="field-hint">AI 执行命令与相对路径操作的默认基准目录。</div>
-          </div>
-          <div class="field">
-            <label class="field-label">允许写入根目录（AGENTDOCK_ROOTS）<span class="pill pill-sm">${(d.roots || []).length} 个目录</span></label>
-            <div class="chips-box" id="chipsBox-roots">
-              <div class="chips-list" id="chipsList-roots" style="display:contents">${this.chipsListHTML('workspace', 'roots', d.roots)}</div>
-              <input class="chips-input" id="chipInput-workspace-roots" data-chips-mod="workspace" data-chips-field="roots" placeholder="输入目录绝对路径后回车添加…" autocomplete="off" />
-            </div>
-            <div class="row" style="margin-top:8px;justify-content:space-between">
-              <span class="field-hint">所有写入、修改和删除操作均被严格限制在这些目录内</span>
-              <button type="button" class="btn btn-ghost btn-sm" data-chip-add-btn="workspace" data-field="roots">${icon('plus')}<span>添加</span></button>
-            </div>
-          </div>`;
+      this.markDirtyRows();
+      this.refreshBar();
+    },
+
+    markDirtyRows() {
+      const dirty = new Set(this.dirtyKeys());
+      $$('#prefsPane [data-row]').forEach(r => r.classList.toggle('is-dirty', dirty.has(r.getAttribute('data-row'))));
+    },
+
+    needsRestart() { return this.dirtyKeys().some(k => RESTART_FIELDS.has(k)); },
+
+    refreshBar() {
+      const bar = $('#saveBar');
+      if (!bar) return;
+      const keys = this.dirtyKeys();
+      bar.classList.toggle('is-on', keys.length > 0);
+      document.body.classList.toggle('has-savebar', keys.length > 0 && state.view === 'settings');
+      if (!keys.length) return;
+      const names = keys.map(k => FIELD_LABEL[k] || k);
+      const txt = $('#saveBarTxt');
+      if (txt) txt.innerHTML = `<b>${keys.length} 项更改</b><span>${esc(names.slice(0, 3).join('、'))}${names.length > 3 ? ' 等' : ''}</span>`;
+      const restart = bar.querySelector('[data-sb="restart"]');
+      const save = bar.querySelector('[data-sb="save"]');
+      const need = this.needsRestart();
+      restart.hidden = !need;
+      save.className = need ? 'btn btn-secondary btn-sm' : 'btn btn-primary btn-sm';
+      save.textContent = need ? '仅保存' : '保存';
+    },
+
+    validate(body) {
+      for (const pk of ['port', 'ctrl_port']) {
+        if (pk in body) {
+          const v = Number(body[pk]);
+          if (!Number.isInteger(v) || v < 1024 || v > 65535) return `${FIELD_LABEL[pk]}必须是 1024–65535 之间的整数`;
+          body[pk] = v;
+        }
       }
-      if (mod === 'guard') {
-        return `
-          <div class="field" style="margin:0">
-            <label class="field-label">护栏模式</label>
-            <div class="choice-grid">
-              <button type="button" class="choice-card ${d.guard_mode !== 'compat' ? 'is-on' : ''}" data-set-choice="1" data-mod="guard" data-field="guard_mode" data-val="strict">
-                <div class="choice-card-head"><span class="choice-card-title">严格护栏 (strict)</span>${icon('shield-check')}</div>
-                <div class="choice-card-desc">拦截 rm / rmdir 等硬删除命令，强制走回收站；写文件前自动创建快照，可一键回滚。</div>
-              </button>
-              <button type="button" class="choice-card ${d.guard_mode === 'compat' ? 'is-on' : ''}" data-set-choice="1" data-mod="guard" data-field="guard_mode" data-val="compat">
-                <div class="choice-card-head"><span class="choice-card-title">兼容模式 (compat)</span>${icon('zap')}</div>
-                <div class="choice-card-desc">减少命令拦截以兼容特殊脚本工具链，仍保留写白名单目录约束。仅建议熟练用户开启。</div>
-              </button>
-            </div>
-          </div>
-          <div style="margin-top:8px">
-            ${switchHTML('guard', 'no_confirm', '免确认极速模式 (NO_CONFIRM)', '开启后删除、覆盖等高危操作不再逐条要求确认，请确认完全信任接入的 AI 平台', d.no_confirm)}
-            ${b.os === 'linux' ? switchHTML('guard', 'sandbox', 'Bubblewrap 内核沙箱', '开启后通过 Linux Bubblewrap 挂载只读根目录，仅放行白名单目录写入', d.sandbox === 'bwrap') : ''}
-          </div>
-          <div class="grid-2" style="margin-top:8px;gap:14px;align-items:start">
-            <div class="field" style="margin:0">
-              <label class="field-label">单次输出最大字符数</label>
-              <input class="input input-mono" type="number" min="1000" max="200000" data-type="int" data-mod="guard" data-field="max_chars" value="${esc(d.max_chars)}" />
-              <div class="field-hint">范围 1,000 ~ 200,000，超出部分自动截断</div>
-            </div>
-            ${switchHTML('guard', 'stateless_http', '无状态 HTTP 会话', '每次请求独立处理，适配多实例与网页端无状态连接', d.stateless_http)}
-          </div>`;
+      if ('max_chars' in body) {
+        const v = Number(body.max_chars);
+        if (!Number.isInteger(v) || v < 1000 || v > 200000) return '单次输出上限必须在 1,000–200,000 之间';
+        body.max_chars = v;
       }
-      if (mod === 'tunnel') {
-        return `
-          <div class="field" style="margin:0">
-            <label class="field-label">隧道模式</label>
-            <div class="choice-grid">
-              ${TUNNEL_MODES.map(m => `<button type="button" class="choice-card ${d.tunnel_mode === m.id ? 'is-on' : ''}" data-set-choice="1" data-mod="tunnel" data-field="tunnel_mode" data-val="${m.id}">
-                <div class="choice-card-head"><span class="choice-card-title">${esc(m.title)}</span><span class="pill pill-sm">${esc(m.tag)}</span></div>
-                <div class="choice-card-desc">${esc(m.desc)}</div>
-              </button>`).join('')}
-            </div>
-          </div>
-          <div class="grid-2" style="margin-top:14px;gap:14px">
-            <div class="field" style="margin:0">
-              <label class="field-label">Tunnel Token（named_token 模式）</label>
-              <input class="input input-mono" type="password" data-mod="tunnel" data-field="tunnel_token" value="${esc(d.tunnel_token || '')}" placeholder="${cfg.has_tunnel_token ? '已保存 Token，留空保持不变' : '粘贴 Cloudflare Tunnel Token'}" autocomplete="off" />
-            </div>
-            <div class="field" style="margin:0">
-              <label class="field-label">公网域名 public_domain</label>
-              <input class="input input-mono" data-mod="tunnel" data-field="public_domain" value="${esc(d.public_domain || '')}" placeholder="例如 mcp.example.com" />
-            </div>
-          </div>
-          <div class="grid-2" style="margin-top:12px;gap:14px">
-            <div class="field" style="margin:0">
-              <label class="field-label">隧道名称（可选）</label>
-              <input class="input input-mono" data-mod="tunnel" data-field="tunnel_name" value="${esc(d.tunnel_name || '')}" placeholder="自动识别" />
-            </div>
-            <div class="field" style="margin:0">
-              <label class="field-label">边缘传输协议</label>
-              <select class="select" data-mod="tunnel" data-field="tunnel_protocol">
-                <option value="auto" ${d.tunnel_protocol === 'auto' ? 'selected' : ''}>auto（自动优选）</option>
-                <option value="quic" ${d.tunnel_protocol === 'quic' ? 'selected' : ''}>quic（UDP 低延迟）</option>
-                <option value="http2" ${d.tunnel_protocol === 'http2' ? 'selected' : ''}>http2（兼容性最佳）</option>
-              </select>
-            </div>
-          </div>`;
-      }
-      if (mod === 'clash') {
-        return `
-          ${switchHTML('clash', 'clash_enabled', '启用 Clash 出口联动', '让 Cloudflare 隧道流量经本地代理策略组转发，降低跨境延迟与抖动', d.clash_enabled)}
-          <div class="grid-2" style="margin-top:12px;gap:14px">
-            <div class="field" style="margin:0">
-              <label class="field-label">Clash API 地址</label>
-              <input class="input input-mono" data-mod="clash" data-field="clash_api" value="${esc(d.clash_api || '')}" placeholder="http://127.0.0.1:9097" />
-            </div>
-            <div class="field" style="margin:0">
-              <label class="field-label">策略组名称</label>
-              <input class="input input-mono" data-mod="clash" data-field="clash_group" value="${esc(d.clash_group || '')}" placeholder="留空自动探测 AgentDock / 隧道策略组" />
-            </div>
-          </div>`;
-      }
-      if (mod === 'runtime') {
-        return `
-          <div class="field" style="margin:0">
-            <label class="field-label">进程托管后端</label>
-            <select class="select" data-mod="runtime" data-field="runtime_backend">
-              <option value="auto" ${d.runtime_backend === 'auto' ? 'selected' : ''}>auto（自动选择，推荐）</option>
-              <option value="managed" ${d.runtime_backend === 'managed' ? 'selected' : ''}>managed（跨平台纯 Python 守护）</option>
-              ${b.os === 'linux' ? `<option value="systemd" ${d.runtime_backend === 'systemd' ? 'selected' : ''}>systemd（Linux systemd --user 服务）</option>` : ''}
-            </select>
-            <div class="field-hint">切换托管后端建议重启桌面应用，以便完整接管或释放旧单元。</div>
-          </div>
-          <div style="margin-top:8px">
-            ${switchHTML('runtime', 'autostart', '开机自动启动', '登录 Windows / Linux 桌面后自动启动 AgentDock 与托盘图标', d.autostart)}
-            ${switchHTML('runtime', 'update_prerelease', '接收预览版（Prerelease）更新', '开启后会检查 GitHub 上带有预发布标签的新版本；关闭则仅追踪正式版', d.update_prerelease)}
-          </div>`;
-      }
+      if ('secret' in body && body.secret && String(body.secret).trim().length < 6) return '访问密钥至少 6 个字符';
+      if ('roots' in body && !body.roots.length) return '至少保留一个允许写入的目录';
       return '';
+    },
+
+    async save(restartNow, btn) {
+      const keys = this.dirtyKeys();
+      if (!keys.length) return;
+      const body = { onboarding_completed: true };
+      keys.forEach(k => { body[k] = this.draft[k]; });
+      if ('sandbox' in body) body.sandbox = body.sandbox ? 'bwrap' : '';
+      if (body.secret) body.secret_mode = 'custom';
+      if ('secret' in body && !body.secret) delete body.secret;
+      if ('tunnel_token' in body && !body.tunnel_token) delete body.tunnel_token;
+      const err = this.validate(body);
+      if (err) { toast('error', err); return; }
+      if (restartNow) body.restart_now = true;
+      const bar = $('#saveBar');
+      bar && bar.classList.add('is-busy');
+      try {
+        const res = await api('/api/config', { method: 'POST', body });
+        state.config = res.config || { ...state.config, ...body };
+        this.resetDraft(true);
+        toast('success', restartNow ? '已保存，服务正在重启' : '已保存');
+        pollStatus(true);
+        if (restartNow) setTimeout(() => pollStatus(true), 2400);
+      } catch (e) {
+        toast('error', `保存失败：${e.message || e}`);
+      } finally {
+        bar && bar.classList.remove('is-busy');
+      }
+    },
+
+    async genSecret(btn) {
+      await runAction(btn, async () => {
+        const r = await api('/api/secret/generate', { method: 'POST', body: { length: 28 } });
+        this.draft.secret = r.secret;
+        const inp = $('#prefsPane [data-tx="secret"]'); if (inp) inp.value = r.secret;
+        const box = $('#secStrengthBox'); if (box) box.innerHTML = this.strengthHTML(r.eval);
+        this.afterChange('secret', false);
+      }, { loadingText: '生成中…' }).catch(() => {});
+    },
+
+    async browse(btn) {
+      await runAction(btn, async () => {
+        const r = await api('/api/browse-folder', { method: 'POST', body: {} });
+        if (!r.ok || !r.path) { toast('info', '没有选择目录，也可以直接粘贴路径'); return; }
+        this.draft.workspace = r.path;
+        if (!this.draft.roots.includes(r.path)) this.draft.roots.push(r.path);
+        this.afterChange('workspace', true);
+      }, { loadingText: '选择中…' }).catch(() => {});
     },
 
     strengthHTML(ev) {
@@ -4469,131 +5094,7 @@ details.fold-panel[open] summary .ico { transform: rotate(90deg); }
     },
 
     chipsListHTML(mod, field, arr) {
-      return (arr || []).map((r, i) => `<span class="chip-item" title="${esc(r)}"><span>${esc(r)}</span><button type="button" class="chip-x" data-chip-remove="${i}" data-mod="${mod}" data-field="${field}" aria-label="移除">${icon('x', 'ico-sm')}</button></span>`).join('');
-    },
-
-    renderChipsList(mod, field) {
-      const listEl = $(`#chipsList-${field}`) || $(`#chipsList-${mod}-${field}`);
-      if (listEl) listEl.innerHTML = this.chipsListHTML(mod, field, state.settings.drafts[mod][field]);
-    },
-
-    addChip(mod, field, inp) {
-      const raw = inp.value.trim().replace(/,$/, '');
-      if (!raw) return;
-      const parts = raw.split(/[;\n]+/).map(s => s.trim()).filter(Boolean);
-      const arr = state.settings.drafts[mod][field] || (state.settings.drafts[mod][field] = []);
-      parts.forEach(p => { if (!arr.includes(p)) arr.push(p); });
-      inp.value = '';
-      this.renderChipsList(mod, field);
-      this.afterDraftChange(mod);
-      inp.focus();
-    },
-
-    async browseFolder(mod, field, btn) {
-      runAction(btn, async () => {
-        const r = await api('/api/browse-folder', { method: 'POST', body: {} });
-        if (r.ok && r.path) {
-          state.settings.drafts[mod][field] = r.path;
-          const inp = $(`#modFields-${mod} [data-field="${field}"]`);
-          if (inp) inp.value = r.path;
-          if (mod === 'workspace') {
-            const arr = state.settings.drafts.workspace.roots || [];
-            if (!arr.includes(r.path)) arr.push(r.path);
-            this.renderChipsList('workspace', 'roots');
-          }
-          this.afterDraftChange(mod);
-        } else {
-          toast('info', '未选择目录（也可直接在输入框中粘贴路径）');
-        }
-      }, { loadingText: '选择中…' }).catch(() => {});
-    },
-
-    async saveFromEditor(mod, restartNow, btn) {
-      const m = SET_MODULES.find(x => x.id === mod);
-      if (!m) return;
-      const body = { ...state.settings.drafts[mod], onboarding_completed: true, restart_now: !!restartNow };
-      for (const pk of ['port', 'ctrl_port']) {
-        if (pk in body && body[pk] !== '' && body[pk] != null) {
-          const pv = Number(body[pk]);
-          if (!Number.isInteger(pv) || pv < 1024 || pv > 65535) {
-            toast('error', `${pk === 'port' ? 'MCP 服务端口' : '控制台端口'}必须是 1024~65535 之间的整数`);
-            return;
-          }
-          body[pk] = pv;
-        }
-      }
-      if ('max_chars' in body && body.max_chars !== '' && body.max_chars != null) {
-        const mv = Number(body.max_chars);
-        if (!Number.isInteger(mv) || mv < 1000 || mv > 200000) {
-          toast('error', '单次输出最大字符数必须在 1,000 ~ 200,000 之间');
-          return;
-        }
-        body.max_chars = mv;
-      }
-      if (body.secret && String(body.secret).trim().length < 6) {
-        toast('error', 'Secret 长度至少为 6 个字符');
-        return;
-      }
-      if (body.secret === '') delete body.secret;
-      if (body.tunnel_token === '') delete body.tunnel_token;
-      if (typeof body.sandbox === 'boolean') body.sandbox = body.sandbox ? 'bwrap' : '';
-      // Avoid sharing max_chars/port fields across overlapping modules causing accidental overwrite:
-      // Only send fields that belong to THIS module's schema (already guaranteed by pickFields on draft).
-      // However guard module includes port & max_chars for convenience — intentional per drawer.
-
-      btn.classList.add('is-loading');
-      btn.disabled = true;
-      try {
-        const res = await api('/api/config', { method: 'POST', body });
-        state.config = res.config || { ...state.config, ...body };
-        closeDrawer();
-        this.renderAllRO();
-        toast('success', restartNow ? '配置已保存，正在重启服务生效' : '配置已保存');
-        if (restartNow) {
-          setTimeout(() => pollStatus(true), 1200);
-          setTimeout(() => pollStatus(true), 3200);
-        } else {
-          pollStatus(true);
-        }
-      } catch (e) {
-        toast('error', `保存失败：${e.message || e}`);
-      } finally {
-        if (btn.isConnected) { btn.classList.remove('is-loading'); btn.disabled = false; }
-      }
-    },
-
-    renderUpdateBody() {
-      const box = $('#modFields-update');
-      if (!box) return;
-      const cfg = state.config || {};
-      const b = state.boot || {};
-      const inst = b.install || {};
-      box.innerHTML = `
-        <div class="row between" style="gap:14px;margin-bottom:16px">
-          <div class="row" style="gap:12px;flex-wrap:nowrap">
-            <div style="width:44px;height:44px;border-radius:11px;display:flex;align-items:center;justify-content:center">${brandMarkSVG('brand-mark')}</div>
-            <div>
-              <div class="row" style="gap:8px;flex-wrap:nowrap">
-                <span style="font-size:18px;font-weight:700;font-family:var(--font-display)" id="curVerLabel">v${esc(state.version || b.version || '')}</span>
-                <span class="pill pill-sm tone-blue">${esc(inst.label || inst.mode || '安装包')}</span>
-              </div>
-              <div class="small muted mono" style="font-size:11px;margin-top:2px">${esc(inst.root || b.paths?.data_dir || '')}</div>
-            </div>
-          </div>
-          <button class="btn btn-primary" data-check-updates>${icon('restart')}<span>检查更新</span></button>
-        </div>
-
-        <div id="updateResultBox" style="margin-bottom:16px"></div>
-
-        <div class="field" style="margin:0;border-top:1px solid var(--border-soft);padding-top:14px">
-          <label class="field-label">GitHub 下载加速镜像前缀（可选）</label>
-          <div class="input-affix">
-            <input class="input input-mono" id="updMirrorInp" value="${esc(cfg.github_mirror || '')}" placeholder="留空直连 GitHub，或填入 https://gh-proxy.com/ 等加速前缀" />
-            <button class="btn btn-secondary" data-save-upd-cfg>保存</button>
-          </div>
-          <div class="field-hint">「接收预览版更新」开关位于左侧「系统与运行时」模块中。</div>
-        </div>`;
-      this.renderUpdateResult();
+      return (arr || []).map((r, i) => `<span class="chip-item" title="${esc(r)}"><span>${esc(r)}</span><button type="button" class="chip-x" data-chip-remove="${i}" aria-label="移除">${icon('x', 'ico-sm')}</button></span>`).join('');
     },
 
     renderUpdateResult() {
@@ -4732,14 +5233,6 @@ details.fold-panel[open] summary .ico { transform: rotate(90deg); }
       }
     },
 
-    async saveUpdatePrefs(btn) {
-      const mirror = ($('#updMirrorInp') && $('#updMirrorInp').value.trim()) || '';
-      await runAction(btn, async () => {
-        const res = await api('/api/config', { method: 'POST', body: { github_mirror: mirror } });
-        state.config = res.config || state.config;
-      }, { successMsg: '镜像设置已保存' }).catch(() => {});
-    },
-
     async resetOnboarding() {
       const ok = await confirmDialog({
         title: '重新运行初次配置向导？',
@@ -4765,6 +5258,13 @@ details.fold-panel[open] summary .ico { transform: rotate(90deg); }
   // ==========================================================================
   // wizard.js — Immersive 4-step first-run setup experience
   // ==========================================================================
+  function switchHTML(mod, field, title, desc, val) {
+    return `<div class="switch-row">
+      <div class="switch-txt"><strong>${esc(title)}</strong><small>${esc(desc)}</small></div>
+      <button type="button" class="switch ${val ? 'is-on' : ''}" data-set-switch="1" data-mod="${mod}" data-field="${field}" aria-pressed="${!!val}"></button>
+    </div>`;
+  }
+
   const WZ_STEPS = [
     { n: 1, title: '运行环境体检', short: '环境体检', desc: '检查操作系统、端口与隧道组件' },
     { n: 2, title: '访问密钥 Secret', short: '访问密钥', desc: '生成保护本机网关的高强度密钥' },
@@ -5482,11 +5982,9 @@ details.fold-panel[open] summary .ico { transform: rotate(90deg); }
           doServiceAction(actEl.getAttribute('data-act') || 'restart', null);
           break;
         case 'goto-updates':
+          SettingsView.cat = 'system';
           navigate('settings');
-          setTimeout(() => {
-            const el = document.getElementById('card-update');
-            if (el) window.scrollTo({ top: el.getBoundingClientRect().top + window.scrollY - 84, behavior: 'smooth' });
-          }, 100);
+          SettingsView.renderPane();
           break;
         case 'open-history':
           OverviewView.openHistoryDrawer();
