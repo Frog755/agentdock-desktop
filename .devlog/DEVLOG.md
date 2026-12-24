@@ -6,13 +6,50 @@
 
 ---
 
-## [YYYY-MM-DD HH:MM] [任务/里程碑简要标题]
+## [2026-12-24 19:10] 行为基线：MCP golden 特征测试
 
-- **背景/动机**: [为什么要做这次改动，解决了什么问题或满足了什么需求]
+- **背景/动机**: 重构和性能优化前，需要一个能证明 17 个 MCP 工具对外行为不变的门禁；原有 smoke_test 依赖手工起的 server，CI 跑不了。
 - **核心操作**:
-  1. [关键操作 1]
-  2. [关键操作 2]
-- **影响/结果**: [验证结果、破坏性影响、或达成的指标]
+  1. 在隔离 HOME 中启动 server.py，以确定性输入对 17 个工具录制 158 个用例，外加 tools/list、instructions 与 HTTP 包装层。
+  2. 用一个范围很窄的归一化器处理临时路径、端口、密钥、时间戳、耗时与 PID；基线从 f7529c9 录制。
+- **影响/结果**: 连跑 3 次无抖动，单次约 15–20 秒。顺带记录了 9 处现有行为问题，例如长输出二次截断、失败的补丁仍留快照。
 - **关联文件**:
-  - `path/to/file1`
-  - `path/to/file2`
+  - `tests/test_stage7_mcp_golden.py`
+  - `tests/golden/mcp/*.json`
+
+## [2026-12-24 19:09] 托管进程：调和循环、退避、conditions、cloudflared 校验、SSE
+
+- **背景/动机**: 旧看门狗每 15 秒无条件重启进程并弹窗；状态只有一个颜色；cloudflared 下载既不校验也不安全解压。
+- **核心操作**:
+  1. 新增 `_Restarter`，采用 kubelet 式退避（0/10/20…300 秒，稳定运行 10 分钟后清零）；进程输出 EOF 时立即唤醒调和循环。
+  2. probe_status 新增 per-component conditions，overall 由 conditions 推导；通知只在首次失败、进入退避、恢复时发出，红色告警需连续两次探测失败。
+  3. 下载 cloudflared 时固定到 GitHub Release 的同一版本并校验 SHA256（AgDR-0002）；新增 `/api/events` SSE 接口，uvicorn 优雅退出限时 3 秒。
+- **影响/结果**: 新增 tests/test_stage8_supervision.py（含边缘重连共 16 个测试），原有测试全部通过。
+- **关联文件**:
+  - `agentdock_desktop/supervisor.py`
+  - `agentdock_desktop/web_api.py`
+  - `agentdock_desktop/app.py`
+
+## [2026-12-24 20:00] 行为不变的结构收缩（桌面包 + 前端）
+
+- **背景/动机**: 原目标是“代码减半、功能不变”。审计结论：在护栏冻结（AgDR-0001）的前提下，后端低风险只能缩约 5.5%，减半不可达。
+- **核心操作**:
+  1. 先写 32 个特征测试锁定行为，再合并 updater 中四条升级路径的公共步骤，把配置校验改为表驱动，并删除死代码（db0edb2）。
+  2. 前端删除 v1–v5 遗留的 CSS/JS，用 286 个界面状态逐像素对比验证（79ff164）。
+- **影响/结果**: 桌面包 5148→5014 行，前端 6302→6055 行。截图并发曾把宿主机负载压到 120+，已改为单浏览器、前台、nice -n 15、串行执行。
+- **关联文件**:
+  - `agentdock_desktop/updater.py`、`config.py`、`platform_compat.py`、`tray.py`、`ui/index.html`
+  - `tests/test_stage9_refactor_guard.py`
+
+## [2026-12-24 20:45] MCP 服务性能与稳定性（用户改向后的主线）
+
+- **背景/动机**: 用户明确：不再优化配置向导，重点放在 MCP 服务的连接稳定性、命令执行与链路效率。依据为 718 条真实调用日志、线上实例的 server/tunnel 日志，以及可复现的 A/B 基准。
+- **核心操作**:
+  1. 命令执行：用 pidfd 事件等待替代 Popen.wait 的睡眠轮询；process wait 改为事件驱动；行数统计提速；长输出只保留一个准确的截断标记（golden 中仅 1 例变化）。
+  2. 连接：keep-alive 从 75 秒改为 120 秒，大于 cloudflared 的 90 秒（已复现旧版 BrokenPipe）；命名隧道边缘连接持续为 0 超过 90 秒时重启 cloudflared；访问日志去掉本机探活并给密钥打码。
+  3. 控制面：调用日志解析结果缓存、延迟脱敏、客户端识别 memo、Clash 探测复用响应；前端改由 EventSource 接收状态。
+- **影响/结果**: sleep 0.12 176.9→140.2ms；seq 200k 44.5→26.2ms；后台任务 wait 511→306ms；_probe_activity 30.7→7.4ms；_probe_clash 9.6→5.5ms；20 秒内前端状态请求 8→0。测试 103 个全部通过，guard_test 132 项判定不变。
+- **关联文件**:
+  - `scripts/server.py`
+  - `agentdock_desktop/supervisor.py`、`agentdock_desktop/ui/index.html`
+  - 基准脚本：`/home/frog/ai_workspace/deepseek_workspace/agentdock-v4-upgrade/scripts/`

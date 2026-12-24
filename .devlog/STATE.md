@@ -2,14 +2,13 @@
 
 > ⚠️ Token 预算警戒线：本文件必须保持在 500 Token 以内。严禁追加历史流水账，只记录当下实时现状。
 
-- **Active Goal**: v4 大版本升级（分支 `feat/v4-upgrade`，基线 `feat/nova-ui` v6 f7529c9）。轨道 A 行为不变重构，轨道 B 有意行为改进；命令护栏语义冻结。
-- **Current Phase**: 特征测试与基线测量
+- **Active Goal**: v4.0.0（分支 `feat/v4-upgrade`，基线 f7529c9）：MCP 服务连接稳定性、命令执行与链路效率；护栏判定语义冻结。
+- **Current Phase**: 已完成，待用户验收（未推送、未发布）
 - **Recent Completed**:
-  - [2026-12-24] 范围确认：前端基线 nova-ui；护栏冻结只重构；行为变更直接做、最终报告逐条列出
+  - [2026-12-24] keep-alive 120s、边缘断连自动重启、pidfd 等待、准确截断标记、SSE 前后端、状态探测提速
 - **Next Priorities**:
-  - [ ] MCP 17 工具 golden 特征测试 + 脚本测试接入 CI
-  - [ ] supervisor 调和循环 / conditions / 退避
-  - [ ] cloudflared 下载校验与安全解压
-  - [ ] SSE 推送、前端冗余收缩、TTFC 对比
+  - [ ] 用户验收后决定合并 / 发版；Windows 行为待 CI（windows-latest）验证
+  - [ ] 候选：server.py 非护栏区低风险收缩约 120 行；golden 发现的 9 处小问题
 - **Blockers / Known Risks**:
-  - Windows 行为只能在 CI 验证；本机运行中的 AppImage 实例（18322/8322）不可干扰，测试用独立端口
+  - 本机运行中的 AppImage（18322/8322）仍是 v3.2.4，测试一律用独立端口
+  - 截图类任务：单浏览器、前台、nice -n 15、串行
