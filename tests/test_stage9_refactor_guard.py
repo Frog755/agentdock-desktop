@@ -287,7 +287,7 @@ class PlatformCompatGuardTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             t = pathlib.Path(tmp)
             with mock.patch.dict(os.environ, {"AGENTDOCK_CONFIG_DIR": f"  {t / 'c'}  ", "AGENTDOCK_DATA_DIR": "~/d",
-                                              "HOME": tmp}):
+                                              "HOME": tmp, "USERPROFILE": tmp}):  # ~ uses USERPROFILE on Windows
                 self.assertEqual(platform_compat.get_config_dir(), t / "c")
                 self.assertEqual(platform_compat.get_data_dir(), t / "d")
                 self.assertTrue((t / "c").is_dir() and (t / "d").is_dir())
@@ -710,7 +710,8 @@ class UpdaterPureGuardTests(unittest.TestCase):
                 (tar_with("../e"), t / "d2", "Unsafe tar member path: ../e"),
                 (tar_with("/abs"), t / "d2", "Unsafe tar member path: /abs"),
                 (tar_with("link/x"), None, "Tar traversal blocked: link/x"),
-                (tar_with("s", "/etc/passwd"), t / "d2", "Absolute symlink blocked: s"),
+                (tar_with("s", "/etc/passwd"), t / "d2",
+                 "Absolute symlink blocked: s" if os.name == "posix" else "Escaping symlink blocked: s"),
                 (tar_with("s", "../../x"), t / "d2", "Escaping symlink blocked: s"),
             ]
             for archive, dest, message in cases:
@@ -830,7 +831,8 @@ class UpdaterHelperScriptGuardTests(_IsolatedDirsTest):
             f"cd {shlex.quote(str(platform_compat.repo_root()))} || exit 1\n"
             f"nohup {cmd} >/dev/null 2>&1 &\n"
         ))
-        self.assertEqual(script.stat().st_mode & 0o777, 0o755)
+        if os.name == "posix":  # no executable bits on Windows
+            self.assertEqual(script.stat().st_mode & 0o777, 0o755)
 
         target, new_img, bak = self.tmp / "my app" / "A.AppImage", self.tmp / "new.AppImage", self.tmp / "bak"
         self._spawn(False, True, ["x", "--no-tray"], "appimage", install_dir=target, payload_dir=new_img, backup_dir=bak)
@@ -928,6 +930,7 @@ class UpdateManagerGuardTests(_IsolatedDirsTest):
             ("install_mode", "wheel"), ("message", "正在检查最新版本..."), ("error", ""), ("restart_required", False),
         ])
 
+    @mock.patch.object(updater, "IS_WINDOWS", False)  # fixture payload contains the Linux binary "AgentDock"
     def test_frozen_update_sequence(self):
         info, asset, archive = self._frozen_info("{sha}  {asset}\n")
         self.stage.mkdir(parents=True)
@@ -994,7 +997,8 @@ class UpdateManagerGuardTests(_IsolatedDirsTest):
                                       "backup_dir": self.tmp / "data" / "updates" / f"backup-{self.SAFE}.AppImage"}),
             ("exit",),
         ])
-        self.assertEqual(new_img.stat().st_mode & 0o777, 0o755)
+        if os.name == "posix":  # no executable bits on Windows
+            self.assertEqual(new_img.stat().st_mode & 0o777, 0o755)
 
         self.events.clear()
         self.upd._update_appimage(info, self.MIRROR, dry_run=True)
