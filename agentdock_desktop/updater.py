@@ -257,6 +257,32 @@ def verify_file_sha256(path: pathlib.Path, expected_hex: str) -> bool:
     return hmac.compare_digest(actual, expected_hex.strip().lower())
 
 
+def download_file(
+    url: str,
+    dest: pathlib.Path,
+    timeout: float = 120.0,
+    on_progress: Optional[Callable[[int, int], None]] = None,
+) -> None:
+    """Stream *url* into *dest* through a `.part` file that is renamed only after a complete download."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_suffix(dest.suffix + ".part")
+    req = urllib.request.Request(url, headers={"User-Agent": f"AgentDock-Desktop/{__version__}"}, method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout, context=ssl.create_default_context()) as resp:
+            total = int(resp.headers.get("Content-Length") or 0)
+            done = 0
+            with open(tmp, "wb") as fh:
+                while chunk := resp.read(65536):
+                    fh.write(chunk)
+                    done += len(chunk)
+                    if on_progress is not None:
+                        on_progress(done, total)
+        shutil.move(str(tmp), str(dest))
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
 def safe_extract_archive(archive_path: pathlib.Path, dest_dir: pathlib.Path) -> pathlib.Path:
     """Safely extract .zip or .tar.gz into dest_dir, blocking path traversal & unsafe symlinks."""
     dest_dir.mkdir(parents=True, exist_ok=True)
@@ -738,35 +764,15 @@ class UpdateManager:
         return self._fetch_releases_via_web(include_prerelease, mirror=mirror)
 
     def _download_file(self, url: str, dest: pathlib.Path, timeout: float = 120.0) -> None:
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        tmp = dest.with_suffix(dest.suffix + ".part")
-        ctx = ssl.create_default_context()
-        req = urllib.request.Request(
-            url,
-            headers={"User-Agent": f"AgentDock-Desktop/{__version__}"},
-            method="GET",
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
-                total = int(resp.headers.get("Content-Length") or 0)
-                downloaded = 0
-                with open(tmp, "wb") as fh:
-                    while True:
-                        chunk = resp.read(65536)
-                        if not chunk:
-                            break
-                        fh.write(chunk)
-                        downloaded += len(chunk)
-                        pct = int(downloaded * 100 / total) if total > 0 else 0
-                        self._set_status(
-                            downloaded_bytes=downloaded,
-                            total_bytes=total,
-                            progress=min(95, max(5, pct)) if total > 0 else 40,
-                        )
-            shutil.move(str(tmp), str(dest))
-        except Exception:
-            tmp.unlink(missing_ok=True)
-            raise
+        def _progress(done: int, total: int) -> None:
+            pct = int(done * 100 / total) if total > 0 else 0
+            self._set_status(
+                downloaded_bytes=done,
+                total_bytes=total,
+                progress=min(95, max(5, pct)) if total > 0 else 40,
+            )
+
+        download_file(url, dest, timeout, _progress)
 
     def check_for_updates(self, include_prerelease: Optional[bool] = None, force: bool = False) -> dict[str, Any]:
         cfg = self.supervisor.cfg

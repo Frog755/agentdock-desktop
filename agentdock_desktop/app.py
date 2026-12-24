@@ -288,6 +288,8 @@ def main(argv: list[str] | None = None) -> int:
         host="127.0.0.1",
         port=ctrl_port,
         log_level="warning",
+        # Open /api/events streams must not keep the process alive on quit or self-update.
+        timeout_graceful_shutdown=3,
     )
     server = uvicorn.Server(uvi_config)
     srv_thread = threading.Thread(target=server.run, daemon=True)
@@ -340,7 +342,9 @@ def main(argv: list[str] | None = None) -> int:
 
     tray = TrayController(
         dashboard_url=dashboard_url,
-        get_status=lambda: supervisor.probe_status(include_public=True, include_clash=False, public_max_age=120.0),
+        get_status=lambda: supervisor.probe_status(
+            include_public=True, include_clash=False, public_max_age=120.0, include_activity=False
+        ),
         on_action=lambda act: getattr(supervisor, act.replace("-", "_"))(),
         on_copy_endpoint=lambda which: supervisor.probe_status(include_public=False, include_clash=False)["endpoints"].get(f"{which}_mcp", ""),
         on_quit=_shutdown,

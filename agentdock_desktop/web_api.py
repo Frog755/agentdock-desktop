@@ -4,17 +4,19 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+import json
 import os
 import pathlib
 import secrets
 import sys
+import time
 from typing import Any, Optional
 from urllib.parse import urlsplit
 
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, JSONResponse, Response
+from starlette.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
 from .config import (
@@ -365,6 +367,27 @@ def create_control_app(
         snap = await asyncio.to_thread(supervisor.probe_status, inc_pub, inc_clash, max_age)
         return JSONResponse({"ok": True, "status": snap})
 
+    async def api_events(request: Request) -> Response:
+        """Server-sent events: push a status snapshot whenever the supervisor reports a change, at least every 3 s."""
+        inc_clash = request.query_params.get("clash", "1") != "0"
+
+        async def stream():
+            yield "retry: 3000\n\n"
+            # Recycle the connection every 5 minutes; EventSource reconnects on its own.
+            deadline = time.monotonic() + 300.0
+            while not supervisor.closed and time.monotonic() < deadline:
+                snap = await asyncio.to_thread(supervisor.probe_status, True, inc_clash, 30.0)
+                version = supervisor.status_version
+                payload = json.dumps({"ok": True, "status": snap}, ensure_ascii=False, separators=(",", ":"))
+                yield f"event: status\ndata: {payload}\n\n"
+                await asyncio.to_thread(supervisor.wait_change, version, 3.0)
+
+        return StreamingResponse(
+            stream(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
     async def api_action(request: Request) -> JSONResponse:
         name = request.path_params["name"]
         fn_map = {
@@ -478,6 +501,7 @@ def create_control_app(
         Route("/api/onboarding/complete", api_save_config, methods=["POST"]),
         Route("/api/config", api_save_config, methods=["POST"]),
         Route("/api/status", api_status, methods=["GET"]),
+        Route("/api/events", api_events, methods=["GET"]),
         Route("/api/action/{name}", api_action, methods=["POST"]),
         Route("/api/clash/switch", api_clash_switch, methods=["POST"]),
         Route("/api/logs", api_logs, methods=["GET"]),

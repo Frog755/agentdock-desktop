@@ -5,15 +5,15 @@ from __future__ import annotations
 import collections
 import http.client
 import json
+import math
 import os
 import pathlib
 import re
-import shutil
 import socket
 import ssl
 import subprocess
 import sys
-import tarfile
+import tempfile
 import threading
 import time
 import urllib.error
@@ -103,6 +103,70 @@ def classify_mcp_client(user_agent: str = "", client_info: str = "", origin: str
 
 
 AlertCallback = Callable[[str, str, str], None]
+
+# Restart policy modeled on kubelet's CrashLoopBackOff: the first restart is immediate, later
+# ones wait 10s, 20s, 40s ... capped at 5 minutes; 10 minutes of uptime clears the count.
+_BACKOFF_INITIAL = 10.0
+_BACKOFF_MAX = 300.0
+_BACKOFF_RESET_AFTER = 600.0
+_CRASHLOOP_AFTER = 3
+_STARTING_GRACE = 15.0
+_CF_RELEASE_API = "https://api.github.com/repos/cloudflare/cloudflared/releases/latest"
+
+
+class _Restarter:
+    """Restart bookkeeping for one managed process (server or tunnel)."""
+
+    def __init__(self) -> None:
+        self.failures = 0
+        self.next_at = 0.0
+        self.started_at = 0.0
+
+    def reset(self) -> None:
+        self.failures = 0
+        self.next_at = 0.0
+
+    def record_start(self, now: float) -> None:
+        self.started_at = now
+
+    def record_exit(self, now: float) -> None:
+        if self.started_at and now - self.started_at >= _BACKOFF_RESET_AFTER:
+            self.failures = 0
+        self.started_at = 0.0
+        self.failures += 1
+        delay = 0.0 if self.failures == 1 else min(_BACKOFF_MAX, _BACKOFF_INITIAL * 2 ** (self.failures - 2))
+        self.next_at = now + delay
+
+    def view(self, now: float) -> dict[str, Any]:
+        return {
+            "failures": self.failures,
+            "crashloop": self.failures >= _CRASHLOOP_AFTER,
+            "retry_in": max(0, math.ceil(self.next_at - now)),
+            "uptime": (now - self.started_at) if self.started_at else None,
+        }
+
+
+def _cloudflared_release_pin(asset: str) -> tuple[str, str]:
+    """Return (download_url, sha256) of *asset* in the latest cloudflared release, or ("", "") if unavailable."""
+    req = urllib.request.Request(
+        _CF_RELEASE_API,
+        headers={"Accept": "application/vnd.github+json", "User-Agent": "AgentDock-Desktop"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=10.0, context=ssl.create_default_context()) as resp:
+            rel = json.loads(resp.read().decode("utf-8", errors="replace"))
+    except Exception:
+        return "", ""
+    for item in rel.get("assets") or []:
+        if item.get("name") != asset:
+            continue
+        digest = str(item.get("digest") or "")
+        sha = digest[7:] if digest.startswith("sha256:") else ""
+        if not sha:  # older API responses: checksums are listed in the release notes as "<asset>: <hex>"
+            m = re.search(rf"^{re.escape(asset)}:\s*([0-9a-fA-F]{{64}})\s*$", str(rel.get("body") or ""), re.M)
+            sha = m.group(1) if m else ""
+        return str(item.get("browser_download_url") or ""), sha.lower()
+    return "", ""
 
 
 class _UnixHTTPConnection(http.client.HTTPConnection):
@@ -276,9 +340,14 @@ class AgentDockSupervisor:
         self._conn_meta: dict[int, dict[str, str]] = {}
         self._wanted_running: bool = False
         self._stop_event = threading.Event()
-        self._last_overall: str = ""
-        self._fail_streak: int = 0
-        self._last_probe: dict[str, Any] = {}
+        self._wake = threading.Event()
+        self._changed = threading.Condition(self._lock)
+        self._version = 0
+        self._status_fp: tuple = ()
+        self._restart = {"server": _Restarter(), "tunnel": _Restarter()}
+        self._conditions: dict[str, dict[str, Any]] = {}
+        self._red_streak = 0
+        self._incident = False
         self._pub_cache: Optional[tuple[float, str, tuple[int, float, str]]] = None
         self._logs: dict[str, collections.deque[str]] = {
             "server": collections.deque(maxlen=600),
@@ -294,9 +363,29 @@ class AgentDockSupervisor:
         with self._lock:
             self.cfg = cfg
             self._pub_cache = None
+        self._notify_change()
 
     def backend(self) -> str:
         return resolve_runtime_backend(self.cfg)
+
+    @property
+    def closed(self) -> bool:
+        return self._stop_event.is_set()
+
+    @property
+    def status_version(self) -> int:
+        return self._version
+
+    def _notify_change(self) -> None:
+        with self._changed:
+            self._version += 1
+            self._changed.notify_all()
+
+    def wait_change(self, version: int, timeout: float) -> int:
+        """Block until the status version differs from *version* (or *timeout*); returns the current version."""
+        with self._changed:
+            self._changed.wait_for(lambda: self._version != version or self._stop_event.is_set(), timeout)
+            return self._version
 
     def _redact_text(self, text: str) -> str:
         out = text
@@ -350,6 +439,12 @@ class AgentDockSupervisor:
                             }
         except Exception:
             pass
+        # Output EOF means the process is exiting: wake the reconcile loop instead of waiting for its next tick.
+        try:
+            proc.wait(timeout=5.0)
+        except Exception:
+            pass
+        self._wake.set()
 
     def _start_managed_server(self) -> tuple[bool, str]:
         with self._lock:
@@ -380,6 +475,7 @@ class AgentDockSupervisor:
                 **subprocess_kwargs(detached=True),
             )
             pid = self._server_proc.pid
+            self._restart["server"].record_start(time.monotonic())
             threading.Thread(target=self._pump_output, args=(self._server_proc, "server"), daemon=True).start()
         self._emit_log("watchdog", f"started managed agentdock-server (pid={pid}, port={self.cfg.port})")
         return True, f"started server pid={pid}"
@@ -435,6 +531,7 @@ class AgentDockSupervisor:
                 **subprocess_kwargs(detached=True),
             )
             pid = self._tunnel_proc.pid
+            self._restart["tunnel"].record_start(time.monotonic())
             threading.Thread(target=self._pump_output, args=(self._tunnel_proc, "tunnel"), daemon=True).start()
         self._emit_log("watchdog", f"started managed cloudflared (pid={pid}, mode={self.cfg.tunnel_mode}, proto={proto})")
         return True, f"started tunnel pid={pid}"
@@ -493,6 +590,9 @@ class AgentDockSupervisor:
         self._wanted_running = True
         with self._lock:
             self._pub_cache = None
+            for r in self._restart.values():
+                r.reset()
+        self._notify_change()
         if self.backend() == "systemd":
             rc1, out1 = self._systemctl("start", "agentdock-server.service")
             rc2, out2 = self._systemctl("start", "agentdock-tunnel.service")
@@ -512,6 +612,9 @@ class AgentDockSupervisor:
         self._wanted_running = False
         with self._lock:
             self._pub_cache = None
+            self._red_streak = 0
+            self._incident = False
+        self._notify_change()
         if self.backend() == "systemd":
             self._systemctl("stop", "agentdock-watchdog.timer")
             rc2, out2 = self._systemctl("stop", "agentdock-tunnel.service")
@@ -528,6 +631,8 @@ class AgentDockSupervisor:
     def restart_server(self) -> dict[str, Any]:
         with self._lock:
             self._pub_cache = None
+            self._restart["server"].reset()
+        self._notify_change()
         if self.backend() == "systemd":
             rc, out = self._systemctl("restart", "agentdock-server.service", timeout=20.0)
             ready = self._wait_server_ready(4.0, check_proc=False) if rc == 0 else False
@@ -541,6 +646,8 @@ class AgentDockSupervisor:
     def restart_tunnel(self) -> dict[str, Any]:
         with self._lock:
             self._pub_cache = None
+            self._restart["tunnel"].reset()
+        self._notify_change()
         if self.backend() == "systemd":
             rc, out = self._systemctl("restart", "agentdock-tunnel.service", timeout=20.0)
             self._emit_log("watchdog", f"systemd restart tunnel rc={rc}")
@@ -720,9 +827,6 @@ class AgentDockSupervisor:
             return (f"{act} {detail}".strip() or tool)[:120]
         parts = [f"{k}={v}" for k, v in list(args.items())[:3] if v not in ("", None)]
         return (" · ".join(parts) or tool)[:120]
-
-    def _probe_connected_clients(self, local_ok: bool = True) -> list[dict[str, Any]]:
-        return self._probe_activity(local_ok=local_ok)[0]
 
     def _probe_activity(
         self, local_ok: bool = True
@@ -919,10 +1023,12 @@ class AgentDockSupervisor:
         include_public: bool = True,
         include_clash: bool = True,
         public_max_age: float = 0.0,
+        include_activity: bool = True,
     ) -> dict[str, Any]:
         backend = self.backend()
         local_code, local_data, local_ms = _http_get_json(f"http://127.0.0.1:{self.cfg.port}/healthz", timeout=0.8)
         local_ok = (local_code == 200 and bool(local_data.get("ok")))
+        proc_alive = False
 
         if backend == "systemd":
             srv_rc, _ = self._systemctl("is-active", "--quiet", "agentdock-server.service")
@@ -934,9 +1040,10 @@ class AgentDockSupervisor:
             srv_pid = local_data.get("pid") if local_ok else None
         else:
             with self._lock:
-                srv_running = bool(self._server_proc and self._server_proc.poll() is None) or local_ok
+                proc_alive = bool(self._server_proc and self._server_proc.poll() is None)
+                srv_running = proc_alive or local_ok
                 tun_running = bool(self._tunnel_proc and self._tunnel_proc.poll() is None)
-                srv_pid = (self._server_proc.pid if (self._server_proc and self._server_proc.poll() is None) else local_data.get("pid"))
+                srv_pid = self._server_proc.pid if proc_alive else local_data.get("pid")
                 wd_running = True
 
         ready_conns, tunnel_conns = self._probe_cloudflared_metrics() if tun_running else (None, [])
@@ -979,35 +1086,23 @@ class AgentDockSupervisor:
                     self._pub_cache = (time.monotonic(), pub_base, (pub_code, pub_ms, pub_err))
 
         clash_info = self._probe_clash() if include_clash else {"enabled": self.cfg.clash_enabled, "reachable": False, "group": "", "current": "", "nodes": []}
-        connected_clients, active_calls, tool_history = self._probe_activity(local_ok=local_ok)
-
-        # Overall health classification
-        if not self.cfg.onboarding_completed:
-            overall = "setup"
-            headline = "等待完成初次配置向导"
-        elif not srv_running and not tun_running:
-            overall = "stopped"
-            headline = "服务未启动"
-        elif not local_ok:
-            overall = "red"
-            headline = "MCP Server 无响应"
-        elif self.cfg.tunnel_mode != "off" and not tun_running:
-            overall = "red"
-            headline = "隧道未运行（仅本机可用）"
-        elif self.cfg.tunnel_mode != "off" and pub_base and not pub_ok:
-            overall = "yellow" if (ready_conns and ready_conns >= 1) else "red"
-            headline = f"公网探测异常 (HTTP {pub_code or 'timeout'})"
-        elif self.cfg.tunnel_mode != "off" and ready_conns == 0:
-            overall = "yellow"
-            headline = "隧道正在建立连接..."
+        if include_activity:
+            connected_clients, active_calls, tool_history = self._probe_activity(local_ok=local_ok)
         else:
-            overall = "green"
-            if self.cfg.tunnel_mode == "off":
-                headline = f"仅本机运行 ({local_ms}ms)"
-            elif pub_ok:
-                headline = f"全链路畅通 · 公网200 ({pub_ms}ms)"
-            else:
-                headline = f"运行中 · 本机正常 ({local_ms}ms)"
+            connected_clients, active_calls, tool_history = [], [], []
+        cf_installed = find_cloudflared() is not None
+        now = time.monotonic()
+        with self._lock:
+            rs = self._restart["server"].view(now)
+            rt = self._restart["tunnel"].view(now)
+
+        conditions, overall, headline = self._assess({
+            "backend": backend, "local_ok": local_ok, "local_ms": local_ms, "proc_alive": proc_alive,
+            "srv_running": srv_running, "tun_running": tun_running, "ready_conns": ready_conns,
+            "pub_base": pub_base, "pub_ok": pub_ok, "pub_code": pub_code, "pub_ms": pub_ms, "pub_err": pub_err,
+            "include_public": include_public, "clash": clash_info if include_clash else None,
+            "cf_installed": cf_installed, "rs": rs, "rt": rt,
+        })
 
         sec = self.cfg.secret
         live_mcp_url = f"{pub_base.rstrip('/')}/{sec}/mcp" if (pub_base and sec) else ""
@@ -1018,7 +1113,8 @@ class AgentDockSupervisor:
             "headline": headline,
             "backend": backend,
             "onboarding_completed": self.cfg.onboarding_completed,
-            "cloudflared_installed": find_cloudflared() is not None,
+            "cloudflared_installed": cf_installed,
+            "conditions": conditions,
             "server": {
                 "running": srv_running,
                 "pid": srv_pid,
@@ -1027,6 +1123,8 @@ class AgentDockSupervisor:
                 "local_code": local_code,
                 "latency_ms": local_ms,
                 "port": self.cfg.port,
+                "restarts": rs["failures"],
+                "retry_in_sec": rs["retry_in"],
             },
             "tunnel": {
                 "running": tun_running,
@@ -1039,6 +1137,8 @@ class AgentDockSupervisor:
                 "public_code": pub_code,
                 "public_latency_ms": pub_ms,
                 "public_error": pub_err,
+                "restarts": rt["failures"],
+                "retry_in_sec": rt["retry_in"],
             },
             "watchdog": {
                 "running": wd_running,
@@ -1052,9 +1152,127 @@ class AgentDockSupervisor:
                 "public_mcp": live_mcp_url,
             },
         }
-        with self._lock:
-            self._last_probe = snap
+        fingerprint = (overall, headline, tuple((c["type"], c["status"], c["reason"]) for c in conditions))
+        with self._changed:
+            if fingerprint != self._status_fp:
+                self._status_fp = fingerprint
+                self._version += 1
+                self._changed.notify_all()
         return snap
+
+    def _condition(self, ctype: str, status: str, reason: str, message: str) -> dict[str, Any]:
+        """Record a condition; `since` only moves when status flips (Kubernetes lastTransitionTime semantics)."""
+        with self._lock:
+            prev = self._conditions.get(ctype)
+            since = prev["since"] if prev and prev["status"] == status else time.time()
+            cond = {"type": ctype, "status": status, "reason": reason, "message": message, "since": since}
+            self._conditions[ctype] = cond
+            return dict(cond)
+
+    def _last_condition(self, ctype: str) -> Optional[dict[str, Any]]:
+        with self._lock:
+            prev = self._conditions.get(ctype)
+            return dict(prev) if prev else None
+
+    def _assess(self, f: dict[str, Any]) -> tuple[list[dict[str, Any]], str, str]:
+        """Turn probe facts into per-component conditions, then derive the overall light and headline."""
+        cfg = self.cfg
+        rs, rt = f["rs"], f["rt"]
+        tunnel_on = cfg.tunnel_mode != "off"
+        supervising = f["backend"] == "managed" and self._wanted_running
+        conds: list[dict[str, Any]] = []
+
+        if f["local_ok"]:
+            srv = ("True", "Healthy", f"本机 /healthz 正常 ({f['local_ms']}ms)")
+        elif f["proc_alive"] and rs["uptime"] is not None and rs["uptime"] < _STARTING_GRACE:
+            srv = ("False", "Starting", "MCP Server 正在启动")
+        elif f["srv_running"]:
+            srv = ("False", "NotResponding", "进程在运行，但本机 /healthz 无响应")
+        elif supervising and rs["crashloop"]:
+            srv = ("False", "CrashLoopBackOff", f"已连续 {rs['failures']} 次退出，{rs['retry_in']} 秒后重试")
+        elif supervising:
+            srv = ("False", "Restarting", f"进程已退出，{rs['retry_in']} 秒后自动重启" if rs["retry_in"] else "进程已退出，正在自动重启")
+        else:
+            srv = ("False", "Stopped", "服务未启动")
+        conds.append(self._condition("ServerReady", *srv))
+
+        tun: tuple[str, str, str] = ("", "", "")
+        if tunnel_on:
+            rc = f["ready_conns"]
+            if f["tun_running"] and rc:
+                tun = ("True", "Connected", f"{rc} 条 Cloudflare 边缘连接")
+            elif f["tun_running"] and rc is None:
+                tun = ("Unknown", "NoMetrics", "cloudflared 运行中，暂时读不到连接指标")
+            elif f["tun_running"]:
+                tun = ("False", "Connecting", "cloudflared 已启动，正在建立边缘连接")
+            elif not f["cf_installed"]:
+                tun = ("False", "CloudflaredMissing", "未安装 cloudflared")
+            elif cfg.tunnel_mode == "named_token" and not cfg.tunnel_token.strip():
+                tun = ("False", "TokenMissing", "未填写 Tunnel Token")
+            elif supervising and rt["crashloop"]:
+                tun = ("False", "CrashLoopBackOff", f"已连续 {rt['failures']} 次断开，{rt['retry_in']} 秒后重试")
+            else:
+                tun = ("False", "NotRunning", "隧道未运行")
+            conds.append(self._condition("TunnelConnected", *tun))
+
+            if not f["include_public"]:
+                pub = self._last_condition("PublicReachable")
+            elif not f["pub_base"]:
+                pub = self._condition("PublicReachable", "Unknown", "NoPublicURL", "还没有公网地址")
+            elif f["pub_ok"]:
+                pub = self._condition("PublicReachable", "True", "HTTP200", f"公网 /healthz 200 ({f['pub_ms']}ms)")
+            elif f["pub_err"] == "tunnel not ready":
+                pub = self._condition("PublicReachable", "Unknown", "TunnelNotReady", "隧道尚未就绪，暂不探测公网")
+            else:
+                code = f["pub_code"]
+                pub = self._condition(
+                    "PublicReachable", "False", f"HTTP{code}" if code else "Unreachable",
+                    (f["pub_err"] or "公网探测失败")[:160],
+                )
+            if pub:
+                conds.append(pub)
+
+        clash = f["clash"]
+        if clash is None:
+            prev = self._last_condition("ClashReachable") if cfg.clash_enabled else None
+            if prev:
+                conds.append(prev)
+        elif clash.get("enabled"):
+            ok = bool(clash.get("reachable"))
+            conds.append(self._condition(
+                "ClashReachable", "True" if ok else "False", "Reachable" if ok else "Unreachable",
+                f"策略组 {clash.get('group') or '-'} · 当前 {clash.get('current') or '-'}" if ok else "Clash/Mihomo API 不可达",
+            ))
+
+        if not cfg.onboarding_completed:
+            return conds, "setup", "等待完成初次配置向导"
+        if not f["srv_running"] and not f["tun_running"] and not supervising:
+            return conds, "stopped", "服务未启动"
+        if not f["local_ok"]:
+            if srv[1] == "Starting":
+                return conds, "yellow", "MCP Server 正在启动..."
+            heads = {
+                "CrashLoopBackOff": f"MCP Server 反复崩溃，{rs['retry_in']} 秒后重试",
+                "Restarting": "MCP Server 已退出，正在自动重启",
+            }
+            return conds, "red", heads.get(srv[1], "MCP Server 无响应")
+        if tunnel_on and not f["tun_running"]:
+            heads = {
+                "CloudflaredMissing": "未安装 cloudflared（仅本机可用）",
+                "TokenMissing": "未填写 Tunnel Token（仅本机可用）",
+                "CrashLoopBackOff": f"隧道反复断开，{rt['retry_in']} 秒后重试（仅本机可用）",
+            }
+            return conds, "red", heads.get(tun[1], "隧道未运行（仅本机可用）")
+        if tunnel_on and f["ready_conns"] == 0:
+            return conds, "yellow", "隧道正在建立连接..."
+        if tunnel_on and f["include_public"] and f["pub_base"] and not f["pub_ok"]:
+            overall = "yellow" if (f["ready_conns"] and f["ready_conns"] >= 1) else "red"
+            return conds, overall, f"公网探测异常 (HTTP {f['pub_code'] or 'timeout'})"
+        if not tunnel_on:
+            return conds, "green", f"仅本机运行 ({f['local_ms']}ms)"
+        if f["pub_ok"]:
+            return conds, "green", f"全链路畅通 · 公网200 ({f['pub_ms']}ms)"
+        return conds, "green", f"运行中 · 本机正常 ({f['local_ms']}ms)"
 
     def get_logs(self, source: str = "all", lines: int = 120) -> list[str]:
         limit = max(10, min(500, int(lines)))
@@ -1090,73 +1308,153 @@ class AgentDockSupervisor:
             return merged[-limit:]
 
     def install_cloudflared(self) -> tuple[bool, str]:
-        """Download official cloudflared binary into managed bin dir."""
+        """Download the official cloudflared into the managed bin dir, verified against the release's SHA256."""
+        from .updater import download_file, safe_extract_archive, verify_file_sha256
+
         existing = find_cloudflared()
         if existing is not None:
             return True, f"已存在: {existing}"
         spec = cloudflared_download_spec()
-        dest_dir = get_bin_dir()
-        dest_path = dest_dir / spec.filename
-        tmp_path = dest_dir / (spec.filename + ".part")
-        self._emit_log("watchdog", f"downloading cloudflared from {spec.url}")
+        asset = spec.url.rsplit("/", 1)[-1]
+        # Pin the download to the same release the checksum came from, so "latest" cannot move in between.
+        pinned_url, sha = _cloudflared_release_pin(asset)
+        url = pinned_url or spec.url
+        bin_dir = get_bin_dir()
+        dest_path = bin_dir / spec.filename
+        self._emit_log("watchdog", f"downloading cloudflared from {url}")
         try:
-            ctx = ssl.create_default_context()
-            req = urllib.request.Request(spec.url, headers={"User-Agent": "AgentDock-Desktop/3.0"})
-            with urllib.request.urlopen(req, timeout=60, context=ctx) as resp:
-                data = resp.read()
-            if spec.archive_type == "tgz":
-                tgz = dest_dir / "cloudflared.tgz"
-                tgz.write_bytes(data)
-                with tarfile.open(tgz, "r:gz") as tf:
-                    tf.extractall(dest_dir)
-                tgz.unlink(missing_ok=True)
-            else:
-                tmp_path.write_bytes(data)
-                shutil.move(str(tmp_path), str(dest_path))
-            if os.name == "posix" and dest_path.is_file():
-                os.chmod(dest_path, 0o755)
-            self._emit_log("watchdog", f"cloudflared installed at {dest_path}")
-            return True, f"安装成功: {dest_path}"
+            with tempfile.TemporaryDirectory(dir=bin_dir, ignore_cleanup_errors=True) as tmp:
+                downloaded = pathlib.Path(tmp) / asset
+                download_file(url, downloaded, timeout=120.0)
+                if sha and not verify_file_sha256(downloaded, sha):
+                    raise ValueError("SHA256 与官方发布值不一致，已丢弃下载文件")
+                payload = downloaded
+                if spec.archive_type == "tgz":
+                    payload = safe_extract_archive(downloaded, pathlib.Path(tmp) / "extracted") / spec.filename
+                    if not payload.is_file():
+                        raise ValueError(f"压缩包内未找到 {spec.filename}")
+                if os.name == "posix":
+                    os.chmod(payload, 0o755)
+                os.replace(payload, dest_path)
         except Exception as e:
-            tmp_path.unlink(missing_ok=True)
             self._emit_log("watchdog", f"cloudflared install failed: {e}")
             return False, f"下载失败: {e}"
+        note = "SHA256 已校验" if sha else "未能获取官方 SHA256，未校验"
+        self._emit_log("watchdog", f"cloudflared installed at {dest_path} ({note})")
+        return True, f"安装成功: {dest_path}（{note}）"
+
+    def _reconcile(self) -> None:
+        """Managed backend: bring server/tunnel processes back to the wanted state, with restart backoff."""
+        if not (self._wanted_running and self.cfg.onboarding_completed and self.backend() == "managed"):
+            return
+        self._reconcile_one("server", "_server_proc", self._start_managed_server)
+        if self.cfg.tunnel_mode != "off":
+            self._reconcile_one("tunnel", "_tunnel_proc", self._start_managed_tunnel)
+
+    def _reconcile_one(self, name: str, attr: str, start: Callable[[], tuple[bool, str]]) -> None:
+        restarter = self._restart[name]
+        with self._lock:
+            proc: Optional[subprocess.Popen] = getattr(self, attr)
+            exited = proc is not None and proc.poll() is not None
+            if exited:
+                setattr(self, attr, None)
+        if exited and proc is not None:
+            try:
+                if proc.stdout is not None:
+                    proc.stdout.close()
+            except Exception:
+                pass
+            if self._served_elsewhere(name):
+                self._emit_log("watchdog", f"{name} exited (code {proc.returncode}); port {self.cfg.port} is served by another process")
+                return
+            with self._lock:
+                restarter.record_exit(time.monotonic())
+            self._component_down(name, f"进程退出（退出码 {proc.returncode}）")
+        with self._lock:
+            if getattr(self, attr) is not None or time.monotonic() < restarter.next_at:
+                return
+        if self._served_elsewhere(name):
+            return
+        ok, msg = start()
+        if not ok:
+            with self._lock:
+                restarter.record_exit(time.monotonic())
+            self._component_down(name, msg)
+        self._notify_change()
+
+    def _served_elsewhere(self, name: str) -> bool:
+        """True when our server is gone but another process already answers /healthz on the configured port."""
+        if name != "server":
+            return False
+        code, data, _ = _http_get_json(f"http://127.0.0.1:{self.cfg.port}/healthz", timeout=0.6)
+        return code == 200 and bool(data.get("ok"))
+
+    def _component_down(self, name: str, detail: str) -> None:
+        """Log every failure; notify only on the first one and on entering crash-loop backoff."""
+        with self._lock:
+            view = self._restart[name].view(time.monotonic())
+        n = view["failures"]
+        self._emit_log("watchdog", f"{name} down: {detail}; failures={n}, retry in {view['retry_in']}s")
+        if n == 1:
+            self._incident = True
+            if name == "server":
+                self._alert("warn", "AgentDock Server 已退出", f"{detail}，正在自动重启本地 MCP 服务...")
+            else:
+                self._alert("warn", "Cloudflare 隧道断开", f"{detail}，正在自动重连隧道...")
+        elif n == _CRASHLOOP_AFTER:
+            self._incident = True
+            label = "AgentDock Server" if name == "server" else "Cloudflare 隧道"
+            with self._lock:
+                last = self._logs.get(name)
+                tail = last[-1] if last else ""
+            self._alert(
+                "error", f"{label} 反复失败",
+                f"已连续 {n} 次失败，改为退避重试（最长 5 分钟）。" + (f"最近输出：{tail[:160]}" if tail else ""),
+            )
+
+    def _evaluate_health(self) -> None:
+        """Periodic full probe; alert on sustained red (two probes in a row) unless a component alert already fired."""
+        is_sysd = self.backend() == "systemd"
+        snap = self.probe_status(
+            include_public=True,
+            include_clash=False,
+            public_max_age=120.0 if is_sysd else 60.0,
+            include_activity=False,
+        )
+        overall = snap["overall"]
+        if overall == "red":
+            self._red_streak += 1
+            if self._red_streak == 2 and not self._incident:
+                self._incident = True
+                self._alert("error", "AgentDock 连接异常", snap["headline"])
+            return
+        self._red_streak = 0
+        if overall == "green" and self._incident:
+            self._incident = False
+            self._alert("info", "AgentDock 已恢复", snap["headline"])
 
     def _watchdog_loop(self) -> None:
-        while not self._stop_event.wait(30.0 if self.backend() == "systemd" else 15.0):
+        interval = 30.0 if self.backend() == "systemd" else 15.0
+        next_eval = time.monotonic() + interval
+        while not self._stop_event.is_set():
             try:
-                if not self.cfg.onboarding_completed:
-                    continue
-                is_sysd = (self.backend() == "systemd")
-                snap = self.probe_status(
-                    include_public=True,
-                    include_clash=False,
-                    public_max_age=120.0 if is_sysd else 60.0,
-                )
-                overall = snap["overall"]
-
-                # Self-healing in managed mode when service should be kept up
-                if self.backend() == "managed" and self._wanted_running:
-                    if not snap["server"]["running"]:
-                        self._alert("warn", "AgentDock Server 已退出", "正在自动重启本地 MCP 服务...")
-                        self._start_managed_server()
-                    if self.cfg.tunnel_mode != "off" and not snap["tunnel"]["running"]:
-                        self._alert("warn", "Cloudflare 隧道断开", "正在自动重连隧道...")
-                        self._start_managed_tunnel()
-
-                if overall == "red":
-                    self._fail_streak += 1
-                    if self._fail_streak == 1 or self._last_overall != "red":
-                        self._alert("error", "AgentDock 连接异常", snap["headline"])
-                else:
-                    if self._last_overall == "red" and overall == "green":
-                        self._alert("info", "AgentDock 已恢复", snap["headline"])
-                    self._fail_streak = 0
-                self._last_overall = overall
+                self._reconcile()
+                if time.monotonic() >= next_eval:
+                    interval = 30.0 if self.backend() == "systemd" else 15.0
+                    next_eval = time.monotonic() + interval
+                    if self.cfg.onboarding_completed:
+                        self._evaluate_health()
             except Exception as e:
                 self._emit_log("watchdog", f"loop error: {e}")
+            now = time.monotonic()
+            with self._lock:
+                pending = [r.next_at for r in self._restart.values() if r.next_at > now]
+            self._wake.wait(max(0.2, min([next_eval, *pending]) - now))
+            self._wake.clear()
 
     def close(self) -> None:
         self._stop_event.set()
+        self._wake.set()
+        self._notify_change()
         if self.backend() == "managed" and self._wanted_running:
             self.stop_all()
