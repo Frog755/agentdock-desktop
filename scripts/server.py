@@ -2725,21 +2725,25 @@ def _count_lines_fast(path: pathlib.Path) -> int:
         return 0
 
 
-def _read_head_tail(path: pathlib.Path, head: int = 3000, tail: int = 5000) -> str:
-    """从落盘文件里取头尾各一段（前 60% + 后 40%，报错多在结尾），避免整份读进内存。"""
+def _read_head_tail(path: pathlib.Path, total_lines: int, head: int = 3000, tail: int = 4600) -> tuple[str, int]:
+    """从落盘文件里取头尾各一段（报错多在开头，结论多在结尾），避免整份读进内存。返回 (文本, 省略的行数)。
+
+    tail 比 head+tail=8000 的总预算少留约 400 字符，给末尾的 [exit …] 行：整段结果不会再被
+    _clip_output 二次截断。旧版会二次截断，于是模型同时看到「省略 25 行」和「截断 1780/2000 行」
+    两个互相矛盾的数字，真正省略的约 220 行反而没人说。"""
     size = path.stat().st_size
     with open(path, "rb") as f:
         raw_head = f.read(head)
-        if size > head + tail:
-            f.seek(size - tail)
-            raw_tail = f.read(tail)
-            cut = size - head - tail
-            return (
-                raw_head.decode("utf-8", "replace")
-                + f"\n…[省略 {cut} 字节，共 {size} 字节；完整内容在下面的落盘路径]…\n"
-                + raw_tail.decode("utf-8", "replace")
-            )
-        return raw_head.decode("utf-8", "replace")
+        if size <= head + tail:
+            return raw_head.decode("utf-8", "replace"), 0
+        f.seek(size - tail)
+        raw_tail = f.read(tail)
+    # 头段末尾、尾段开头各有一行只露出一部分，都算「已显示」
+    shown = raw_head.count(b"\n") + 1 + raw_tail.count(b"\n") + (0 if raw_tail.endswith(b"\n") else 1)
+    omitted = max(0, total_lines - shown)
+    marker = (f"\n…[省略 {omitted} 行 / {size - head - tail} 字节（共 {total_lines} 行 / {size} 字节）；"
+              f"完整内容见末尾的落盘路径]…\n")
+    return raw_head.decode("utf-8", "replace") + marker + raw_tail.decode("utf-8", "replace"), omitted
 
 
 def _preset_script(name: str) -> pathlib.Path:
@@ -2902,7 +2906,9 @@ def _bash(
             stop.set()
 
     _cap_one_log(out_path)
-    text = _clean_output(_read_head_tail(out_path))
+    total_lines = _count_lines_fast(out_path)
+    raw_text, omitted = _read_head_tail(out_path, total_lines)
+    text = _clean_output(raw_text)
     summary = _trash_summary(trash_log, session, command)
     if summary:
         text = summary + "--- 命令输出 ---\n" + text
@@ -2913,9 +2919,7 @@ def _bash(
         )
     rc = proc.returncode if proc else -1
     secs = time.perf_counter() - started
-    total_lines = _count_lines_fast(out_path)
-    shown_lines = text.count("\n") + 1
-    cut = f" · 截断 {shown_lines}/{total_lines} 行" if total_lines > shown_lines else ""
+    cut = f" · 截断 {total_lines - omitted}/{total_lines} 行" if omitted else ""
     return _clip_output(text + f"\n[exit {rc} · {secs:.1f}s{cut} · 完整输出 {out_path}]")
 
 
