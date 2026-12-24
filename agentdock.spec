@@ -70,7 +70,9 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=[],
+    # The frozen app ships PySide6 only; tray.py's PyQt5 path is a source-run fallback. Excluding the other
+    # bindings lets builds succeed on machines that also have system PyQt5 (PyInstaller aborts on two bindings).
+    excludes=["PyQt5", "PyQt6", "PySide2"],
     noarchive=False,
 )
 pyz = PYZ(a.pure)
