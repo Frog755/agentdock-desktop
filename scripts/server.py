@@ -1422,7 +1422,8 @@ def _path_suggestion(message: str) -> str:
             names = [e.name for e in os.scandir(parent)][:2000]
         except OSError:
             continue
-        hits = difflib.get_close_matches(p.name, names, n=3, cutoff=0.6)
+        # 目标本身就存在（例如 cwd 指向了一个文件）时，不要把它自己当成「最相近的路径」
+        hits = [h for h in difflib.get_close_matches(p.name, names, n=4, cutoff=0.6) if parent / h != p][:3]
         if hits:
             return "\n最相近的路径: " + ", ".join(str(parent / h) for h in hits)
     return ""
@@ -2656,6 +2657,14 @@ def _parse_commands(commands: str, command: str) -> list[str]:
     return [command]
 
 
+def _safe_count(commands: str, command: str) -> int:
+    """调用日志里的命令条数；参数非法时记 0（报错本身由 _run 记录）。"""
+    try:
+        return len(_parse_commands(commands, command))
+    except ValueError:
+        return 0
+
+
 def _dryrun_for(session: str, dry_run: bool = False) -> bool:
     """本次调用是否只演练不执行。"""
     return bool(dry_run or GUARD_DRYRUN or str(session or "").startswith(DRYRUN_SESSION_PREFIXES))
@@ -2674,6 +2683,8 @@ def _check_cwd(cwd: str) -> pathlib.Path:
     """cwd 解析规则与文件工具一致（相对路径挂到工作区下），必须是已存在的目录。"""
     p = _check_path(cwd or ".")
     if not p.is_dir():
+        if p.exists():
+            raise FileNotFoundError(f"cwd 是文件不是目录: {p}；它所在的目录是 {p.parent}")
         raise FileNotFoundError(f"cwd 不是已存在的目录: {p}")
     return p
 
@@ -2728,14 +2739,15 @@ def _count_lines_fast(path: pathlib.Path) -> int:
 def _read_head_tail(path: pathlib.Path, total_lines: int, head: int = 3000, tail: int = 4600) -> tuple[str, int]:
     """从落盘文件里取头尾各一段（报错多在开头，结论多在结尾），避免整份读进内存。返回 (文本, 省略的行数)。
 
-    tail 比 head+tail=8000 的总预算少留约 400 字符，给末尾的 [exit …] 行：整段结果不会再被
+    调用方（_bash）按 MAX_CHARS 给出 head/tail，并为末尾的 [exit …] 行留出余量，整段结果不会再被
     _clip_output 二次截断。旧版会二次截断，于是模型同时看到「省略 25 行」和「截断 1780/2000 行」
     两个互相矛盾的数字，真正省略的约 220 行反而没人说。"""
     size = path.stat().st_size
     with open(path, "rb") as f:
-        raw_head = f.read(head)
         if size <= head + tail:
-            return raw_head.decode("utf-8", "replace"), 0
+            # 整份都在预算内：全部返回。旧版这里只回了前 head 字节，3–8KB 的输出会被悄悄截掉尾部且没有任何提示
+            return f.read().decode("utf-8", "replace"), 0
+        raw_head = f.read(head)
         f.seek(size - tail)
         raw_tail = f.read(tail)
     # 头段末尾、尾段开头各有一行只露出一部分，都算「已显示」
@@ -2907,8 +2919,18 @@ def _bash(
 
     _cap_one_log(out_path)
     total_lines = _count_lines_fast(out_path)
-    raw_text, omitted = _read_head_tail(out_path, total_lines)
-    text = _clean_output(raw_text)
+    # 输出预算跟着 MAX_CHARS（默认 16000，按转义长度计）走：头 40% + 尾 60%，再留约 1400 给截断标记、
+    # 回收站摘要和 exit 行。纯 ASCII 输出约 14600 字符；中文多的输出按转义长度自动缩小，
+    # 保证结果不会再被 _run 的兜底截断二次切开。
+    budget = max(2000, MAX_CHARS_DEFAULT - 1400)
+    head_b, tail_b = int(budget * 0.4), budget - int(budget * 0.4)
+    for _ in range(4):
+        raw_text, omitted = _read_head_tail(out_path, total_lines, head_b, tail_b)
+        text = _clean_output(raw_text)
+        if _escaped_len(text) <= budget or head_b < 500:
+            break
+        scale = budget / max(1, _escaped_len(text))
+        head_b, tail_b = int(head_b * scale * 0.95), int(tail_b * scale * 0.95)
     summary = _trash_summary(trash_log, session, command)
     if summary:
         text = summary + "--- 命令输出 ---\n" + text
@@ -2920,7 +2942,8 @@ def _bash(
     rc = proc.returncode if proc else -1
     secs = time.perf_counter() - started
     cut = f" · 截断 {total_lines - omitted}/{total_lines} 行" if omitted else ""
-    return _clip_output(text + f"\n[exit {rc} · {secs:.1f}s{cut} · 完整输出 {out_path}]")
+    return _clip_output(text + f"\n[exit {rc} · {secs:.1f}s{cut} · 完整输出 {out_path}]",
+                        int(MAX_CHARS_DEFAULT * 0.4), MAX_CHARS_DEFAULT - int(MAX_CHARS_DEFAULT * 0.4))
 
 
 # instructions 随 MCP initialize 握手一起下发：客户端一连上就拿到本机作业规范，
@@ -3356,9 +3379,11 @@ def run_command(
     detach_after（默认 30 秒）跑满自动转后台返回 PID+日志，用 process 跟进，不要重跑。
     env="idf" 等服务端预设会内联 source 激活脚本。dry_run=true 只过护栏不执行。常驻进程用 run_background。"""
 
-    items = _parse_commands(commands, command)
+    # 参数解析放进 _run 内：空命令 / 非法 commands 也返回统一的 ERROR [...] 文本并写入调用日志
+    items: list[str] = []
 
     def body() -> str:
+        items.extend(_parse_commands(commands, command))
         if len(items) == 1:
             return _run_one_command(items[0], timeout, cwd, stdin, detach_after, env, session, dry_run)
         if stdin:
@@ -3418,7 +3443,7 @@ def run_command(
         "run_command",
         session,
         {"command": command if not commands else "", "commands": _clip(commands, 400) if commands else "",
-         "count": len(items), "parallel": parallel,
+         "count": _safe_count(commands, command), "parallel": parallel,
          "timeout": timeout, "cwd": cwd, "stdin_bytes": len(stdin or ""),
          "detach_after": detach_after, "env": env, "session": session,
          **({"dry_run": True} if dry_run else {})},
@@ -3460,6 +3485,21 @@ def _bg_alive(pid: int, entry: dict) -> bool:
         return proc.poll() is None
     ticks = entry.get("start_ticks")
     return ticks is not None and _proc_start_ticks(pid) == ticks
+
+
+def _pid_running(pid: int) -> bool:
+    """进程是否存在（僵尸不算）。Windows 上无法安全探测（os.kill(pid, 0) 会结束进程），按「存在」处理。"""
+    if _IS_WINDOWS or pid <= 0:
+        return pid > 0
+    if pathlib.Path(f"/proc/{pid}").exists():
+        return _proc_start_ticks(pid) is not None
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True
+    return True
 
 
 def _wait_bg_exit(pid: int, entry: dict, deadline: float) -> None:
@@ -3672,7 +3712,10 @@ def process(
             with _BG_LOCK:
                 entry = _BG_REGISTRY.get(target)
             if entry is None:
-                raise ValueError(f"PID {target} 不是本服务登记的任务；先用 process(action=\"list\") 查 PID")
+                # 与 kill 一致：未登记的 PID 一律报 NOT_FOUND，AI 能直接判断「这个任务不存在 / 不归我管」
+                raise FileNotFoundError(
+                    f"PID {target} 不是本服务登记的后台任务{'' if _pid_running(target) else '（该进程也不存在）'}；"
+                    f"先用 process(action=\"list\") 查 PID")
             deadline = time.monotonic() + max(0, min(600, int(timeout or 0)))
             if act == "wait":
                 _wait_bg_exit(target, entry, deadline)
@@ -3697,6 +3740,8 @@ def process(
                 entry = _BG_REGISTRY.get(target)
             # 只允许结束本服务登记过的后台任务，防止误杀服务自身或系统进程
             if entry is None:
+                if not _pid_running(target):
+                    raise FileNotFoundError(f"PID {target} 不存在，也不是本服务登记的后台任务；先用 process(action=\"list\") 查 PID")
                 raise PermissionError(f"PID {target} 不是 run_background 启动的任务，拒绝结束")
             proc = entry.get("proc")
             rc = proc.returncode if proc is not None else None
@@ -4106,20 +4151,30 @@ def _snapshot_batches(limit: int = 20, query: str = "") -> list[dict]:
                 g["items"].append({"target": rec.get("target", ""), "backup": rec.get("backup", "")})
     except OSError:
         return []
-    q = (query or "").strip().lower()
+    q = (query or "").strip().lower().replace("\\", "/")
     out: list[dict] = []
     for bid in reversed(order):
         g = groups[bid]
-        if q:
-            hay = " ".join(
-                [g["batch_id"], g["session"], g["tool"]] + [it["target"] for it in g["items"]]
-            ).lower()
-            if q not in hay:
-                continue
+        if q and not _snapshot_match(g, q):
+            continue
         out.append(g)
         if len(out) >= limit:
             break
     return out
+
+
+def _snapshot_match(g: dict, q: str) -> bool:
+    """快照批次过滤：批次号前缀、工具名或 session 精确匹配；目标路径按「整段路径」匹配
+    （同名文件、路径后缀或目录前缀）。旧版是子串匹配，查 g.txt 会把 existing.txt 也列出来。"""
+    if g["batch_id"].lower().startswith(q) or q in (g["tool"].lower(), str(g["session"]).lower()):
+        return True
+    tail = q.strip("/")
+    for it in g["items"]:
+        t = str(it["target"]).lower().replace("\\", "/")
+        if t == q or (tail and (t.endswith("/" + tail) or ("/" + tail + "/") in t
+                                or t.startswith(q.rstrip("/") + "/"))):
+            return True
+    return False
 
 
 _FILE_LOCKS: dict[str, threading.Lock] = {}
@@ -5179,6 +5234,16 @@ def search_files(
 
 # ── 内容搜索（ripgrep，缺失时回退纯 Python）──────────────────────────
 GREP_TIMEOUT = 60
+_GREP_CTX = threading.local()
+
+
+def _grep_time_left() -> float:
+    """本次 grep_files 调用剩余的秒数：多模式 × 多目录共享一个总预算（GREP_TIMEOUT），
+    不再是每个组合各给 60 秒、最坏情况下按组合数累加。"""
+    deadline = getattr(_GREP_CTX, "deadline", None)
+    if deadline is None:
+        return float(GREP_TIMEOUT)
+    return max(0.5, deadline - time.monotonic())
 GREP_CHAR_BUDGET = int(os.environ.get("AGENTDOCK_GREP_CHARS", "8000"))   # 转义后长度
 _GREP_SKIP_DIRS = {".git", "node_modules", ".venv", "__pycache__", ".cache"}
 
@@ -5213,7 +5278,7 @@ def _grep_rg(rg: str, pattern: str, base: pathlib.Path, globs: list[str], max_re
             timed_out.set()
             _kill_proc_tree(proc.pid, force=True)
 
-        timer = threading.Timer(GREP_TIMEOUT, _kill)
+        timer = threading.Timer(_grep_time_left(), _kill)
         timer.start()
         try:
             for raw in proc.stdout:
@@ -5270,7 +5335,7 @@ def _grep_py(pattern: str, base: pathlib.Path, globs: list[str], max_results: in
         if p.is_file() and not (_GREP_SKIP_DIRS & set(p.relative_to(base).parts))
     )
     rows, shown, total = [], 0, 0
-    deadline = time.monotonic() + GREP_TIMEOUT
+    deadline = time.monotonic() + _grep_time_left()
     for f in files:
         if time.monotonic() > deadline:
             return rows, shown, total, f"（搜索超过 {GREP_TIMEOUT}s 已中止）"
@@ -5318,7 +5383,7 @@ def _grep_rg_files(rg: str, pattern: str, base: pathlib.Path, globs: list[str], 
             timed_out.set()
             _kill_proc_tree(proc.pid, force=True)
 
-        timer = threading.Timer(GREP_TIMEOUT, _kill)
+        timer = threading.Timer(_grep_time_left(), _kill)
         timer.start()
         try:
             for raw in proc.stdout:
@@ -5363,7 +5428,7 @@ def _grep_py_files(pattern: str, base: pathlib.Path, globs: list[str], max_resul
         if p.is_file() and not (_GREP_SKIP_DIRS & set(p.relative_to(base).parts))
     )
     items: list[tuple[str, int]] = []
-    deadline = time.monotonic() + GREP_TIMEOUT
+    deadline = time.monotonic() + _grep_time_left()
     note = "（rg 不可用，已回退 Python 实现）"
     for f in files:
         if time.monotonic() > deadline:
@@ -5457,13 +5522,25 @@ def grep_files(
         roots = [x.strip() for x in (paths or root or ".").split("|") if x.strip()]
         if not pats:
             raise ValueError("请提供 pattern，或用 patterns 一次搜多个模式")
+        deadline = time.monotonic() + GREP_TIMEOUT
+
+        def run(pair: tuple[str, str]) -> str:
+            _GREP_CTX.deadline = deadline
+            try:
+                return one(*pair)
+            finally:
+                _GREP_CTX.deadline = None
+
         if len(pats) == 1 and len(roots) == 1:
-            return one(pats[0], roots[0])
-        parts = []
-        for pat in pats:
-            for rt in roots:
-                parts.append(f"===== {pat} @ {rt}\n{one(pat, rt)}")
-        return "\n\n".join(parts)
+            return run((pats[0], roots[0]))
+        pairs = [(pat, rt) for pat in pats for rt in roots]
+        # 各「模式 × 目录」组合并行搜索，共享一个总时间预算；结果仍按原顺序拼接，
+        # 某个组合出错时与旧版一样按顺序抛出第一个错误
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=min(4, len(pairs))) as ex:
+            futures = [ex.submit(run, pair) for pair in pairs]
+            texts = [f.result() for f in futures]
+        return "\n\n".join(f"===== {pat} @ {rt}\n{text}" for (pat, rt), text in zip(pairs, texts))
 
     return _run(
         "grep_files",
@@ -5542,7 +5619,7 @@ def apply_patch(patch: str, root: str = ".", dry_run: bool = False, session: str
         files = list(dict.fromkeys(files))
 
         bid = "" if dry_run else _new_batch_id()
-        snapshots = [] if dry_run else [s for s in (_snapshot((base / f).resolve(), batch_id=bid, session=session, tool="apply_patch") for f in files) if s]
+        snapshots: list[str] = []
 
         toplevel = ""
         if shutil.which("git"):
@@ -5572,6 +5649,10 @@ def apply_patch(patch: str, root: str = ".", dry_run: bool = False, session: str
                 apply = common
             steps = (("校验", check),) if dry_run else (("校验", check), ("应用", apply))
             for step, cmd in steps:
+                if step == "应用":
+                    # 校验通过后才拍写前快照：校验失败的补丁不会在回滚列表里留下空批次
+                    snapshots = [s for s in (_snapshot((base / f).resolve(), batch_id=bid, session=session,
+                                                       tool="apply_patch") for f in files) if s]
                 r = subprocess.run(cmd, cwd=str(base), capture_output=True, text=True,
                                    timeout=60, stdin=subprocess.DEVNULL)
                 if r.returncode != 0:
@@ -6062,6 +6143,11 @@ def view_image(path: str, session: str = "default") -> ToolResult:
 
 
 # ── Cua Driver（本机桌面 Computer Use）桥接 ──────────────────────────────
+# computer_use 发现 cua-driver 守护进程没在运行时，是否自动拉起（systemctl --user start / 后台 serve）。
+# 默认关闭：一次失败的工具调用不应顺手改动系统服务；需要时设 AGENTDOCK_CUA_AUTOSTART=1。
+CUA_AUTOSTART = os.environ.get("AGENTDOCK_CUA_AUTOSTART", "0").strip().lower() in ("1", "true", "yes", "on")
+
+
 def _find_cua_driver() -> str:
     """按环境变量 / PATH / 跨平台标准安装路径定位 cua-driver 可执行文件。"""
     explicit = os.environ.get("AGENTDOCK_CUA_BIN", "").strip()
@@ -6247,10 +6333,13 @@ def computer_use(
             return _exec([str(bin_path), "call", *sock_args, act, json.dumps(p, ensure_ascii=False)])
 
         r = _call_once(payload)
-        # 若守护进程未启动，尝试拉起服务（Linux systemd 优先，否则直接后台启动 cua-driver serve）
+        # 守护进程未运行时：默认只报错并给出启动方法，不再自作主张去 `systemctl --user start` 或后台拉起
+        # cua-driver。需要旧行为（自动拉起）时设置 AGENTDOCK_CUA_AUTOSTART=1。
+        daemon_down = False
         if r.returncode != 0:
             err_txt = (r.stderr or r.stdout or "").lower()
-            if any(k in err_txt for k in ("connection refused", "no such file", "not running", "daemon", "pipe")):
+            daemon_down = any(k in err_txt for k in ("connection refused", "no such file", "not running", "daemon", "pipe"))
+            if daemon_down and CUA_AUTOSTART:
                 started = False
                 if not sock_val and not _IS_WINDOWS and shutil.which("systemctl"):
                     sr = subprocess.run(
@@ -6281,6 +6370,14 @@ def computer_use(
 
         stdout = (r.stdout or "").strip()
         stderr = (r.stderr or "").strip()
+        if r.returncode != 0 and daemon_down and not CUA_AUTOSTART and not stdout:
+            how = ("systemctl --user start cua-driver.service（已安装该用户服务时）或 "
+                   if not sock_val and not _IS_WINDOWS else "")
+            raise RuntimeError(
+                f"cua-driver 守护进程未运行（{_clip(stderr, 200) or '连接失败'}）。"
+                f"请先启动：{how}{bin_path} serve{(' --socket ' + sock_val) if sock_val else ''}；"
+                "或设置 AGENTDOCK_CUA_AUTOSTART=1 让 AgentDock 自动拉起"
+            )
         if r.returncode != 0 and not stdout:
             raise RuntimeError(stderr or f"cua-driver call {act} 退出码 {r.returncode}")
 

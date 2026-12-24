@@ -107,6 +107,40 @@
       ]
     },
     {
+      "case": "multi_patterns_paths",
+      "args": {
+        "patterns": "needle|common",
+        "paths": "grep/one.txt|grep/two.md"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "===== needle @ grep/one.txt",
+            "one.txt:2:find the needle here",
+            "one.txt:4:another needle line",
+            "",
+            "共 2 处命中（本次返回 2 行）",
+            "",
+            "===== needle @ grep/two.md",
+            "(无匹配)",
+            "",
+            "===== common @ grep/one.txt",
+            "one.txt:5:common word",
+            "",
+            "共 1 处命中（本次返回 1 行）",
+            "",
+            "===== common @ grep/two.md",
+            "two.md:2:common word",
+            "two.md:3:common again",
+            "",
+            "共 2 处命中（本次返回 2 行）"
+          ]
+        }
+      ]
+    },
+    {
       "case": "no_match",
       "args": {
         "pattern": "zzz_nomatch",

@@ -105,6 +105,7 @@ case "$cmd" in
     tool="$1"; payload="$2"
     case "$tool" in
       fail_me) echo "boom: $tool exploded" >&2; exit 3 ;;
+      daemon_down) echo "connect: connection refused" >&2; exit 1 ;;
       check_permissions) echo '{"accessibility": true, "screen_recording": false}' ;;
       get_window_state) printf '{"tool": "%s", "screenshot_png_b64": "%s"}\n' "$tool" "@PNG@" ;;
       *) printf '{"tool": "%s", "payload": %s}\n' "$tool" "$payload" ;;
@@ -429,6 +430,7 @@ async def run_scenario(url: str, tmp: pathlib.Path, norm: Normalizer, port: int,
         await S("grep_files", "glob_filter", pattern="common", root="grep", glob="*.md")
         await S("grep_files", "files_only", pattern="common", root="grep", files_only=True)
         await S("grep_files", "multi_patterns", patterns="needle|zzz_nomatch", root="grep")
+        await S("grep_files", "multi_patterns_paths", patterns="needle|common", paths="grep/one.txt|grep/two.md")
         await S("grep_files", "no_match", pattern="zzz_nomatch", root="grep")
         await S("grep_files", "missing_root", pattern="needle", root="grep/nope")
         await S("grep_files", "empty_pattern", pattern="")
@@ -479,6 +481,7 @@ async def run_scenario(url: str, tmp: pathlib.Path, norm: Normalizer, port: int,
         await S("run_command", "nonzero_exit", command="echo out; echo err >&2; exit 3")
         await S("run_command", "stdin_python", command="python3 -", stdin="print(6 * 7)")
         await S("run_command", "long_output_clipped", command="seq 1 2000")
+        await S("run_command", "long_output_truncated", command="seq 1 20000")
         await S("run_command", "batch_serial", commands='["echo one", "echo two"]')
         await S("run_command", "batch_guard_denies_all", commands='["echo ok", "shred -u fixtures/hello.txt"]', dry_run=True)
         await S("run_command", "dry_run", command="echo should-not-run", dry_run=True)
@@ -591,6 +594,7 @@ async def run_scenario(url: str, tmp: pathlib.Path, norm: Normalizer, port: int,
         await S("computer_use", "call_no_session_tool", action="get_screen_size")
         await S("computer_use", "call_with_screenshot", action="get_window_state", args='{"pid": 42}')
         await S("computer_use", "call_failure", action="fail_me")
+        await S("computer_use", "daemon_not_running", action="daemon_down")
         await S("computer_use", "bad_args_json", action="click", args="{bad")
         await S("computer_use", "args_not_object", action="click", args="[1, 2]")
 

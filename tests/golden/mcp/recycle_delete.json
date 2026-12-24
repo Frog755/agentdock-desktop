@@ -153,11 +153,7 @@
           "lines": [
             "  1. 批次 <STAMP> | <TS> | apply_patch | session=default | 1 文件",
             "       - <TMP>/ws/patchrepo/g.txt",
-            "  2. 批次 <STAMP> | <TS> | apply_patch | session=default | 1 文件",
-            "       - <TMP>/ws/patchrepo/g.txt",
-            "  3. 批次 <STAMP> | <TS> | write_file | session=default | 1 文件",
-            "       - <TMP>/ws/write/existing.txt",
-            "（共显示 3 个批次；一键回滚用 recycle_delete(action=\"rollback\", path=\"<batch_id 或 latest>\")）"
+            "（共显示 1 个批次；一键回滚用 recycle_delete(action=\"rollback\", path=\"<batch_id 或 latest>\")）"
           ]
         }
       ]

@@ -27,7 +27,7 @@
         {
           "type": "text",
           "lines": [
-            "ERROR [ValueError] PID <PID> 不是本服务登记的任务；先用 process(action=\"list\") 查 PID"
+            "ERROR [NOT_FOUND] PID <PID> 不是本服务登记的后台任务（该进程也不存在）；先用 process(action=\"list\") 查 PID"
           ]
         }
       ]
@@ -43,7 +43,7 @@
         {
           "type": "text",
           "lines": [
-            "ERROR [DENIED] PID <PID> 不是 run_background 启动的任务，拒绝结束"
+            "ERROR [NOT_FOUND] PID <PID> 不存在，也不是本服务登记的后台任务；先用 process(action=\"list\") 查 PID"
           ]
         }
       ]

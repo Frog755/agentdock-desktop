@@ -197,6 +197,21 @@
       ]
     },
     {
+      "case": "daemon_not_running",
+      "args": {
+        "action": "daemon_down"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "ERROR [RuntimeError] cua-driver 守护进程未运行（connect: connection refused）。请先启动：<TMP>/fakebin/cua-driver serve --socket <TMP>/run/cua.sock；或设置 AGENTDOCK_CUA_AUTOSTART=1 让 AgentDock 自动拉起"
+          ]
+        }
+      ]
+    },
+    {
       "case": "bad_args_json",
       "args": {
         "action": "click",
