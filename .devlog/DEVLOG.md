@@ -76,3 +76,14 @@
 - **影响/结果**: 本机运行官方 v4.0.0，状态全链路畅通；公网 MCP 调用正常，run_command 中位约 0.8 秒；检查更新显示已是最新。
 - **关联文件**:
   - `tests/test_stage9_refactor_guard.py`、`README.md`、`docs/images/*.png`
+
+## [2026-12-24 22:20] v4.0.1：MCP 工具修复与升级
+
+- **背景/动机**: 用户要求继续升级 MCP 工具本身。依据真实调用日志与 golden 基线测试的发现，选定 8 项改动。
+- **核心操作**:
+  1. 修复 5 项工具缺陷：apply_patch 改为校验通过后才拍快照；快照过滤改为按整段路径匹配；process 对未登记的 PID 统一报 NOT_FOUND；cwd 指向文件时给出所在目录；空命令走 _run 并写入日志。
+  2. run_command 输出预算改为跟随 max_chars（约 14600 字符），并修复 3–8KB 输出被静默截到 3000 字节的缺陷（本机真实命令日志中 13% 落在该区间）。
+  3. grep_files 的多个「模式 × 路径」组合并行执行，共享 60 秒总预算；computer_use 在守护进程未运行时只报错，不再自动拉起 systemd 服务（AGENTDOCK_CUA_AUTOSTART=1 可恢复）。
+- **影响/结果**: golden 6 例按预期更新、新增 3 例（共 161 例），grep 多组合用例与 v4.0.0 逐字一致；grep 2×3 组合 0.57–1.67s → 0.36–0.37s。CI 全绿，v4.0.1 已发布，本机已替换为官方构建并在线验证。
+- **关联文件**:
+  - `scripts/server.py`、`tests/test_stage7_mcp_golden.py`、`tests/golden/mcp/*.json`、`CHANGELOG.md`
