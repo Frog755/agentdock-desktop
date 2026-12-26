@@ -162,7 +162,7 @@ DL_TOKEN_TTL = max(30, int(os.environ.get("AGENTDOCK_DL_TTL", "600")))
 #   以及「自动备份成功后」的 git reset --hard，其余硬删除照拦。会产生真实删除，必须显式开启。
 _GUARD_RAW = os.environ.get("AGENTDOCK_GUARD_MODE", "strict").strip().lower()
 GUARD_MODE = _GUARD_RAW if _GUARD_RAW in ("strict", "compat") else "strict"
-SERVER_VERSION = "4.0.1"
+SERVER_VERSION = "4.0.2"
 # bwrap：命令在 bubblewrap 里跑，/ 只读挂载，仅 roots 可写（内核级兜底）。默认关闭。
 # 写错的值按「开启」处理（fail-closed）：宁可多挡，不可静默失效。
 _SANDBOX_RAW = os.environ.get("AGENTDOCK_SANDBOX", "").strip().lower()

@@ -1,5 +1,20 @@
 # AgentDock Desktop 更新日志
 
+## v4.0.2
+
+### 🔒 安全与可信性加固
+- **凭据脱敏与显式查看**：状态接口与快照仅返回 `[REDACTED]` 脱敏路径，托盘与界面复制入口统一改用显式 `/api/reveal-endpoints`（带 `Cache-Control: no-store`）；密钥轮换按长度降序脱敏运行中与已保存的凭据，避免前缀残留。
+- **控制面 Host / Origin / 端口严格校验**：`LocalhostSecurityMiddleware` 校验重复安全头、回环 Host、协议、有效端口与 ASGI 监听端口，以及 Origin / Referer / Sec-Fetch-Site / CSRF；`public_domain` 拒绝含用户信息、路径或非法端口的值。
+- **下载与图片临时直链解耦**：临时下载与图片链接改为独立限时随机票据（`/dl/<token>`、`/img/<token>`），不再暴露 MCP Secret；增加文件身份校验、MIME 魔数检查与安全响应头；`_public_base_url` 不再信任任意 `Host` / `X-Forwarded-Host`。
+- **更新包强制 SHA256 校验**：更新器强制要求 `SHA256SUMS.txt` 校验通过，拒绝非法暂存路径与符号链接目录。
+- **删除保护与快照一致性**：`recycle_delete` 删除与还原改为整批预检，按解析后父目录与末级名称操作以安全处理软链接；移除 `scripts/shim_bin/rm` 快捷移动路径，统一委托 `trash_core` 检查；冻结桌面入口支持直接分发内置 `trash_shim.py`；写前快照校验内容摘要、回滚按会话隔离且防并发覆盖冲突。
+- **服务生命周期同步与工具注解**：串行化 Supervisor 生命周期控制，区分已保存配置与运行配置并校验网关实例标识；`NO_CONFIRM` 不再覆盖 MCP 工具能力注解，确认策略交由客户端决定；工具日志、审计与遥测收紧为仅保留护栏分类与数值参数，不落盘自由文本和敏感路径。
+
+### 🧪 质量
+- 新增与更新 Web 安全头、凭据轮换脱敏、回收站整批预检与软链接往返、运行时 shim 敏感目录保护、会话回滚隔离与更新器 SHA256 强制校验等测试（`unittest` 112 项 + 服务端 5 套脚本全绿）。
+
+---
+
 ## v4.0.1
 
 ### 🛠 MCP 工具修复与升级

@@ -94,3 +94,10 @@
 - **核心操作**　完善轮换凭据脱敏和来源端口校验，统一删除与还原预检，修正快照会话匹配，补充 Web、运行时 shim 和 MCP 集成断言。
 - **影响/结果**　完整测试 112 项、护栏 132 项及内联脚本语法检查通过。改动仅留在新工作树，未提交，未发布。打包 GUI 尚未实测。
 - **关联文件**　`agentdock_desktop/`、`scripts/`、`tests/`、`agentdock-final-report.md`
+
+## [2026-12-26 10:50] 审查合并 improve/trust-830387b 并发布 v4.0.2
+
+- **背景/动机**　审查独立工作树 `improve/trust-830387b` 的全部安全与可信性加固变更，修复遗漏的 CI 测试并合并发布新版本。
+- **核心操作**　发现并修复 `scripts/v29_features_test.py` 中沿用旧 `_public_base_url` 行为的断言；提交并 fast-forward 合并到 `main`；升级版本至 `v4.0.2` 并同步 `CHANGELOG.md`、`SERVER_VERSION` 与 MCP golden，推送 `main` 与 `v4.0.2` tag。
+- **影响/结果**　`unittest` 112 项及服务端 5 套 CI 脚本全部通过，已触发 GitHub Release 构建流程。
+- **关联文件**　`agentdock_desktop/__init__.py`、`pyproject.toml`、`scripts/server.py`、`scripts/v29_features_test.py`、`tests/golden/mcp/get_system_info.json`、`CHANGELOG.md`
