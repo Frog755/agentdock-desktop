@@ -34,7 +34,7 @@ def _cfg(**kw) -> AgentDockConfig:
 
 class _Health(BaseHTTPRequestHandler):
     def do_GET(self):
-        body = b'{"ok": true, "pid": 4242}' if self.path == "/healthz" else b'{"ok": true, "clients": []}'
+        body = b'{"ok": true, "service": "agentdock-mcp", "pid": 4242}' if self.path == "/healthz" else b'{"ok": true, "clients": []}'
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
@@ -161,7 +161,7 @@ class ConditionTests(unittest.TestCase):
 
     def test_missing_cloudflared_names_the_cause(self):
         sup = AgentDockSupervisor(_cfg(tunnel_mode="quick"), enable_watchdog_loop=False)
-        with mock.patch.object(sup_mod, "_http_get_json", return_value=(200, {"ok": True, "pid": 1}, 1.0)), \
+        with mock.patch.object(sup_mod, "_http_get_json", return_value=(200, {"ok": True, "service": "agentdock-mcp", "pid": 1}, 1.0)), \
              mock.patch.object(sup_mod, "find_cloudflared", return_value=None):
             snap = sup.probe_status(include_public=True, include_clash=False, include_activity=False)
         self.assertEqual(snap["overall"], "red")
@@ -174,7 +174,7 @@ class ConditionTests(unittest.TestCase):
         proc = mock.Mock()
         proc.poll.return_value = None
         sup._tunnel_proc = proc
-        with mock.patch.object(sup_mod, "_http_get_json", return_value=(200, {"ok": True, "pid": 1}, 1.0)), \
+        with mock.patch.object(sup_mod, "_http_get_json", return_value=(200, {"ok": True, "service": "agentdock-mcp", "pid": 1}, 1.0)), \
              mock.patch.object(sup, "_probe_cloudflared_metrics", return_value=(0, [])):
             snap = sup.probe_status(include_public=True, include_clash=False, public_max_age=60.0, include_activity=False)
         self.assertEqual((snap["overall"], snap["headline"]), ("yellow", "隧道正在建立连接..."))

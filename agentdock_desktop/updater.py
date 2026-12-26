@@ -909,7 +909,7 @@ class UpdateManager:
             )
 
     def _stage_and_verify(self, info: dict[str, Any], mirror_prefix: str) -> tuple[pathlib.Path, str]:
-        """Download the release asset into a fresh staging dir and verify it against SHA256SUMS.txt if published.
+        """Download the release asset into a fresh staging dir and verify it against mandatory SHA256SUMS.txt.
 
         Returns (downloaded asset path, filesystem-safe tag).
         """
@@ -919,25 +919,32 @@ class UpdateManager:
         checksum_url = build_download_url(info["checksum_url"], mirror_prefix) if info.get("checksum_url") else ""
 
         safe_tag = re.sub(r"[^A-Za-z0-9._-]+", "_", tag)
+        if not checksum_url:
+            raise RuntimeError("发布缺少 SHA256SUMS.txt，已中止更新")
+        if safe_tag in ("", ".", "..") or not asset_name or asset_name.casefold() in (".", "..", "sha256sums.txt") or any(
+            c in asset_name for c in ("/", "\\", ":")
+        ):
+            raise RuntimeError("无效的更新包名称或版本")
         stage_root = get_data_dir() / "updates" / safe_tag
+        if stage_root.parent.is_symlink() or stage_root.is_symlink():
+            raise RuntimeError("更新暂存目录不能是符号链接")
         if stage_root.exists():
-            shutil.rmtree(stage_root, ignore_errors=True)
-        stage_root.mkdir(parents=True, exist_ok=True)
+            shutil.rmtree(stage_root)
+        stage_root.mkdir(mode=0o700, parents=True, exist_ok=False)
         asset_path = stage_root / asset_name
 
         self._set_status(state="downloading", progress=10, message=f"正在下载 {asset_name}...")
         self._download_file(asset_url, asset_path)
 
-        if checksum_url:
-            self._set_status(state="verifying", progress=96, message="正在校验 SHA256 完整性...")
-            sums_path = stage_root / "SHA256SUMS.txt"
-            self._download_file(checksum_url, sums_path, timeout=30.0)
-            sums = parse_sha256sums(sums_path.read_text(encoding="utf-8", errors="replace"))
-            expected = sums.get(asset_name)
-            if not expected:
-                raise RuntimeError(f"SHA256SUMS.txt 中未找到 {asset_name} 的校验值")
-            if not verify_file_sha256(asset_path, expected):
-                raise RuntimeError("SHA256 校验失败，已中止更新")
+        self._set_status(state="verifying", progress=96, message="正在校验 SHA256 完整性...")
+        sums_path = stage_root / "SHA256SUMS.txt"
+        self._download_file(checksum_url, sums_path, timeout=30.0)
+        sums = parse_sha256sums(sums_path.read_text(encoding="utf-8", errors="replace"))
+        expected = sums.get(asset_name)
+        if not expected:
+            raise RuntimeError(f"SHA256SUMS.txt 中未找到 {asset_name} 的校验值")
+        if not verify_file_sha256(asset_path, expected):
+            raise RuntimeError("SHA256 校验失败，已中止更新")
         return asset_path, safe_tag
 
     def _finish(

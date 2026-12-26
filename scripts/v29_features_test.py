@@ -196,9 +196,14 @@ def main() -> int:
         body_bytes = b"".join(ev.get("body", b"") for ev in sent[1:])
         assert body_bytes == png_bytes, f"body mismatch: {len(body_bytes)} vs {len(png_bytes)}"
 
-        # 验证 _public_base_url 在未设 PUBLIC_DOMAIN 时自动从请求 Host 推断 https 公网域名
+        # 验证 _public_base_url：拒绝任意未配置的 Host，允许 trycloudflare.com 与显式 PUBLIC_DOMAIN
         with mock.patch.object(S, "PUBLIC_DOMAIN", ""), \
              mock.patch("fastmcp.server.dependencies.get_http_headers", return_value={"host": "mcp.example.com", "x-forwarded-proto": "https"}):
+            assert S._public_base_url() == f"http://127.0.0.1:{S.PORT}"
+        with mock.patch.object(S, "PUBLIC_DOMAIN", ""), \
+             mock.patch("fastmcp.server.dependencies.get_http_headers", return_value={"host": "demo-tunnel.trycloudflare.com"}):
+            assert S._public_base_url() == "https://demo-tunnel.trycloudflare.com"
+        with mock.patch.object(S, "PUBLIC_DOMAIN", "mcp.example.com"):
             assert S._public_base_url() == "https://mcp.example.com"
 
         fake_clip = tmp / "fake-clip.png"

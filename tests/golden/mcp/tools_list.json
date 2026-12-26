@@ -145,7 +145,7 @@
         "",
         "edits 可一次提交多处/多文件修改（省往返），是 JSON 数组字符串：",
         "`[{\"path\":\"a.py\",\"old_string\":\"x\",\"new_string\":\"y\"},{\"path\":\"b.py\",\"old_string\":\"p\",\"new_string\":\"q\",\"replace_all\":true}]`",
-        "全部校验通过后才落盘，任一失败则一个文件都不改。"
+        "全部校验并完成备份后逐文件原子替换，中途写入失败会报告已写入的文件和批次。"
       ],
       "annotations": {
         "readOnlyHint": false,
@@ -790,8 +790,8 @@
     }
   ],
   "fastmcp_dependent": {
-    "fastmcp_version": "4.1.8",
-    "server_version": "4.1.8",
+    "fastmcp_version": "4.2.11",
+    "server_version": "4.2.11",
     "protocol_version": "2026-07-28",
     "input_schemas": {
       "apply_patch": {
@@ -1284,17 +1284,18 @@
     "healthz": {
       "status": 200,
       "keys": [
+        "instance",
         "ok",
         "pid",
+        "service",
         "uptime_sec"
       ]
     },
-    "secret_healthz": {
+    "public_healthz": {
       "status": 200,
       "keys": [
         "ok",
-        "pid",
-        "uptime_sec"
+        "service"
       ]
     },
     "healthz_via_proxy_header": {

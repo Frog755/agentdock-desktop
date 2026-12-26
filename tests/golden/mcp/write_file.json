@@ -63,7 +63,8 @@
         {
           "type": "text",
           "lines": [
-            "OK 已追加到 <TMP>/ws/write/log.txt（+5 字符，现共 11 字节）"
+            "OK 已追加到 <TMP>/ws/write/log.txt（+5 字符，现共 11 字节）",
+            "写前快照（批次 <STAMP>）: <TMP>/data/backups/<DATE>/<SNAP>-log.txt"
           ]
         }
       ]

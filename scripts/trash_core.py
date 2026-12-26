@@ -60,9 +60,14 @@ def sensitive_root_of(p: str, home: pathlib.Path | None = None) -> str | None:
 
 def sensitive_delete_problem(norm: str, home: pathlib.Path | None = None) -> str | None:
     """删除类操作（rm / rmdir / unlink / mv 源）落到 SENSITIVE 目录时拒绝。"""
-    s = sensitive_root_of(norm, home)
-    if s:
-        return f"敏感目录（SSH / GPG / AgentDock 凭证）不允许删除: {norm}"
+    target = pathlib.Path(norm)
+    base = home or pathlib.Path.home()
+    for name in SENSITIVE_DIRS:
+        entry = base / name
+        # Protect the directory entry as well as the resolved credential store.
+        for protected in (entry, entry.parent.resolve() / entry.name, entry.resolve()):
+            if target.is_relative_to(protected) or protected.is_relative_to(target):
+                return f"敏感目录（SSH / GPG / AgentDock 凭证）不允许删除: {norm}"
     return None
 
 
@@ -111,7 +116,7 @@ def under(p: str, prefixes) -> bool:
 
 
 def system_problem(norm: str) -> str | None:
-    if under(norm, SYS_PROTECTED) and not under(norm, SYS_OK_UNDER):
+    if is_protected_root(norm) or (under(norm, SYS_PROTECTED) and not under(norm, SYS_OK_UNDER)):
         return f"系统目录下的文件不做删除: {norm}"
     return None
 
@@ -226,7 +231,9 @@ def resolve_targets(head: str, spec: dict, cwd: pathlib.Path, roots, workspace: 
             why = rm_target_check(m, cwd, roots, workspace, True)
             if why:
                 raise PermissionError(why)
-            norm = os.path.normpath(m)
+            # Move the exact directory entry checked above, including through symlinked parents.
+            entry = pathlib.Path(m)
+            norm = str(entry.parent.resolve() / entry.name)
             why = system_problem(norm)
             if why:
                 raise PermissionError(why)

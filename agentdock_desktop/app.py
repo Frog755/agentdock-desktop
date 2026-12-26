@@ -194,6 +194,14 @@ def main(argv: list[str] | None = None) -> int:
         sys.stderr = open(os.devnull, "w", encoding="utf-8")
 
     raw_argv = list(sys.argv[1:] if argv is None else argv)
+    # The frozen executable doubles as the interpreter for the two bundled trash shims.
+    if getattr(sys, "frozen", False) and raw_argv and raw_argv[0].endswith("trash_shim.py"):
+        from .platform_compat import server_script_path
+        shim = server_script_path().with_name("trash_shim.py")
+        if pathlib.Path(raw_argv[0]).resolve() == shim.resolve():
+            sys.path.insert(0, str(shim.parent))
+            return runpy.run_path(str(shim))["main"](raw_argv)
+
     from .cli import CLI_SUBCOMMANDS, run_cli
 
     if raw_argv and raw_argv[0] in CLI_SUBCOMMANDS:
@@ -330,7 +338,7 @@ def main(argv: list[str] | None = None) -> int:
             include_public=True, include_clash=False, public_max_age=120.0, include_activity=False
         ),
         on_action=lambda act: getattr(supervisor, act.replace("-", "_"))(),
-        on_copy_endpoint=lambda which: supervisor.probe_status(include_public=False, include_clash=False)["endpoints"].get(f"{which}_mcp", ""),
+        on_copy_endpoint=lambda which: supervisor.reveal_endpoints().get(f"{which}_mcp", ""),
         on_quit=_shutdown,
     )
     tray_ref[0] = tray

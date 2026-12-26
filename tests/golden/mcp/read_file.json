@@ -291,8 +291,8 @@
           "type": "text",
           "lines": [
             "<TMP>/ws/fixtures/hello.txt (35 字节)",
-            "下载: http://127.0.0.1:<PORT>/<SECRET>/dl/<TOKEN>",
-            "（链接 10 分钟内有效，仅通过当前密钥路径下载）"
+            "下载: http://127.0.0.1:<PORT>/dl/<TOKEN>",
+            "（链接 10 分钟内有效，持有链接即可下载，请勿转发）"
           ]
         }
       ]

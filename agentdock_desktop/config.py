@@ -5,8 +5,9 @@ from __future__ import annotations
 import json
 import os
 import pathlib
+import re
 import secrets
-import shutil
+import tempfile
 import string
 import sys
 from dataclasses import asdict, dataclass, field, fields
@@ -83,13 +84,21 @@ def evaluate_secret(secret: str) -> dict[str, Any]:
     }
 
 
+def public_base_url(domain: str) -> str:
+    domain = domain.strip().removesuffix("/")
+    match = re.fullmatch(r"(?:https?://)?[a-zA-Z0-9.-]+(?::([0-9]{1,5}))?", domain)
+    if not match or (match[1] and not 1 <= int(match[1]) <= 65535):
+        return ""
+    return domain if "://" in domain else f"https://{domain}"
+
+
 def mask_secret(secret: str) -> str:
     """Return safely masked representation of a secret for UI/logs."""
     s = (secret or "").strip()
     if not s:
         return "(未设置)"
-    if len(s) <= 8:
-        return s[:2] + "•" * max(4, len(s) - 2)
+    if len(s) <= 12:
+        return "•" * 8
     return f"{s[:4]}{'•' * 8}{s[-4:]}"
 
 
@@ -138,8 +147,11 @@ class AgentDockConfig:
         d["has_secret"] = bool(self.secret)
         d["has_tunnel_token"] = bool(self.tunnel_token)
         d["mcp_local_url_masked"] = f"http://127.0.0.1:{self.port}/{mask_secret(self.secret)}/mcp"
-        if self.public_domain:
-            dom = self.public_domain if self.public_domain.startswith("http") else f"https://{self.public_domain}"
+        dom = public_base_url(self.public_domain)
+        if not dom and not include_secrets:
+            # Legacy settings may contain a URL with embedded credentials.
+            d["public_domain"] = ""
+        if dom and self.tunnel_mode in ("named_token", "named_config"):
             d["mcp_public_url_masked"] = f"{dom.rstrip('/')}/{mask_secret(self.secret)}/mcp"
         else:
             d["mcp_public_url_masked"] = ""
@@ -367,17 +379,23 @@ def load_config() -> AgentDockConfig:
     return AgentDockConfig(onboarding_completed=False)
 
 
-def save_config(cfg: AgentDockConfig) -> pathlib.Path:
-    """Persist AgentDockConfig atomically with restrictive owner-only file mode on POSIX."""
-    p = config_file_path()
+def write_private_file(p: pathlib.Path, payload: str) -> pathlib.Path:
+    """Unique owner-only temporary file on the destination filesystem."""
     p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_suffix(".json.tmp")
-    payload = json.dumps(asdict(cfg), ensure_ascii=False, indent=2) + "\n"
-    tmp.write_text(payload, encoding="utf-8")
-    if os.name == "posix":
-        os.chmod(tmp, 0o600)
-    shutil.move(str(tmp), str(p))
+    fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=f".{p.name}-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(tmp, p)
+    finally:
+        pathlib.Path(tmp).unlink(missing_ok=True)
     return p
+
+
+def save_config(cfg: AgentDockConfig) -> pathlib.Path:
+    return write_private_file(config_file_path(), json.dumps(asdict(cfg), ensure_ascii=False, indent=2) + "\n")
 
 
 def agentdock_env_vars(cfg: AgentDockConfig, *, include_sandbox: bool) -> dict[str, str]:
@@ -394,7 +412,8 @@ def agentdock_env_vars(cfg: AgentDockConfig, *, include_sandbox: bool) -> dict[s
     }
     if include_sandbox:
         env["AGENTDOCK_SANDBOX"] = cfg.sandbox or ""
-    env["AGENTDOCK_DOMAIN"] = cfg.public_domain or ""
+    env["AGENTDOCK_DOMAIN"] = (cfg.public_domain if cfg.tunnel_mode in ("named_token", "named_config")
+                                and public_base_url(cfg.public_domain) else "")
     return env
 
 

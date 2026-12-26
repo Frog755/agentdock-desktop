@@ -29,8 +29,12 @@ from agentdock_desktop.supervisor import (
 
 class _FakeHealthHandler(BaseHTTPRequestHandler):
     def do_GET(self):
-        if self.path == "/healthz":
-            body = b'{"ok": true, "pid": 99999, "uptime_sec": 12.3}'
+        if self.path == "/_agentdock/healthz":
+            self.send_response(302)
+            self.send_header("Location", "/healthz")
+            self.end_headers()
+        elif self.path == "/healthz":
+            body = b'{"ok": true, "service": "agentdock-mcp", "pid": 99999, "uptime_sec": 12.3}'
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
@@ -72,11 +76,16 @@ class Stage2SupervisorTests(unittest.TestCase):
             )
             sup = AgentDockSupervisor(cfg, enable_watchdog_loop=False)
             snap = sup.probe_status(include_public=False, include_clash=False)
+            from agentdock_desktop.supervisor import _probe_public_healthz
+            code, _, error = _probe_public_healthz(f"http://127.0.0.1:{port}")
+            self.assertEqual(code, 302)
+            self.assertTrue(error)
             self.assertEqual(snap["backend"], "managed")
             self.assertEqual(snap["overall"], "green")
             self.assertTrue(snap["server"]["local_ok"])
             self.assertEqual(snap["server"]["pid"], 99999)
-            self.assertIn(f"127.0.0.1:{port}/TestSecretKey12345/mcp", snap["endpoints"]["local_mcp"])
+            self.assertEqual(snap["endpoints"]["local_mcp_masked"], f"http://127.0.0.1:{port}/[REDACTED]/mcp")
+            self.assertNotIn(cfg.secret, str(snap))
             # Tool telemetry from /clients is surfaced and secret-redacted
             self.assertEqual(len(snap["active_calls"]), 1)
             self.assertEqual(snap["active_calls"][0]["tool"], "run_command")
@@ -85,6 +94,8 @@ class Stage2SupervisorTests(unittest.TestCase):
             self.assertGreaterEqual(len(snap["tool_history"]), 1)
             self.assertEqual(snap["tool_history"][0]["id"], "r1")
             self.assertEqual(snap["tool_history"][0]["tool"], "read_file")
+
+            self.assertNotIn("README.md", str(snap["tool_history"][0]))
 
             # Quick/off modes must not leak stale public_domain into probe endpoints
             sup.update_config(AgentDockConfig(
@@ -98,7 +109,7 @@ class Stage2SupervisorTests(unittest.TestCase):
             ))
             snap_off = sup.probe_status(include_public=False, include_clash=False)
             self.assertEqual(snap_off["tunnel"]["public_base"], "")
-            self.assertEqual(snap_off["endpoints"]["public_mcp"], "")
+            self.assertEqual(snap_off["endpoints"]["public_mcp_masked"], "")
 
             sup.update_config(AgentDockConfig(
                 onboarding_completed=True,
@@ -112,7 +123,8 @@ class Stage2SupervisorTests(unittest.TestCase):
             sup._live_quick_url = "https://abc-demo.trycloudflare.com"
             snap_quick = sup.probe_status(include_public=False, include_clash=False)
             self.assertEqual(snap_quick["tunnel"]["public_base"], "https://abc-demo.trycloudflare.com")
-            self.assertEqual(snap_quick["endpoints"]["public_mcp"], "https://abc-demo.trycloudflare.com/TestSecretKey12345/mcp")
+            self.assertEqual(snap_quick["endpoints"]["public_mcp_masked"], "https://abc-demo.trycloudflare.com/[REDACTED]/mcp")
+            self.assertEqual(sup.reveal_endpoints()["public_mcp"], "https://abc-demo.trycloudflare.com/TestSecretKey12345/mcp")
         finally:
             srv.shutdown()
             srv.server_close()
@@ -163,6 +175,17 @@ class Stage2SupervisorTests(unittest.TestCase):
                 self.assertFalse(any("Stage2ManagedSecret99" in line for line in all_logs), all_logs)
                 sup._emit_log("tunnel", "connecting with --token super-secret-tunnel-token-12345")
                 self.assertFalse(any("super-secret-tunnel-token-12345" in line for line in sup.get_logs("tunnel", 20)))
+                from dataclasses import replace
+                old_instance = sup._instance
+                rotated = replace(cfg, secret="ReplacementStage2Secret")
+                sup.update_config(rotated)
+                self.assertEqual(sup.reveal_endpoints()["secret"], cfg.secret)
+                self.assertTrue(sup.restart_all()["ok"])
+                self.assertNotEqual(old_instance, sup._instance)
+                self.assertEqual(sup.reveal_endpoints()["secret"], rotated.secret)
+                snap = sup.probe_status(False, False)
+                self.assertEqual(snap["configuration"]["running"], snap["configuration"]["saved"])
+                self.assertFalse(snap["configuration"]["pending"])
                 sup.stop_all()
                 time.sleep(0.4)
                 after = sup.probe_status(include_public=False, include_clash=False)
@@ -258,7 +281,7 @@ class Stage2SupervisorTests(unittest.TestCase):
         fake_proc = mock.Mock()
         fake_proc.poll.return_value = None
         sup._tunnel_proc = fake_proc
-        with mock.patch.object(sup_mod, "_http_get_json", return_value=(200, {"ok": True, "pid": 123}, 1.0)), \
+        with mock.patch.object(sup_mod, "_http_get_json", return_value=(200, {"ok": True, "service": "agentdock-mcp", "pid": 123}, 1.0)), \
              mock.patch.object(sup, "_probe_cloudflared_metrics", return_value=(4, [])), \
              mock.patch.object(sup, "_probe_activity", return_value=([], [], [])), \
              mock.patch.object(sup_mod, "_probe_public_healthz", return_value=(200, 50.0, "")) as mock_pub:

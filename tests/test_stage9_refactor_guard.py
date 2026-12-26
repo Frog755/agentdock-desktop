@@ -169,7 +169,7 @@ class ConfigGuardTests(_IsolatedDirsTest):
         data = str(self.tmp / "data")
         cfg = AgentDockConfig(secret="s3cret", port=9001, workspace="/w", roots=["/a", "/b"], guard_mode="compat",
                               no_confirm=True, stateless_http=False, max_chars=2000, sandbox="bwrap",
-                              public_domain="d.example")
+                              tunnel_mode="named_config", public_domain="d.example")
         with mock.patch.dict(os.environ, {"AGENTDOCK_DATA_DIR": data}, clear=True):
             env = config.build_server_env(cfg)
         self.assertEqual(list(env.items()), [
@@ -385,7 +385,7 @@ class DesktopEntryGuardTests(unittest.TestCase):
     def test_web_api_desktop_shortcut_linux(self):
         cfg = AgentDockConfig(onboarding_completed=False, runtime_backend="managed")
         sup = supervisor.AgentDockSupervisor(cfg, enable_watchdog_loop=False)
-        client = TestClient(web_api.create_control_app(sup))
+        client = TestClient(web_api.create_control_app(sup), base_url="http://127.0.0.1:18322")
         with tempfile.TemporaryDirectory() as tmp, mock.patch("pathlib.Path.home", return_value=pathlib.Path(tmp)), \
              mock.patch.object(web_api, "IS_WINDOWS", False), mock.patch.object(web_api, "IS_LINUX", True):
             home = pathlib.Path(tmp)
@@ -911,6 +911,23 @@ class UpdateManagerGuardTests(_IsolatedDirsTest):
                 "checksum_url": "https://dl.example/SHA256SUMS.txt", "install_root": str(self.tmp / "inst")}
         return info, asset, archive
 
+    def test_invalid_staging_paths_stop_before_download(self):
+        info, _, _ = self._frozen_info("{sha}  {asset}\n")
+        for change in ({"asset_name": "../a"}, {"asset_name": "SHA256SUMS.txt"}, {"latest_tag": ".."}):
+            with self.subTest(change=change), self.assertRaises(RuntimeError):
+                self.upd._stage_and_verify({**info, **change}, self.MIRROR)
+        self.assertEqual(self.events, [])
+
+    @unittest.skipIf(sys.platform == "win32", "symlink privileges")
+    def test_stage_symlink_is_not_reused(self):
+        info, _, _ = self._frozen_info("{sha}  {asset}\n")
+        self.stage.parent.mkdir(parents=True)
+        self.stage.symlink_to(self.tmp, target_is_directory=True)
+        with self.assertRaisesRegex(RuntimeError, "符号链接"):
+            self.upd._stage_and_verify(info, self.MIRROR)
+        self.assertEqual(self.events, [])
+        self.assertTrue(self.stage.is_symlink())
+
     def test_status_dicts(self):
         self.assertEqual(list(self.upd.get_status().items()), [
             ("state", "idle"), ("progress", 0), ("downloaded_bytes", 0), ("total_bytes", 0), ("target_version", ""),
@@ -984,12 +1001,21 @@ class UpdateManagerGuardTests(_IsolatedDirsTest):
         self.payloads = {url: b"\x7fELF" + b"0" * 2044}
         info = {"latest_tag": self.TAG, "asset_name": asset, "asset_url": f"https://dl.example/{asset}",
                 "checksum_url": "", "install_root": str(self.tmp / "A.AppImage")}
+        with self.assertRaisesRegex(RuntimeError, "SHA256SUMS"):
+            self.upd._update_appimage(info, self.MIRROR)
+        self.assertEqual(self.events, [])
+        info["checksum_url"] = "https://dl.example/SHA256SUMS.txt"
+        sums_url = f"{self.MIRROR}/{info['checksum_url']}"
+        self.payloads[sums_url] = f"{hashlib.sha256(self.payloads[url]).hexdigest()}  {asset}\n".encode()
         self.upd._update_appimage(info, self.MIRROR)
         new_img = self.stage / asset
         self.assertEqual(self.events, [
             ("status", {"state": "downloading", "progress": 10, "message": f"正在下载 {asset}..."}),
             ("download", url, new_img, 120.0),
             self._progress(2048),
+            ("status", {"state": "verifying", "progress": 96, "message": "正在校验 SHA256 完整性..."}),
+            ("download", sums_url, self.stage / "SHA256SUMS.txt", 30.0),
+            self._progress(len(self.payloads[sums_url])),
             ("status", {"state": "restarting", "progress": 99, "restart_required": True,
                         "message": f"已就绪（{self.TAG}），正在替换 AppImage 并重启..."}),
             ("stop_all",),
@@ -1007,6 +1033,7 @@ class UpdateManagerGuardTests(_IsolatedDirsTest):
         self.assertNotIn(("stop_all",), self.events)
 
         self.payloads[url] = b"tiny"
+        self.payloads[sums_url] = f"{hashlib.sha256(self.payloads[url]).hexdigest()}  {asset}\n".encode()
         with self.assertRaises(RuntimeError) as ctx:
             self.upd._update_appimage(info, self.MIRROR)
         self.assertEqual(str(ctx.exception), "下载的 AppImage 文件异常过小")

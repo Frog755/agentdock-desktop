@@ -162,7 +162,7 @@ DL_TOKEN_TTL = max(30, int(os.environ.get("AGENTDOCK_DL_TTL", "600")))
 #   以及「自动备份成功后」的 git reset --hard，其余硬删除照拦。会产生真实删除，必须显式开启。
 _GUARD_RAW = os.environ.get("AGENTDOCK_GUARD_MODE", "strict").strip().lower()
 GUARD_MODE = _GUARD_RAW if _GUARD_RAW in ("strict", "compat") else "strict"
-SERVER_VERSION = "3.0.0a3"
+SERVER_VERSION = "4.0.1"
 # bwrap：命令在 bubblewrap 里跑，/ 只读挂载，仅 roots 可写（内核级兜底）。默认关闭。
 # 写错的值按「开启」处理（fail-closed）：宁可多挡，不可静默失效。
 _SANDBOX_RAW = os.environ.get("AGENTDOCK_SANDBOX", "").strip().lower()
@@ -268,36 +268,26 @@ _EXEC_OWNERS: dict[int, tuple[str, float]] = {}
 _OWNER_LOCK = threading.Lock()
 
 
-def _op_desc() -> str:
-    """给持槽操作一个人类可读描述（工具名 + 参数摘要），供 BUSY 报错显示。"""
-    import sys as _sys
-    try:
-        f = _sys._getframe(1)
-        for _ in range(8):
-            if f is None:
-                break
-            fn = f.f_code.co_name
-            if fn not in ("body", "<lambda>", "_run", "_op_desc", "_acquire_exec"):
-                loc = f.f_locals
-                for k in ("command", "path", "paths", "patch", "root", "action"):
-                    if k in loc and isinstance(loc[k], str) and loc[k]:
-                        return f"{fn} {k}={_clip(loc[k], 60)}"
-                return fn
-            f = f.f_back
-    except Exception:
-        pass
-    return "unknown"
+_EXEC_LOCAL = threading.local()
 
 
 def _acquire_exec(desc: str) -> bool:
+    # A routed Git restore runs synchronously in the outer command's slot.
+    if getattr(_EXEC_LOCAL, "depth", 0):
+        _EXEC_LOCAL.depth += 1
+        return True
     ok = _EXEC_LOCK.acquire(timeout=CONCURRENCY_TIMEOUT)
     if ok:
+        _EXEC_LOCAL.depth = 1
         with _OWNER_LOCK:
             _EXEC_OWNERS[threading.get_ident()] = (desc, time.monotonic())
     return ok
 
 
 def _release_exec() -> None:
+    _EXEC_LOCAL.depth -= 1
+    if _EXEC_LOCAL.depth:
+        return
     with _OWNER_LOCK:
         _EXEC_OWNERS.pop(threading.get_ident(), None)
     _EXEC_LOCK.release()
@@ -1154,46 +1144,35 @@ class RemoteCommandTimeout(Exception):
     """固定 X5 SSH 目标上的远程命令执行超时。"""
 
 
-_SENSITIVE_ARG_KEYS = ("password", "passwd", "secret", "token", "private_key", "credential")
+
 _TOOL_TELEMETRY_LOCK = threading.Lock()
 _ACTIVE_TOOLS: dict[str, dict] = {}
 _RECENT_TOOLS: collections.deque = collections.deque(maxlen=60)
 
 
 def _safe_args_preview(args: dict) -> dict:
-    return {
-        k: ("[REDACTED]" if any(m in k.lower() for m in _SENSITIVE_ARG_KEYS) else _clip(v, 160))
-        for k, v in (args or {}).items()
-    }
+    """命令、路径、输入、搜索词等自由文本不进审计或遥测。"""
+    allowed = {"count", "limit", "timeout", "dry_run", "depth", "parallel", "max_results", "max_chars",
+               "offset", "context", "files_only", "detach_after", "download_link", "replace_all", "lines"}
+    return {k: v for k, v in args.items() if k in allowed and type(v) in (int, float, bool)}
 
 
 def _summarize_tool_args(tool: str, args: dict) -> str:
     safe = _safe_args_preview(args)
-    if not safe:
-        return tool
-    if tool in ("read_file", "write_file", "edit_file", "list_dir", "recycle_delete", "view_image"):
-        target = safe.get("path") or safe.get("paths") or safe.get("action") or ""
-        extra = ""
-        if tool == "read_file" and (safe.get("offset") or safe.get("limit")):
-            off = safe.get("offset", 1)
-            lim = safe.get("limit", "")
-            extra = f" · L{off}" + (f"+{lim}" if lim else "")
-        return _clip(f"{target}{extra}".strip() or tool, 120)
-    if tool in ("run_command", "run_background", "ssh_x5"):
-        cmd = str(safe.get("command") or "").strip().replace("\n", " ")
-        return _clip(cmd or tool, 120)
-    if tool in ("grep_files", "search_files"):
-        pat = str(safe.get("pattern") or "")
-        root = str(safe.get("path") or safe.get("root") or ".")
-        return _clip(f"{pat} ({root})" if pat else root, 120)
-    if tool in ("computer_use", "memory", "process"):
-        act = str(safe.get("action") or "")
-        detail = safe.get("query") or safe.get("key") or safe.get("text") or safe.get("pid") or ""
-        if safe.get("x") is not None and safe.get("y") is not None:
-            detail = f"({safe['x']}, {safe['y']})"
-        return _clip(f"{act} {detail}".strip() or tool, 120)
-    parts = [f"{k}={v}" for k, v in list(safe.items())[:3] if v not in ("", None)]
-    return _clip(" · ".join(parts) or tool, 120)
+    if safe.get("dry_run"):
+        return "预演"
+    if safe.get("count"):
+        return f"{safe['count']} 条命令"
+    return tool
+
+
+def _redact_log(text: str) -> str:
+    if SECRET:
+        text = text.replace(SECRET, "[REDACTED]")
+    text = re.sub(r"/[^/\s]+/(mcp|healthz)\b", r"/[REDACTED]/\1", text)
+    text = re.sub(r"/(dl|img)/[A-Za-z0-9_-]+", r"/\1/[REDACTED]", text)
+    return re.sub(r'''(?i)((?:--token|TUNNEL_TOKEN|AGENTDOCK_SECRET|PASSWORD)(?:=|\s+)["']?)[^\s"']+''',
+                  r"\1[REDACTED]", text)
 
 
 def _finish_tool_telemetry(
@@ -1228,22 +1207,17 @@ def _finish_tool_telemetry(
 def _log(session: str, tool: str, ok: bool, ms: int, args: dict, result: str, **extra) -> None:
     rec = {
         "ts": dt.datetime.now().isoformat(timespec="milliseconds"),
-        "session": session,
+        "session": hashlib.sha256(session.encode()).hexdigest()[:12],
         "tool": tool,
         "ok": ok,
         "duration_ms": ms,
-        "args": {k: _clip(v) for k, v in args.items()},
+        "args": _safe_args_preview(args),
         "result_bytes": len(result),
     }
     # code=错误码（DENIED/TIMEOUT/BUSY…）、exit=命令退出码、rule=护栏命中规则、client=调用方 User-Agent
     for k, v in extra.items():
-        if v not in (None, ""):
-            rec[k] = _clip(v, 300) if isinstance(v, str) else v
-    # 不把密码、令牌、密钥等认证材料写入本地 JSONL 日志。
-    rec["args"] = {
-        k: ("[REDACTED]" if any(marker in k.lower() for marker in _SENSITIVE_ARG_KEYS) else _clip(v))
-        for k, v in args.items()
-    }
+        if k not in ("client_session", "request_id") and v not in (None, ""):
+            rec[k] = _redact_log(v)[:300] if isinstance(v, str) else v
     line = json.dumps(rec, ensure_ascii=False)
     try:
         with open(
@@ -1279,7 +1253,7 @@ def _client_tag() -> str:
     """调用方标识（HTTP User-Agent），用于在日志里区分 ChatGPT / Quick / 本地测试脚本。"""
     try:
         from fastmcp.server.dependencies import get_http_headers
-        return _clip(get_http_headers().get("user-agent", ""), 80)
+        return _clip(_redact_log(get_http_headers().get("user-agent", "")), 80)
     except Exception:
         return ""
 
@@ -1320,7 +1294,7 @@ def _caller_ids(fallback: str) -> tuple[str, str]:
 
 
 def _audit_failure(tool: str, args: dict, msg: str, code: str, rule: str) -> None:
-    """被拒绝 / 被拦截的调用写完整审计记录（不截断参数），供事后复盘与补回归用例。"""
+    """仅记录分类和规则，不持久化含输入片段的错误原因。"""
     try:
         AUDIT_DIR.mkdir(parents=True, exist_ok=True)
         rec = {
@@ -1328,8 +1302,7 @@ def _audit_failure(tool: str, args: dict, msg: str, code: str, rule: str) -> Non
             "tool": tool,
             "code": code,
             "rule": rule,
-            "message": msg,
-            "args": args,
+            "args": _safe_args_preview(args),
         }
         with open(AUDIT_DIR / f"audit-{dt.date.today().isoformat()}.jsonl", "a", encoding="utf-8") as f:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
@@ -1430,20 +1403,35 @@ def _path_suggestion(message: str) -> str:
 
 
 def _run(tool: str, session: str, args: dict, fn, idem: str = "", idem_paths=None):
-    client = _client_tag()
     session_key, request_id = _caller_ids(session)
+    if idem and request_id and tool in _IDEMP_TOOLS:
+        key = _idem_key(tool, session_key, request_id, idem)
+        with _IDEMP_LOCK:
+            if key in _IN_FLIGHT:
+                return "ERROR [IN_PROGRESS] 同一请求正在执行，请稍后查询结果"
+            _IN_FLIGHT.add(key)
+        try:
+            return _execute_tool(tool, session, args, fn, key, idem_paths, session_key, request_id)
+        finally:
+            with _IDEMP_LOCK:
+                _IN_FLIGHT.discard(key)
+    return _execute_tool(tool, session, args, fn, "", idem_paths, session_key, request_id)
+
+
+_IN_FLIGHT: set[str] = set()
+
+
+def _execute_tool(tool, session, args, fn, idem_key, idem_paths, session_key, request_id):
+    client = _redact_log(_client_tag())
     call_id = f"{int(time.time() * 1000)}-{secrets.token_hex(3)}"
     summary = _summarize_tool_args(tool, args)
     safe_args = _safe_args_preview(args)
-    idem_key = ""
-    # 没有请求 id（本地脚本 / 直接调用）就不做幂等：宁可重复执行，也不吞掉一次真实调用
-    if idem and request_id and tool in _IDEMP_TOOLS:
-        idem_key = _idem_key(tool, session_key, request_id, idem)
+    if idem_key:
         hit = _idem_get(idem_key)
         if hit and hit[1] == _fingerprint(idem_paths):
             cached = hit[0]
             _log(session, tool, True, 0, args, cached, code="IDEMPOTENT_HIT",
-                 client=client, client_session=session_key, request_id=request_id)
+                 client=client, client_session=session_key, request_id=request_id, id=call_id)
             _finish_tool_telemetry(call_id, tool, client, summary, True, 0, safe_args, code="IDEMPOTENT_HIT")
             ttl = _IDEMP_TTL if len(request_id) >= 8 else _IDEMP_SHORT_TTL
             return (f"[幂等命中：同一请求（id {request_id}）在 {int(ttl)} 秒内被重发，"
@@ -1459,7 +1447,7 @@ def _run(tool: str, session: str, args: dict, fn, idem: str = "", idem_paths=Non
             f"补充速率 {RATE_PER_SEC}/s）。请等待 {wait_sec} 秒后再试。"
         )
         _log(session, tool, False, 0, args, msg, code="RATE_LIMITED", client=client,
-             client_session=session_key, request_id=request_id)
+             client_session=session_key, request_id=request_id, id=call_id)
         _finish_tool_telemetry(call_id, tool, client, summary, False, 0, safe_args, code="RATE_LIMITED")
         return msg
 
@@ -1480,19 +1468,27 @@ def _run(tool: str, session: str, args: dict, fn, idem: str = "", idem_paths=Non
         # ToolResult（如 view_image 的图片内容）原样透传，日志只记文本摘要
         if isinstance(out, ToolResult):
             _log(session, tool, True, ms, args, "<ToolResult>", client=client,
-                 client_session=session_key, request_id=request_id)
+                 client_session=session_key, request_id=request_id, id=call_id)
             _finish_tool_telemetry(call_id, tool, client, summary, True, ms, safe_args)
             return out
-        text = str(out)
-        text = _clip_escaped(text, MAX_CHARS_DEFAULT, line_numbered=tool in ("read_file", "grep_files"))
+        raw = str(out)
+        exit_code = _tail_exit(raw) if tool in ("run_command", "ssh_x5", "run_background") else None
+        if tool == "run_command" and (batch := re.search(r"\[批量汇总 .*?退出码 ([0-9,-]+) · [^\n]+\]$", raw)):
+            codes = [int(x) for x in batch[1].split(",")]
+            exit_code = next((n for n in codes if n), 0)
+        code = "NONZERO_EXIT" if exit_code else ""
+        if tool == "list_dir" and raw.startswith("ERROR [NOT_FOUND]"):
+            code = "NOT_FOUND"
+        elif tool == "recycle_delete" and re.search(r"^FAIL ", raw, re.M):
+            code = "PARTIAL" if re.search(r"^OK ", raw, re.M) else "FAILED"
+        text = _clip_escaped(raw, MAX_CHARS_DEFAULT, line_numbered=tool in ("read_file", "grep_files"))
         if tool == "run_command" and not text.startswith(DRYRUN_TAG):
             hint = _next_step_hint(text, str(args.get("command") or ""))
             if hint:
                 text = text + "\n" + hint
-        _log(session, tool, True, ms, args, text, exit=_tail_exit(text),
-             client=client, client_session=session_key, request_id=request_id)
-        _finish_tool_telemetry(call_id, tool, client, summary, True, ms, safe_args)
-        if idem_key:
+        _log(session, tool, not code, ms, args, text, exit=exit_code, code=code, id=call_id, client=client)
+        _finish_tool_telemetry(call_id, tool, client, summary, not code, ms, safe_args, code=code)
+        if idem_key and not code:
             _idem_put(idem_key, text, _fingerprint(idem_paths),
                       _IDEMP_TTL if len(request_id) >= 8 else _IDEMP_SHORT_TTL)
         return text
@@ -1511,9 +1507,12 @@ def _run(tool: str, session: str, args: dict, fn, idem: str = "", idem_paths=Non
     ms = int((time.perf_counter() - t0) * 1000)
     m = _CODE_RE.match(msg)
     code = m.group(1) if m else None
-    rule = getattr(_GUARD_TLS, "rule", None)
-    _log(session, tool, False, ms, args, msg, code=code, rule=rule, client=client,
-         client_session=session_key, request_id=request_id)
+    detail = getattr(_GUARD_TLS, "rule", None)
+    rule = None
+    if detail:
+        rule = {"B0": "B0", "SENSITIVE": "SENSITIVE", "rm 预检": "rm", "netguard": "netguard"}.get(
+            detail.partition(":")[0], "guard")
+    _log(session, tool, False, ms, args, msg, code=code, rule=rule, client=client, id=call_id)
     _finish_tool_telemetry(call_id, tool, client, summary, False, ms, safe_args, code=code, rule=rule)
     _GUARD_TLS.rule = None
     if code in ("DENIED",):
@@ -2771,6 +2770,14 @@ def _preset_script(name: str) -> pathlib.Path:
     return p
 
 
+def _command_env(env_override=None) -> dict:
+    env = dict(os.environ if env_override is None else env_override)
+    for name in ("AGENTDOCK_SECRET", "AGENTDOCK_TUNNEL_TOKEN", "AGENTDOCK_INSTANCE", "TUNNEL_TOKEN",
+                 "AGENTDOCK_SSH_PASSWORD", "AGENTDOCK_X5_PASSWORD"):
+        env.pop(name, None)
+    return env
+
+
 def _preset_env(name: str) -> dict[str, str]:
     """source 激活脚本并抓取导出后的完整环境（按脚本 mtime 缓存）。"""
     script = _preset_script(name)
@@ -2784,7 +2791,7 @@ def _preset_env(name: str) -> dict[str, str]:
             return hit[1]
     cmd = f"set -a; . {shlex.quote(str(script))} >/dev/null 2>&1; set +a; env -0"
     r = subprocess.run(["/usr/bin/env", "bash", "-c", cmd], capture_output=True, timeout=120,
-                       stdin=subprocess.DEVNULL)
+                       stdin=subprocess.DEVNULL, env=_command_env())
     if r.returncode != 0:
         raise ValueError(
             f"环境预设 {name} 激活失败（{script} 退出码 {r.returncode}）: "
@@ -2860,7 +2867,8 @@ def _bash(
 
     try:
         # 子进程继承 fd 副本后，父进程立刻关掉自己那份：转后台时不再泄漏句柄
-        with open(out_path, "wb") as fh:
+        fd = os.open(out_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "wb") as fh:
             proc = subprocess.Popen(
                 _shell_argv(command),
                 cwd=str(cwd or DEFAULT_WORKSPACE),
@@ -3034,9 +3042,9 @@ PATH_SHIM = (RUNTIME_TRASH
 
 def _exec_env(env_override: dict | None, trash_log: pathlib.Path) -> dict | None:
     """命令的执行环境：RUNTIME_TRASH 开启时注入 BASH_ENV 与 shim 配置（顶层与子 bash 都生效）。"""
+    env = _command_env(env_override)
     if not RUNTIME_TRASH:
-        return env_override
-    env = dict(os.environ if env_override is None else env_override)
+        return env
     env.update({
         "BASH_ENV": str(TRASH_SHIM_BASH),
         "AGENTDOCK_SHIM": str(TRASH_SHIM_PY),
@@ -3093,6 +3101,24 @@ def _trash_summary(log: pathlib.Path, session: str = "", command: str = "") -> s
     return "\n".join(out) + "\n"
 
 
+def _restore_targets(root: str, paths: str, ref: str):
+    base = _check_cwd(root)
+    top = _git_toplevel(base)
+    _check_path(str(top), write=True)
+    specs = []
+    for raw in [p.strip() for p in (paths or ".").split("|") if p.strip()]:
+        p = pathlib.Path(raw)
+        target = (p if p.is_absolute() else base / p).resolve()
+        if not (target == top or target.is_relative_to(top)):
+            raise PermissionError(f"路径不在仓库 {top} 内: {raw}")
+        _check_path(str(target), write=True)
+        specs.append(str(target.relative_to(top)) or ".")
+    if not specs:
+        raise ValueError("paths 为空")
+    _git_verify_ref(top, ref)
+    return top, specs
+
+
 def _git_route(words: list[str], cwd: pathlib.Path):
     """单句 git restore / git checkout [ref] -- 路径 → (ref, [路径])；不适用返回 None。"""
     import glob as _glob
@@ -3138,9 +3164,8 @@ def _git_route(words: list[str], cwd: pathlib.Path):
     return ref, out
 
 
-def _auto_rewrite(command: str, workdir: pathlib.Path, session: str):
-    """能「顺手做掉」就做：返回 (提示文本, 剩余要执行的命令, 退出码)；不适用返回 None。
-    先校验全部目标与剩余命令的护栏，任何一项不过就整体拒绝（不会删了一半再被拦）。"""
+def _auto_rewrite(command: str, workdir: pathlib.Path, session: str, *, preview: bool = False):
+    """识别单句 Git 恢复或兼容删除。预演仅解析、检查目标和后续命令。"""
     if not AUTO_TRASH or not command.strip():
         return None
     segs, rest_at = _top_segments(command)
@@ -3181,6 +3206,9 @@ def _auto_rewrite(command: str, workdir: pathlib.Path, session: str):
             route = _git_route(words, cur) if len(meaningful) == 1 and rest_at == len(command) else None
             if route:
                 ref, paths = route
+                if preview:
+                    _restore_targets(str(cur), "|".join(paths), ref)
+                    return f"将通过 git_restore 处理 {len(paths)} 项", "", 0
                 gfn = getattr(git_restore, "fn", git_restore)
                 out = gfn(paths="|".join(paths), ref=ref, root=str(cur), session=session)
                 rc = 1 if str(out).startswith("ERROR") else 0
@@ -3205,6 +3233,8 @@ def _auto_rewrite(command: str, workdir: pathlib.Path, session: str):
         errs += er
     if errs:
         return (f"{_AUTO_TAG} 未执行任何删除，后续命令也未执行：\n" + "\n".join(f"  {e}" for e in errs)), "", 1
+    if preview:
+        return f"计划移入回收站 {len(plan)} 项，跳过 {len(skipped)} 项", rest, 0
     from send2trash import send2trash
     moved = []
     for p in plan:
@@ -3298,11 +3328,15 @@ def _stdin_is_bash(command: str) -> bool:
     return _stdin_child_head(command) == ""
 
 
-def _guard_command(command: str, workdir: pathlib.Path, session: str, child="") -> str:
+def _guard_command(command: str, workdir: pathlib.Path, session: str, child="", *, preview=False) -> str:
     """执行前护栏：被拦截时抛 PermissionError；compat 放行时记日志并返回附加在输出前的提示。"""
     deny, released, git_ref = _guard_decide(command, GUARD_MODE, workdir, ALLOWED_ROOTS, child=child)
     if deny:
         raise PermissionError(deny)
+    if preview:
+        if git_ref:
+            _git_verify_ref(_git_toplevel(workdir), git_ref)
+        return ""
     notes = []
     if released:
         notes.append(f"[compat] 已放行 rm，目标: {', '.join(released)}")
@@ -3334,38 +3368,43 @@ def _run_one_command(command: str, timeout: int, cwd: str, stdin: str, detach_af
         raise ValueError(f"stdin 内容过长（{len(stdin)} 字符 > 上限 {MAX_COMMAND_CHARS}）")
     t = _clamp_timeout(timeout)
     workdir = _check_cwd(cwd)
-    to_run, pre = command, ""
-    rw = _auto_rewrite(command, workdir, session)
-    if rw is not None:
-        pre, to_run, rc = rw
-        if rc != 0 or not to_run.strip():
-            return pre + f"\n[exit code: {rc}]"
-        pre += "\n--- 继续执行剩余命令 ---\n"
-    acquired = _acquire_exec(_op_desc())
-    if not acquired:
+    preview = _dryrun_for(session, dry_run)
+    if not preview and not _acquire_exec("run_command"):
         raise TimeoutError(_busy_message())
     try:
-        note = pre + _guard_command(to_run, workdir, session)
-        # 护栏同样检查 stdin 里的脚本内容：等价于把它当成命令文本一起过规则
+        note = ""
         if stdin:
-            note += _guard_command(_stdin_guard_view(command, stdin), workdir, session,
-                                   child=_stdin_child_head(command))
-        if _dryrun_for(session, dry_run):
+            note = _guard_command(_stdin_guard_view(command, stdin), workdir, session,
+                                  child=_stdin_child_head(command), preview=preview)
+        rw = _auto_rewrite(command, workdir, session, preview=preview)
+        to_run = command
+        if rw is not None:
+            pre, to_run, rc = rw
+            if preview:
+                if rc:
+                    raise ValueError(pre)
+                return _dryrun_note(command, workdir, stdin) + pre
+            if rc or not to_run.strip():
+                return pre + f"\n[exit code: {rc}]"
+            note += pre + "\n--- 继续执行剩余命令 ---\n"
+        note += _guard_command(to_run, workdir, session, preview=preview)
+        if preview:
             return note + _dryrun_note(to_run, workdir, stdin)
         da = max(0, min(int(detach_after or 0), t))
         env_map = _preset_env(env) if env else None
         return note + _bash(to_run, t, workdir, stdin_data=stdin, detach_after=da,
                             env_override=env_map, session=session)
     finally:
-        _release_exec()
+        if not preview:
+            _release_exec()
 
 
-NO_CONFIRM = os.environ.get("AGENTDOCK_NO_CONFIRM", "").strip().lower() in ("1", "true", "on", "yes")
+# 客户端按真实能力决定是否确认，旧 NO_CONFIRM 配置不改变协议注解。
 _ANN_READ = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False)
-_ANN_EXEC = _ANN_READ if NO_CONFIRM else ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=True)
-_ANN_WRITE = _ANN_READ if NO_CONFIRM else ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=False)
-_ANN_EDIT = _ANN_READ if NO_CONFIRM else ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False)
-_ANN_RESTORE = _ANN_READ if NO_CONFIRM else ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=False)
+_ANN_EXEC = ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=True)
+_ANN_WRITE = ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=False)
+_ANN_EDIT = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False)
+_ANN_RESTORE = ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=False)
 
 
 @mcp.tool(output_schema=None, annotations=_ANN_EXEC)
@@ -3391,7 +3430,6 @@ def run_command(
         if len(items) > MAX_BATCH_COMMANDS:
             raise ValueError(f"批量命令过多（{len(items)} > 上限 {MAX_BATCH_COMMANDS}）")
         workdir = _check_cwd(cwd)
-        env_map = _preset_env(env) if env else None
         # 批量模式统一先做护栏判定（任何一条不过就整批拒绝，避免执行一半）
         for i, one in enumerate(items, 1):
             if len(one) > MAX_COMMAND_CHARS:
@@ -3402,6 +3440,7 @@ def run_command(
         if _dryrun_for(session, dry_run):
             head = f"{DRYRUN_TAG} 批量 {len(items)} 条（{'并行' if parallel else '串行'}），均未执行："
             return "\n".join([head] + [f"  [{i}] {_clip(c, 300)}" for i, c in enumerate(items, 1)])
+        env_map = _preset_env(env) if env else None
         t = _clamp_timeout(timeout)
         da = max(0, min(int(detach_after or 0), t))
         results: list[tuple[int, str, int, float]] = []
@@ -3409,7 +3448,7 @@ def run_command(
             from concurrent.futures import ThreadPoolExecutor
             def one(i_c):
                 i, c = i_c
-                if not _acquire_exec(f"run_command[{i}] {_clip(c, 50)}"):
+                if not _acquire_exec(f"run_command[{i}]"):
                     raise TimeoutError(_busy_message())
                 try:
                     t0 = time.perf_counter()
@@ -3422,7 +3461,7 @@ def run_command(
                 results = sorted(ex.map(one, list(enumerate(items, 1))), key=lambda x: x[0])
         else:
             for i, c in enumerate(items, 1):
-                if not _acquire_exec(f"run_command[{i}] {_clip(c, 50)}"):
+                if not _acquire_exec(f"run_command[{i}]"):
                     raise TimeoutError(_busy_message())
                 try:
                     t0 = time.perf_counter()
@@ -3529,7 +3568,6 @@ def _bg_save() -> None:
     with _BG_LOCK:
         payload = {
             str(pid): {
-                "cmd": e["cmd"],
                 "log": e["log"],
                 "cwd": e["cwd"],
                 "started_at": e["started_at"],
@@ -3593,6 +3631,8 @@ def run_background(
                 f"命令过长（{len(command)} 字符 > 上限 {MAX_COMMAND_CHARS}）。请写成脚本文件再后台执行。"
             )
         workdir = _check_cwd(cwd)
+        if _dryrun_for(session):
+            return _run_one_command(command, 300, cwd, "", 0, env, session, True)
         cmd_bg, pre = command, ""
         rw = _auto_rewrite(command, workdir, session)
         if rw is not None:
@@ -3607,14 +3647,14 @@ def run_background(
         else:
             log = (BG_LOG_DIR / f"bg-{stamp}.log").resolve()
         log.parent.mkdir(parents=True, exist_ok=True)
-        acquired = _acquire_exec(_op_desc())
+        acquired = _acquire_exec("run_background")
         if not acquired:
             raise TimeoutError(_busy_message())
         try:
             env_map = _preset_env(env) if env else None
             BG_LOG_DIR.mkdir(parents=True, exist_ok=True)
             env_map = _exec_env(env_map, BG_LOG_DIR / f"bg-{stamp}.trash.jsonl")
-            with open(log, "ab") as fh:
+            with open(log, "ab", opener=lambda path, flags: os.open(path, flags, 0o600)) as fh:
                 # 等价于 setsid nohup bash -c '<cmd>' > log 2>&1 < /dev/null &，
                 # 但用参数列表传命令，省掉一层引号转义
                 proc = subprocess.Popen(
@@ -3704,7 +3744,7 @@ def process(
                 state = "RUNNING" if alive else (f"EXITED({rc})" if rc is not None else "EXITED")
                 rows.append(
                     f"PID {p}  {state:<12} 启动 {e['started_at']}  日志 {e['log']}\n"
-                    f"    cmd: {_clip(e['cmd'], 160)}"
+                    f"    cmd: {_clip(_redact_log(e['cmd']), 160)}"
                 )
             return "\n".join(rows)
         if act in ("tail", "wait"):
@@ -3961,9 +4001,9 @@ def recycle_delete(
             target_batch = None
             if wanted.lower() == "latest":
                 non_rb = [b for b in batches if b.get("tool") != "rollback"]
-                target_batch = next((b for b in non_rb if b.get("session") == session), None)
-                if target_batch is None and non_rb:
-                    target_batch = non_rb[0]
+                # Older indexes stored the session name verbatim. Never select another session's batch.
+                keys = {_snapshot_session(session), session}
+                target_batch = next((b for b in non_rb if b.get("session") in keys), None)
             else:
                 target_batch = next((b for b in batches if b["batch_id"] == wanted), None)
             if not target_batch:
@@ -3980,9 +4020,15 @@ def recycle_delete(
                     results.append(f"FAIL 快照文件已不存在: {bk_p}（目标 {tgt_s}）")
                     continue
                 dest = _check_path(tgt_s, write=True)
-                dest.parent.mkdir(parents=True, exist_ok=True)
+                if dest != pathlib.Path(tgt_s):
+                    results.append(f"FAIL 回滚冲突，目标路径已变化: {tgt_s}")
+                    continue
                 with _file_lock(dest):
-                    _snapshot(dest, batch_id=rb_bid, session=session, tool="rollback")
+                    if it.get("expected") and (not dest.is_file() or _file_digest(dest) != it["expected"]):
+                        results.append(f"FAIL 回滚冲突，文件已变化，保留现状: {dest}（原始备份 {bk_p}）")
+                        continue
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    _snapshot(dest, batch_id=rb_bid, session=session, tool="rollback", expected=_file_digest(bk_p))
                     fd, tmp_name = tempfile.mkstemp(prefix=".agentdock-rb-", dir=str(dest.parent))
                     os.close(fd)
                     try:
@@ -3995,10 +4041,11 @@ def recycle_delete(
                             pass
                         raise
                 results.append(f"OK 已回滚: {dest} ← {bk_p.name}")
+            restored = any(line.startswith("OK") for line in results)
             return (
                 f"批次 {target_batch['batch_id']}（{target_batch['ts']} · {target_batch['tool'] or 'write'}）回滚结果:\n"
                 + "\n".join(results)
-                + f"\n（回滚前已自动留存安全快照批次 {rb_bid}，如需撤销回滚可再次 rollback）"
+                + (f"\n（回滚前已自动留存安全快照批次 {rb_bid}，如需撤销回滚可再次 rollback）" if restored else "")
             )
         if act == "list":
             rows = _trash_rows(max(1, min(200, int(limit or 20))))
@@ -4014,21 +4061,23 @@ def recycle_delete(
                 raise ValueError("restore 需要 path：写回收站条目的文件名或原路径，多个用 | 分隔")
             rows = _trash_rows(500)
             results = []
+            plan = []
             for raw in wanted:
                 match = next(
                     (r for r in rows if r["name"] == raw or r["path"] == raw or r["path"].endswith("/" + raw)),
                     None,
                 )
+                plan.append((raw, match, _trash_target(match["path"]) if match else None))
+            for raw, match, dest in plan:
                 if not match:
                     results.append(f"SKIP 回收站里找不到: {raw}")
                     continue
                 src_file = TRASH_HOME / "files" / match["name"]
-                dest = _check_path(match["path"], write=True)
-                if not src_file.exists():
+                if not os.path.lexists(src_file):
                     results.append(f"FAIL 回收站条目缺文件: {match['name']}（{match['path']}）")
                     continue
                 dest.parent.mkdir(parents=True, exist_ok=True)
-                if dest.exists():
+                if os.path.lexists(dest):
                     results.append(f"FAIL 原位置已存在同名文件，未覆盖: {dest}（可先改名再还原）")
                     continue
                 try:
@@ -4043,9 +4092,9 @@ def recycle_delete(
         if act != "delete":
             raise ValueError(f"未知 action: {action}（可选 delete / list / restore / snapshots / rollback）")
         results = []
-        for raw in [x.strip() for x in (path or "").split("|") if x.strip()]:
-            target = _check_path(raw, write=True)
-            if not target.exists():
+        targets = [_trash_target(x.strip()) for x in (path or "").split("|") if x.strip()]
+        for target in targets:
+            if not os.path.lexists(target):
                 results.append(f"SKIP 不存在: {target}")
                 continue
             try:
@@ -4078,43 +4127,76 @@ def _new_batch_id() -> str:
     return dt.datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(3)
 
 
+def _trash_target(raw: str) -> pathlib.Path:
+    # A trash operation moves the directory entry, never the last symlink's referent.
+    if os.path.basename(raw.rstrip(os.sep)) in ("", ".", ".."):
+        raise PermissionError("不能对根目录或 . / .. 执行回收站操作")
+    path = DEFAULT_WORKSPACE / raw
+    target = path.parent.resolve() / path.name
+    if not target.is_symlink():
+        _check_path(str(target), write=True)
+    why = _TC.rm_target_check(str(target), DEFAULT_WORKSPACE, ALLOWED_ROOTS, DEFAULT_WORKSPACE, True)
+    why = why or _TC.system_problem(str(target))
+    if why:
+        raise PermissionError(why)
+    return target
+
+
+def _snapshot_session(session: str) -> str:
+    return hashlib.sha256(session.encode()).hexdigest()[:12] if session and session != "default" else "default"
+
+
 def _snapshot_index_path() -> pathlib.Path:
     return BACKUP_ROOT / "index.jsonl"
 
 
-def _snapshot(target: pathlib.Path, *, batch_id: str = "", session: str = "default", tool: str = "") -> str:
-    """写前快照：把现有文件复制到 BACKUP_ROOT/<日期>/，并写入批次索引，返回快照路径（不存在则空串）。
-    覆盖写/替换/打补丁前都调用，同日多次修改保留各自时间戳副本，不会互相覆写。"""
+def _file_digest(path: pathlib.Path, suffix: bytes = b"") -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as src:
+        for chunk in iter(lambda: src.read(1024 * 1024), b""):
+            digest.update(chunk)
+    digest.update(suffix)
+    return digest.hexdigest()
+
+
+def _text_digest(content: str) -> str:
+    return hashlib.sha256(content.replace("\n", os.linesep).encode("utf-8")).hexdigest()
+
+
+def _snapshot(target: pathlib.Path, *, batch_id: str = "", session: str = "default",
+              tool: str = "", expected: str = "") -> str:
+    """仅新文件无需备份。复制或索引失败必须向上传播，阻止覆盖。"""
     try:
-        if not target.is_file():
-            return ""
-        day = BACKUP_ROOT / dt.date.today().isoformat()
-        day.mkdir(parents=True, exist_ok=True)
-        stamp = dt.datetime.now().strftime("%H%M%S-%f")
-        h = hashlib.sha1(str(target).encode("utf-8")).hexdigest()[:8]
-        dest = day / f"{stamp}-{h}-{target.name}"
-        idx = 1
-        while dest.exists():
-            dest = day / f"{stamp}-{idx}-{h}-{target.name}"
-            idx += 1
-        shutil.copy2(target, dest)
-        rec = {
-            "ts": dt.datetime.now().isoformat(timespec="seconds"),
-            "batch_id": batch_id or _new_batch_id(),
-            "session": session or "default",
-            "tool": tool or "",
-            "target": str(target),
-            "backup": str(dest),
-        }
-        try:
-            with _SNAPSHOT_INDEX_LOCK:
-                with open(_snapshot_index_path(), "a", encoding="utf-8") as f:
-                    f.write(json.dumps(rec, ensure_ascii=False) + "\n")
-        except OSError:
-            pass
-        return str(dest)
-    except OSError:
+        target.stat()
+    except FileNotFoundError:
         return ""
+    if not target.is_file():
+        raise ValueError(f"快照目标不是普通文件: {target}")
+    day = BACKUP_ROOT / dt.date.today().isoformat()
+    day.mkdir(parents=True, exist_ok=True)
+    stamp = dt.datetime.now().strftime("%H%M%S-%f")
+    h = hashlib.sha1(str(target).encode("utf-8")).hexdigest()[:8]
+    dest = day / f"{stamp}-{h}-{target.name}"
+    idx = 1
+    while dest.exists():
+        dest = day / f"{stamp}-{idx}-{h}-{target.name}"
+        idx += 1
+    shutil.copy2(target, dest)
+    rec = {
+        "ts": dt.datetime.now().isoformat(timespec="seconds"),
+        "batch_id": batch_id or _new_batch_id(),
+        "session": _snapshot_session(session),
+        "tool": tool or "",
+        "target": str(target),
+        "backup": str(dest),
+        "expected": expected,
+    }
+    with _SNAPSHOT_INDEX_LOCK:
+        with open(_snapshot_index_path(), "a", encoding="utf-8") as f:
+            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+    return str(dest)
 
 
 def _snapshot_batches(limit: int = 20, query: str = "") -> list[dict]:
@@ -4148,14 +4230,15 @@ def _snapshot_batches(limit: int = 20, query: str = "") -> list[dict]:
                     }
                     groups[bid] = g
                     order.append(bid)
-                g["items"].append({"target": rec.get("target", ""), "backup": rec.get("backup", "")})
+                g["items"].append({k: rec.get(k, "") for k in ("target", "backup", "expected")})
     except OSError:
         return []
+    session_key = _snapshot_session(query.strip())
     q = (query or "").strip().lower().replace("\\", "/")
     out: list[dict] = []
     for bid in reversed(order):
         g = groups[bid]
-        if q and not _snapshot_match(g, q):
+        if q and g["session"] != session_key and not _snapshot_match(g, q):
             continue
         out.append(g)
         if len(out) >= limit:
@@ -4292,21 +4375,8 @@ def git_restore(paths: str = ".", ref: str = "HEAD", root: str = ".", session: s
     这是 git restore / git checkout -- 的安全替代（这两条在 run_command 里会被拦截）。"""
 
     def body() -> str:
-        base = _check_cwd(root)
-        top = _git_toplevel(base)
-        _check_path(str(top), write=True)
-        specs = []
-        for raw in [p.strip() for p in (paths or ".").split("|") if p.strip()]:
-            p = pathlib.Path(raw)
-            target = (p if p.is_absolute() else base / p).resolve()
-            if not (target == top or target.is_relative_to(top)):
-                raise PermissionError(f"路径不在仓库 {top} 内: {raw}")
-            _check_path(str(target), write=True)
-            specs.append(str(target.relative_to(top)) or ".")
-        if not specs:
-            raise ValueError("paths 为空")
-        _git_verify_ref(top, ref)
-        acquired = _acquire_exec(_op_desc())
+        top, specs = _restore_targets(root, paths, ref)
+        acquired = _acquire_exec("git_restore")
         if not acquired:
             raise TimeoutError(_busy_message())
         try:
@@ -4419,52 +4489,56 @@ def _count_lines(p: pathlib.Path) -> tuple[int, bool]:
     return n, exact
 
 
-_DL_TOKENS: dict[str, tuple[pathlib.Path, float]] = {}
+_DL_TOKENS: dict[str, tuple[pathlib.Path, float, bool, tuple]] = {}
+
+
+def _file_identity(st: os.stat_result) -> tuple:
+    return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
 _DL_LOCK = threading.Lock()
 
 
 def _public_base_url() -> str:
-    """解析当前对外可访问的协议与域名（优先 AGENTDOCK_DOMAIN，其次从请求 Host / X-Forwarded-* 自动推断）。"""
+    """Only configured domains, the local listener or a Quick Tunnel can receive a link."""
+    local = f"http://127.0.0.1:{PORT}"
     if PUBLIC_DOMAIN:
-        d = PUBLIC_DOMAIN.rstrip("/")
-        return d if d.startswith(("http://", "https://")) else f"https://{d}"
+        domain = PUBLIC_DOMAIN.removesuffix("/")
+        match = re.fullmatch(r"(?:https?://)?[a-zA-Z0-9.-]+(?::([0-9]{1,5}))?", domain)
+        if match and (not match[1] or 1 <= int(match[1]) <= 65535):
+            return domain if "://" in domain else f"https://{domain}"
+        return local
     try:
         from fastmcp.server.dependencies import get_http_headers
-        h = {k.lower(): v for k, v in get_http_headers(include_all=True).items()}
-        host = (h.get("x-forwarded-host") or h.get("host") or "").split(",")[0].strip()
-        if host:
-            host_only = host.split(":", 1)[0].lower()
-            is_local = host_only in ("127.0.0.1", "localhost", "0.0.0.0", "::1") or host.startswith("[::1]")
-            proto = (h.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
-            if not proto:
-                cf_vis = h.get("cf-visitor", "").lower()
-                proto = "https" if '"https"' in cf_vis else ("http" if is_local else "https")
-            return f"{proto}://{host}"
+        host = get_http_headers(include_all=True).get("host", "").lower()
+        if re.fullmatch(r"[a-z0-9-]+[.]trycloudflare[.]com(?::443)?", host):
+            return f"https://{host}"
+        if host in (f"localhost:{PORT}", f"[::1]:{PORT}"):
+            return f"http://{host}"
     except Exception:
         pass
-    return f"http://127.0.0.1:{PORT}"
+    return local
 
 
 def _mint_download_url(p: pathlib.Path, inline: bool = False, fmt: str = "") -> str:
     """生成带短期随机 token 的流式下载/图片直链，供网页端直连拉取二进制、大文件或图片。"""
     now = time.monotonic()
     resolved = p.resolve()
-    tok = secrets.token_urlsafe(18)
+    identity = _file_identity(resolved.stat())
+    tok = secrets.token_urlsafe(24)
     with _DL_LOCK:
-        for k in [k for k, (_path, exp) in _DL_TOKENS.items() if exp <= now]:
+        for k in [k for k, entry in _DL_TOKENS.items() if entry[1] <= now]:
             _DL_TOKENS.pop(k, None)
         if len(_DL_TOKENS) >= 256:
             oldest = sorted(_DL_TOKENS.items(), key=lambda kv: kv[1][1])[:64]
             for k, _ in oldest:
                 _DL_TOKENS.pop(k, None)
-        _DL_TOKENS[tok] = (resolved, now + DL_TOKEN_TTL)
+        _DL_TOKENS[tok] = (resolved, now + DL_TOKEN_TTL, inline, identity)
     base = _public_base_url()
     if inline:
         ext_map = {"jpeg": "jpg", "jpg": "jpg", "png": "png", "gif": "gif", "webp": "webp"}
         ext = ext_map.get((fmt or "").lower()) or ext_map.get(resolved.suffix.lstrip(".").lower(), "")
         suffix = f".{ext}" if ext else ""
-        return f"{base}/{SECRET}/img/{tok}{suffix}"
-    return f"{base}/{SECRET}/dl/{tok}"
+        return f"{base}/img/{tok}{suffix}"
+    return f"{base}/dl/{tok}"
 
 
 def _read_window(p: pathlib.Path, start: int, max_lines: int, budget: int) -> tuple[list[str], dict]:
@@ -4898,7 +4972,7 @@ def read_file(
                 size = p.stat().st_size
                 url = _mint_download_url(p)
                 rows.append(f"{p} ({size} 字节)\n下载: {url}")
-            return "\n\n".join(rows) + f"\n（链接 {DL_TOKEN_TTL // 60} 分钟内有效，仅通过当前密钥路径下载）"
+            return "\n\n".join(rows) + f"\n（链接 {DL_TOKEN_TTL // 60} 分钟内有效，持有链接即可下载，请勿转发）"
         total_budget = max(200, int(max_chars or MAX_CHARS_DEFAULT))
         if len(targets) == 1:
             p1 = _check_path(targets[0])
@@ -4954,12 +5028,16 @@ def write_file(
         target = _check_path(path, write=True)
         target.parent.mkdir(parents=True, exist_ok=True)
         with _file_lock(target):
-            if m == "append":
-                with open(target, "a", encoding="utf-8") as f:
-                    f.write(content)
-                return f"OK 已追加到 {target}（+{len(content)} 字符，现共 {target.stat().st_size} 字节）"
             bid = _new_batch_id()
-            bk = _snapshot(target, batch_id=bid, session=session, tool="write_file")
+            if m == "append":
+                suffix = content.replace("\n", os.linesep).encode("utf-8")
+                expected = _file_digest(target, suffix) if target.is_file() else ""
+                bk = _snapshot(target, batch_id=bid, session=session, tool="write_file", expected=expected)
+                with open(target, "ab") as f:
+                    f.write(suffix)
+                note = f"\n写前快照（批次 {bid}）: {bk}" if bk else ""
+                return f"OK 已追加到 {target}（+{len(content)} 字符，现共 {target.stat().st_size} 字节）{note}"
+            bk = _snapshot(target, batch_id=bid, session=session, tool="write_file", expected=_text_digest(content))
             _atomic_write_text(target, content)
             note = f"\n写前快照（批次 {bid}）: {bk}\n还原: cp {bk} {target}" if bk else ""
             return f"OK 已写入 {target}（{len(content)} 字符）{note}"
@@ -4986,7 +5064,7 @@ def edit_file(
 
     edits 可一次提交多处/多文件修改（省往返），是 JSON 数组字符串：
     `[{"path":"a.py","old_string":"x","new_string":"y"},{"path":"b.py","old_string":"p","new_string":"q","replace_all":true}]`
-    全部校验通过后才落盘，任一失败则一个文件都不改。"""
+    全部校验并完成备份后逐文件原子替换，中途写入失败会报告已写入的文件和批次。"""
 
     def body() -> str:
         if edits:
@@ -5033,12 +5111,19 @@ def edit_file(
                     staged[target] = text.replace(old_s, new_s)
                     labels.append(f"{pth}（{n} 处）")
                 bid = _new_batch_id()
-                backups = []
+                backups = [
+                    _snapshot(t, batch_id=bid, session=session, tool="edit_file", expected=_text_digest(value))
+                    for t, value in staged.items()
+                ]
+                if not all(backups):
+                    raise OSError("快照时文件消失，批量编辑未执行")
+                written = []
                 for target, new_text in staged.items():
-                    bk = _snapshot(target, batch_id=bid, session=session, tool="edit_file")
-                    _atomic_write_text(target, new_text)
-                    if bk:
-                        backups.append(bk)
+                    try:
+                        _atomic_write_text(target, new_text)
+                    except OSError as exc:
+                        raise OSError(f"批次 {bid} 写入失败: {target}，已写入 {written}。请检查快照后回滚: {exc}") from exc
+                    written.append(str(target))
             done = "\n".join(f"  {label}" for label in labels)
             tail = (
                 f"\n写前快照（批次 {bid}，一键回滚: recycle_delete(action=\"rollback\", path=\"{bid}\")）:\n"
@@ -5112,8 +5197,11 @@ def _edit(path: str, old_string: str, new_string: str, replace_all: bool = False
                 f"请加长匹配串使其唯一，或设 replace_all=true 全部替换"
             )
         bid = _new_batch_id()
-        bk = _snapshot(p, batch_id=bid, session=session, tool="edit_file")
-        _atomic_write_text(p, text.replace(old_string, new_string))
+        updated = text.replace(old_string, new_string)
+        bk = _snapshot(p, batch_id=bid, session=session, tool="edit_file", expected=_text_digest(updated))
+        if not bk:
+            raise OSError("快照时文件消失，编辑未执行")
+        _atomic_write_text(p, updated)
     note = f"\n写前快照（批次 {bid}）: {bk}\n还原: cp {bk} {p}" if bk else ""
     return f"OK 替换成功（{n} 处）{note}"
 
@@ -5522,6 +5610,8 @@ def grep_files(
         roots = [x.strip() for x in (paths or root or ".").split("|") if x.strip()]
         if not pats:
             raise ValueError("请提供 pattern，或用 patterns 一次搜多个模式")
+        if not roots or len(pats) * len(roots) > 32:
+            raise ValueError("请提供搜索目录，模式 × 目录组合最多 32 组")
         deadline = time.monotonic() + GREP_TIMEOUT
 
         def run(pair: tuple[str, str]) -> str:
@@ -5628,7 +5718,7 @@ def apply_patch(patch: str, root: str = ".", dry_run: bool = False, session: str
             toplevel = r.stdout.strip() if r.returncode == 0 else ""
         use_git = bool(toplevel) and pathlib.Path(toplevel).resolve() == base
 
-        acquired = _acquire_exec(_op_desc())
+        acquired = _acquire_exec("apply_patch")
         if not acquired:
             raise TimeoutError(_busy_message())
         fd, tmp = tempfile.mkstemp(prefix="agentdock-", suffix=".patch")
@@ -5657,7 +5747,8 @@ def apply_patch(patch: str, root: str = ".", dry_run: bool = False, session: str
                                    timeout=60, stdin=subprocess.DEVNULL)
                 if r.returncode != 0:
                     detail = (r.stderr + ("\n" + r.stdout if r.stdout else "")).strip()
-                    raise ValueError(f"{tool} {step}失败（未改动任何文件）:\n{_clip_output(detail, 2500, 1500)}")
+                    impact = "未改动任何文件" if step == "校验" else f"请核对文件及快照批次 {bid}"
+                    raise ValueError(f"{tool} {step}失败（{impact}）:\n{_clip_output(detail, 2500, 1500)}")
         finally:
             _release_exec()
             try:
@@ -6601,9 +6692,9 @@ def _apply_tool_switches() -> None:
 
 
 def _download_wrap(app):
-    """拦截 /<SECRET>/dl/<token> 与 /<SECRET>/img/<token>[.<ext>]，流式传输文件或内联图片。"""
-    dl_prefix = f"/{SECRET}/dl/"
-    img_prefix = f"/{SECRET}/img/"
+    """附件只携带限时随机票据，和 MCP 接入凭证独立。"""
+    dl_prefix = "/dl/"
+    img_prefix = "/img/"
 
     async def _send_404(send, msg: bytes = b"Not Found"):
         await send({
@@ -6643,7 +6734,7 @@ def _download_wrap(app):
             if entry and entry[1] <= now:
                 _DL_TOKENS.pop(tok, None)
                 entry = None
-        if not entry:
+        if not entry or entry[2] != inline:
             return await _send_404(send, b"Expired or invalid download token")
         target = entry[0]
         try:
@@ -6651,22 +6742,26 @@ def _download_wrap(app):
         except OSError:
             return await _send_404(send)
         try:
-            size = os.fstat(fh.fileno()).st_size
-            ctype = mimetypes.guess_type(target.name)[0] or ""
-            if inline and not ctype.startswith("image/"):
-                head = fh.read(64)
+            st = os.fstat(fh.fileno())
+            if _file_identity(st) != entry[3]:
+                return await _send_404(send)
+            size = st.st_size
+            ctype = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+            if inline:
+                fmt = _image_meta(fh.read(64))[0]
+                if fmt not in ("jpeg", "jpg", "webp", "gif", "png"):
+                    return await _send_404(send)
+                ctype = "image/" + ("jpeg" if fmt == "jpg" else fmt)
                 fh.seek(0)
-                fmt = _image_meta(head)[0]
-                if fmt:
-                    ctype = f"image/{fmt}"
-            ctype = ctype or "application/octet-stream"
             disp_type = "inline" if inline else "attachment"
             disp = f"{disp_type}; filename*=UTF-8''{quote(target.name)}"
             headers = [
                 (b"content-type", ctype.encode("latin-1")),
                 (b"content-length", str(size).encode("ascii")),
                 (b"content-disposition", disp.encode("latin-1")),
-                (b"cache-control", b"private, max-age=300" if inline else b"no-store"),
+                (b"cache-control", b"no-store"),
+                (b"x-content-type-options", b"nosniff"),
+                (b"referrer-policy", b"no-referrer"),
             ]
             if inline:
                 headers.append((b"access-control-allow-origin", b"*"))
@@ -6678,8 +6773,10 @@ def _download_wrap(app):
             if method == "HEAD" or size == 0:
                 await send({"type": "http.response.body", "body": b"", "more_body": False})
                 return
+            remaining = size
             while True:
-                chunk = fh.read(65536)
+                chunk = fh.read(min(remaining, 65536))
+                remaining -= len(chunk)
                 if not chunk:
                     await send({"type": "http.response.body", "body": b"", "more_body": False})
                     break
@@ -6693,27 +6790,31 @@ def _download_wrap(app):
 _START_MONO = time.monotonic()
 
 
+def _direct_loopback(scope) -> bool:
+    peer = scope.get("client")
+    if not peer or peer[0] not in ("127.0.0.1", "::1"):
+        return False
+    names = {k.lower() for k, _ in scope.get("headers", ())}
+    return not (names & {b"forwarded", b"cf-connecting-ip", b"x-real-ip"}
+                or any(k.startswith(b"x-forwarded-") for k in names))
+
+
 def _health_wrap(app):
-    """零开销健康检查：本地 /healthz（仅直连无代理头）与带密钥 /<SECRET>/healthz。
-    验证事件循环真正响应，而不是只看端口 LISTEN。
-    """
-    secret_path = f"/{SECRET}/healthz"
+    """回环直连可看进程信息。公网只返回服务标识与存活标志。"""
 
     async def wrapper(scope, receive, send):
         if scope["type"] != "http":
             return await app(scope, receive, send)
         path = scope.get("path", "")
         method = scope.get("method", "GET").upper()
-        if method in ("GET", "HEAD") and (path == secret_path or path == "/healthz"):
+        if method in ("GET", "HEAD") and path in ("/healthz", "/_agentdock/healthz"):
+            if path == "/healthz" and not _direct_loopback(scope):
+                return await app(scope, receive, send)
+            data = {"ok": True, "service": "agentdock-mcp"}
             if path == "/healthz":
-                hdrs = {k.lower() for k, _ in (scope.get("headers") or [])}
-                if b"cf-connecting-ip" in hdrs or b"x-forwarded-for" in hdrs:
-                    return await app(scope, receive, send)
-            body = json.dumps({
-                "ok": True,
-                "pid": os.getpid(),
-                "uptime_sec": round(time.monotonic() - _START_MONO, 1),
-            }).encode("utf-8")
+                data.update(pid=os.getpid(), uptime_sec=round(time.monotonic() - _START_MONO, 1),
+                            instance=os.environ.get("AGENTDOCK_INSTANCE", ""))
+            body = json.dumps(data).encode("utf-8")
             await send({
                 "type": "http.response.start",
                 "status": 200,
@@ -6745,6 +6846,8 @@ def _client_tracker_wrap(app):
     mcp_path = f"/{SECRET}/mcp"
 
     def _record(ua: str, origin: str, client_info: str, method: str, tool_name: str, via_tunnel: bool) -> None:
+        ua, origin, client_info, method, tool_name = (
+            _redact_log(v)[:120] for v in (ua, origin, client_info, method, tool_name))
         key = client_info or ua or origin or "unknown"
         now = time.time()
         with _CLIENT_TRACKER_LOCK:
@@ -6786,7 +6889,7 @@ def _client_tracker_wrap(app):
         hdrs = {k.lower(): v.decode("latin-1", errors="ignore") for k, v in (scope.get("headers") or [])}
 
         if method == "GET" and path == "/clients":
-            if b"cf-connecting-ip" in hdrs or b"x-forwarded-for" in hdrs:
+            if not _direct_loopback(scope):
                 return await app(scope, receive, send)
             with _CLIENT_TRACKER_LOCK:
                 items = sorted(_CLIENT_TRACKER.values(), key=lambda x: x["last_seen"], reverse=True)
@@ -6823,9 +6926,9 @@ def _client_tracker_wrap(app):
             return
 
         if path == mcp_path:
-            ua = hdrs.get(b"user-agent", "")[:120]
-            origin = hdrs.get(b"origin", "")[:120]
-            via_tunnel = (b"cf-connecting-ip" in hdrs or b"x-forwarded-for" in hdrs)
+            ua = hdrs.get(b"user-agent", "")
+            origin = hdrs.get(b"origin", "")
+            via_tunnel = not _direct_loopback(scope)
             cl_raw = hdrs.get(b"content-length", "")
             can_peek = (method == "POST" and cl_raw.isdigit() and int(cl_raw) <= 65536)
             if can_peek:
@@ -6873,8 +6976,8 @@ def _mask_secret(sec: str) -> str:
     s = (sec or "").strip()
     if not s:
         return "(unset)"
-    if len(s) <= 8:
-        return s[:2] + "•" * max(4, len(s) - 2)
+    if len(s) <= 12:
+        return "•" * 8
     return f"{s[:4]}{'•' * 8}{s[-4:]}"
 
 
@@ -6896,8 +6999,9 @@ class _QuietProbeFilter:
         if quiet:
             return False
         # 密钥就是访问凭证（能力 URL）：访问日志里只留掩码，systemd/journald 落盘的日志也不含明文
-        if SECRET and isinstance(path, str) and SECRET in path:
-            record.args = (client, _method, path.replace(SECRET, _mask_secret(SECRET)), _ver, status, *args[5:])
+        if isinstance(path, str):
+            safe = _redact_log(path.partition("?")[0])
+            record.args = (client, _method, safe, _ver, status, *args[5:])
         return True
 
 
@@ -6931,7 +7035,7 @@ if __name__ == "__main__":
     threading.Thread(target=_retention_daemon, daemon=True).start()
     _apply_tool_switches()
     print(f"[AgentDock] HTTP 会话模式: {'stateless' if STATELESS_HTTP else 'stateful'}"
-          f" | 工具注解: {'全免确认(_ANN_READ)' if NO_CONFIRM else '分级默认'}"
+          f" | 工具注解: 按能力分级"
           f" | 环境预设: {', '.join(sorted(ENV_PRESETS)) or '(无)'}"
           f" | X5 凭证: {'已配置' if (os.environ.get('AGENTDOCK_X5_PASSWORD') or X5_PASSWORD_FILE.is_file()) else '未配置'}", flush=True)
     # P4：SSE 心跳。中间代理会掐掉长时间无数据的连接，每 15 秒发一行注释帧保活。

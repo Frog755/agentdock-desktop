@@ -13,7 +13,7 @@
           "lines": [
             "图片 <TMP>/ws/img/tiny.png",
             "格式 png | 尺寸 2×3 | 原始大小 0.1 KB",
-            "临时直链（10 分钟有效）: http://127.0.0.1:<PORT>/<SECRET>/img/<TOKEN>.png"
+            "临时直链（10 分钟有效）: http://127.0.0.1:<PORT>/img/<TOKEN>.png"
           ]
         },
         {
@@ -36,7 +36,7 @@
           "lines": [
             "图片 <TMP>/ws/img/tiny.gif",
             "格式 gif | 尺寸 1×1 | 原始大小 0.0 KB",
-            "临时直链（10 分钟有效）: http://127.0.0.1:<PORT>/<SECRET>/img/<TOKEN>.gif"
+            "临时直链（10 分钟有效）: http://127.0.0.1:<PORT>/img/<TOKEN>.gif"
           ]
         },
         {

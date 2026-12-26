@@ -7,6 +7,7 @@ import hmac
 import json
 import os
 import pathlib
+import re
 import secrets
 import sys
 import time
@@ -26,8 +27,10 @@ from .config import (
     evaluate_secret,
     generate_secret,
     legacy_env_path,
+    public_base_url,
     load_config,
     save_config,
+    resolve_runtime_backend,
 )
 from .docs_bundle import ensure_installed_docs
 from .platform_compat import (
@@ -46,44 +49,33 @@ from . import __version__
 from .updater import UpdateManager, detect_install_mode, normalize_github_mirror
 
 _UI_PATH = pathlib.Path(__file__).resolve().parent / "ui" / "index.html"
-_ALLOWED_LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
-_ALLOWED_HOST_HEADERS = frozenset({"127.0.0.1", "localhost", "::1", "testserver"})
+_LOCAL_AUTHORITY = re.compile(r"(127\.0\.0\.1|localhost|\[::1\])(?::([0-9]{1,5}))?", re.I | re.ASCII)
 
 
 def _parse_host_header(raw_host: str) -> tuple[Optional[str], Optional[int]]:
-    if not raw_host:
+    match = _LOCAL_AUTHORITY.fullmatch(raw_host)
+    if not match:
         return None, None
-    try:
-        parsed = urlsplit(f"//{raw_host.strip()}")
-        if parsed.username is not None or parsed.password is not None:
-            return "", None
-        return (parsed.hostname or "").lower(), parsed.port
-    except ValueError:
-        return "", None
+    port = int(match[2]) if match[2] else None
+    if port is not None and not 1 <= port <= 65535:
+        return None, None
+    return match[1].lower().strip("[]"), port
 
 
-def _is_valid_local_origin(origin: str, req_host: Optional[str], req_port: Optional[int]) -> bool:
-    raw = origin.strip()
-    if not raw or raw.lower() == "null":
+def _same_origin(value: str, scheme: str, host: str, port: Optional[int], *, referer: bool = False) -> bool:
+    if not value or any(ord(c) <= 32 for c in value):
         return False
     try:
-        parsed = urlsplit(raw)
+        parsed = urlsplit(value)
     except ValueError:
         return False
-    if parsed.scheme not in ("http", "https"):
+    if parsed.scheme != scheme or scheme not in ("http", "https"):
         return False
-    if parsed.username is not None or parsed.password is not None:
+    if not referer and value.lower() != f"{scheme}://{parsed.netloc.lower()}":
         return False
-    if parsed.path not in ("", "/") or parsed.query or parsed.fragment:
-        return False
-    hostname = (parsed.hostname or "").lower()
-    if hostname not in _ALLOWED_LOCAL_HOSTS:
-        return False
-    if req_host and req_host != "testserver" and req_port is not None:
-        origin_port = parsed.port if parsed.port is not None else (443 if parsed.scheme == "https" else 80)
-        if origin_port != req_port:
-            return False
-    return True
+    other_host, other_port = _parse_host_header(parsed.netloc)
+    default = 443 if scheme == "https" else 80
+    return other_host == host and (other_port or default) == (port or default)
 
 
 class LocalhostSecurityMiddleware:
@@ -97,30 +89,40 @@ class LocalhostSecurityMiddleware:
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
 
-        headers = {k.decode("latin1").lower(): v.decode("latin1") for k, v in scope.get("headers", [])}
+        headers = {}
+        for key, value in scope.get("headers", []):
+            name = key.decode("latin1").lower()
+            if name not in {"host", "origin", "referer", "sec-fetch-site", "x-agentdock-csrf"}:
+                continue
+            if name in headers or not value:
+                res = JSONResponse({"ok": False, "error": "invalid security header"}, status_code=403)
+                return await res(scope, receive, send)
+            headers[name] = value.decode("latin1")
         req_host, req_port = _parse_host_header(headers.get("host", ""))
-        if req_host is not None and req_host not in _ALLOWED_HOST_HEADERS:
+        scheme = scope.get("scheme", "http")
+        server = scope.get("server")
+        effective_port = req_port or (443 if scheme == "https" else 80)
+        if not req_host or (server and server[1] is not None and server[1] != effective_port):
             res = JSONResponse({"ok": False, "error": "forbidden host"}, status_code=403)
             return await res(scope, receive, send)
 
-        method = scope.get("method", "GET").upper()
-        if method in ("POST", "PUT", "DELETE", "PATCH"):
-            origin = headers.get("origin", "")
-            referer = headers.get("referer", "")
-            sec_fetch_site = headers.get("sec-fetch-site", "").strip().lower()
-
-            if sec_fetch_site and sec_fetch_site not in ("same-origin", "none"):
+        origin = headers.get("origin")
+        if origin and not _same_origin(origin, scheme, req_host, req_port):
+            res = JSONResponse({"ok": False, "error": "forbidden origin"}, status_code=403)
+            return await res(scope, receive, send)
+        if scope.get("method", "GET").upper() in ("POST", "PUT", "DELETE", "PATCH"):
+            referer = headers.get("referer")
+            sec_fetch_site = headers.get("sec-fetch-site", "").lower()
+            if (sec_fetch_site and sec_fetch_site not in ("same-origin", "none")) or (
+                referer and not _same_origin(referer, scheme, req_host, req_port, referer=True)
+            ):
                 res = JSONResponse({"ok": False, "error": "forbidden cross-site request"}, status_code=403)
-                return await res(scope, receive, send)
-
-            if origin and not _is_valid_local_origin(origin, req_host, req_port):
-                res = JSONResponse({"ok": False, "error": "forbidden origin"}, status_code=403)
                 return await res(scope, receive, send)
 
             # Enforce per-session CSRF token for browser-originated mutating calls
             if (origin or referer or sec_fetch_site) and self.csrf_token:
                 supplied = headers.get("x-agentdock-csrf", "")
-                if not supplied or not hmac.compare_digest(supplied, self.csrf_token):
+                if not supplied.isascii() or not hmac.compare_digest(supplied, self.csrf_token):
                     res = JSONResponse({"ok": False, "error": "forbidden csrf token"}, status_code=403)
                     return await res(scope, receive, send)
 
@@ -220,6 +222,8 @@ def _apply_config_patch(cfg: AgentDockConfig, body: dict[str, Any]) -> tuple[Opt
         if "github_mirror" in body
         else cfg.github_mirror,
     )
+    if updated.public_domain and not public_base_url(updated.public_domain):
+        return None, "公网域名格式无效，请仅填写主机名与可选端口"
     return updated, None
 
 
@@ -238,13 +242,13 @@ def create_control_app(
         meta_tag = f'<meta name="ad-csrf" content="{csrf_token}" />\n</head>'
         if "</head>" in html:
             html = html.replace("</head>", meta_tag, 1)
-        return HTMLResponse(html)
+        return HTMLResponse(html, headers={"Cache-Control": "no-store"})
 
     async def api_health(_request: Request) -> JSONResponse:
         return JSONResponse({"ok": True, "service": "agentdock-control"})
 
     async def bootstrap(_request: Request) -> JSONResponse:
-        cfg = supervisor.cfg
+        cfg = supervisor.saved_cfg
         status = await asyncio.to_thread(supervisor.probe_status, True, True)
         cf = find_cloudflared()
         inst = detect_install_mode()
@@ -270,7 +274,7 @@ def create_control_app(
             "autostart_enabled": is_autostart_enabled(),
             "config": cfg.to_public_dict(include_secrets=False),
             "status": status,
-        })
+        }, headers={"Cache-Control": "no-store"})
 
     async def api_secret_generate(request: Request) -> JSONResponse:
         body, err_res = await _read_json_dict(request, allow_empty=True)
@@ -284,7 +288,7 @@ def create_control_app(
         except (TypeError, ValueError):
             return JSONResponse({"ok": False, "error": "length 必须是整数"}, status_code=400)
         sec = generate_secret(length)
-        return JSONResponse({"ok": True, "secret": sec, "eval": evaluate_secret(sec)})
+        return JSONResponse({"ok": True, "secret": sec, "eval": evaluate_secret(sec)}, headers={"Cache-Control": "no-store"})
 
     async def api_secret_validate(request: Request) -> JSONResponse:
         body, err_res = await _read_json_dict(request)
@@ -305,6 +309,13 @@ def create_control_app(
         if err_res is not None or body is None:
             return err_res  # type: ignore[return-value]
         body.setdefault("onboarding_completed", True)
+        return await asyncio.to_thread(persist, body)
+
+    def persist(body: dict) -> JSONResponse:
+        with supervisor.control_lock:
+            return save_and_apply(body)
+
+    def save_and_apply(body: dict) -> JSONResponse:
         if body.get("reset_onboarding"):
             cfg = load_config()
             cfg.onboarding_completed = False
@@ -313,7 +324,7 @@ def create_control_app(
             return JSONResponse({"ok": True, "config": cfg.to_public_dict(include_secrets=False)})
 
         # Preserve existing secret/token if client sent empty placeholder when editing other settings
-        cur = supervisor.cfg
+        cur = supervisor.saved_cfg
         if not str(body.get("secret", "")).strip() and cur.secret:
             body["secret"] = cur.secret
         if not str(body.get("tunnel_token", "")).strip() and cur.tunnel_token and body.get("keep_tunnel_token", True):
@@ -325,22 +336,23 @@ def create_control_app(
 
         save_config(updated)
         supervisor.update_config(updated)
-        if supervisor.backend() == "systemd":
+        if resolve_runtime_backend(updated) == "systemd":
             sync_legacy_env(updated)
 
         if "autostart" in body:
             set_autostart(updated.autostart)
 
         action_res = None
-        if body.get("start_now"):
-            action_res = await asyncio.to_thread(supervisor.restart_all if updated.onboarding_completed else supervisor.start_all)
-        elif body.get("restart_now"):
-            action_res = await asyncio.to_thread(supervisor.restart_all)
+        if body.get("start_now") or body.get("restart_now"):
+            try:
+                action_res = supervisor.restart_all()
+            except (OSError, RuntimeError) as exc:
+                action_res = {"ok": False, "detail": supervisor._redact_text(str(exc))}
 
         return JSONResponse({
             "ok": True,
             "config": updated.to_public_dict(include_secrets=False),
-            "action": action_res,
+            "action": supervisor._safe_snapshot(action_res),
         })
 
     async def api_status(request: Request) -> JSONResponse:
@@ -349,6 +361,26 @@ def create_control_app(
         max_age = 0.0 if request.query_params.get("fresh") == "1" else 30.0
         snap = await asyncio.to_thread(supervisor.probe_status, inc_pub, inc_clash, max_age)
         return JSONResponse({"ok": True, "status": snap})
+
+    # Lazy fan-out. Readers share one in-flight task and one serialized message per profile.
+    streams = {}
+
+    async def sample(clash: bool):
+        version = supervisor.status_version
+        snap = await asyncio.to_thread(supervisor.probe_status, True, clash, 30.0)
+        payload = json.dumps({"ok": True, "status": snap}, ensure_ascii=False, separators=(",", ":"))
+        return version, time.monotonic(), f"event: status\ndata: {payload}\n\n"
+
+    async def event_snapshot(clash: bool):
+        task = streams.get(clash)
+        if task and task.done() and not task.cancelled() and task.exception() is None:
+            version, sampled, message = task.result()
+            age = time.monotonic() - sampled
+            if age < 0.5 or (age < 3 and version == supervisor.status_version):
+                return version, sampled, message
+        if not task or task.done():
+            task = streams[clash] = asyncio.create_task(sample(clash))
+        return await asyncio.shield(task)
 
     async def api_events(request: Request) -> Response:
         """Server-sent events: push a status snapshot whenever the supervisor reports a change, at least every 3 s."""
@@ -359,11 +391,12 @@ def create_control_app(
             # Recycle the connection every 5 minutes; EventSource reconnects on its own.
             deadline = time.monotonic() + 300.0
             while not supervisor.closed and time.monotonic() < deadline:
-                snap = await asyncio.to_thread(supervisor.probe_status, True, inc_clash, 30.0)
-                version = supervisor.status_version
-                payload = json.dumps({"ok": True, "status": snap}, ensure_ascii=False, separators=(",", ":"))
-                yield f"event: status\ndata: {payload}\n\n"
-                await asyncio.to_thread(supervisor.wait_change, version, 3.0)
+                version, sampled, message = await event_snapshot(inc_clash)
+                yield message
+                while not supervisor.closed and time.monotonic() - sampled < 3:
+                    await asyncio.sleep(0.25)
+                    if version != supervisor.status_version and time.monotonic() - sampled >= 0.5:
+                        break
 
         return StreamingResponse(
             stream(),
@@ -383,8 +416,11 @@ def create_control_app(
         fn = fn_map.get(name)
         if fn is None:
             return JSONResponse({"ok": False, "error": f"unknown action {name}"}, status_code=404)
-        res = await asyncio.to_thread(fn)
-        return JSONResponse(res)
+        try:
+            res = await asyncio.to_thread(fn)
+        except (OSError, RuntimeError) as exc:
+            res = {"ok": False, "detail": str(exc)}
+        return JSONResponse(supervisor._safe_snapshot(res))
 
     async def api_clash_switch(request: Request) -> JSONResponse:
         body, err_res = await _read_json_dict(request)
@@ -407,13 +443,7 @@ def create_control_app(
         return JSONResponse({"ok": True, "source": source, "lines": items})
 
     async def api_reveal_endpoints(_request: Request) -> JSONResponse:
-        snap = await asyncio.to_thread(supervisor.probe_status, False, False)
-        return JSONResponse({
-            "ok": True,
-            "secret": supervisor.cfg.secret,
-            "local_mcp": snap["endpoints"]["local_mcp"],
-            "public_mcp": snap["endpoints"]["public_mcp"],
-        })
+        return JSONResponse({"ok": True, **supervisor.reveal_endpoints()}, headers={"Cache-Control": "no-store"})
 
     async def api_browse_folder(_request: Request) -> JSONResponse:
         def _pick() -> str:

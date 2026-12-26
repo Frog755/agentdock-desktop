@@ -10,6 +10,7 @@ import math
 import os
 import pathlib
 import re
+import secrets
 import socket
 import ssl
 import subprocess
@@ -26,8 +27,9 @@ from typing import Any, Callable, Optional
 from .config import (
     AgentDockConfig,
     agentdock_env_vars,
+    public_base_url,
     build_server_env,
-    mask_secret,
+    write_private_file,
     resolve_runtime_backend,
 )
 from .platform_compat import (
@@ -237,6 +239,15 @@ def _clash_api_candidates(configured: str) -> list[str]:
     return cands
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _gateway_ok(code: int, data: dict) -> bool:
+    return code == 200 and data.get("service") == "agentdock-mcp" and data.get("ok") is True
+
+
 def _http_get_json(url: str, timeout: float = 2.5, headers: Optional[dict[str, str]] = None) -> tuple[int, dict[str, Any], float]:
     """Perform a direct HTTP GET without inheriting system proxies."""
     t0 = time.perf_counter()
@@ -248,11 +259,15 @@ def _http_get_json(url: str, timeout: float = 2.5, headers: Optional[dict[str, s
             sock_path, _, rel_path = without_scheme.partition("|")
         code, data = _unix_http_request(sock_path, "GET", rel_path or "/", timeout=timeout)
         return code, data, round((time.perf_counter() - t0) * 1000, 1)
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    req = urllib.request.Request(url, headers=headers or {}, method="GET")
+    health = url.endswith("/healthz")
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), *([_NoRedirect()] if health else []))
     try:
+        req = urllib.request.Request(url, headers=headers or {}, method="GET")
         with opener.open(req, timeout=timeout) as resp:
-            raw = resp.read().decode("utf-8", errors="replace")
+            raw = resp.read(8193 if health else -1)
+            if health and len(raw) > 8192:
+                raise ValueError("健康响应过大")
+            raw = raw.decode("utf-8", errors="replace")
             ms = round((time.perf_counter() - t0) * 1000, 1)
             data = json.loads(raw) if raw.strip().startswith("{") else {"raw": raw}
             return resp.status, data, ms
@@ -264,26 +279,13 @@ def _http_get_json(url: str, timeout: float = 2.5, headers: Optional[dict[str, s
         return 0, {"error": str(e)}, ms
 
 
-def _probe_public_healthz(url: str, secret: str = "", timeout: float = 4.5) -> tuple[int, float, str]:
-    """Probe public /<SECRET>/healthz URL using HEAD first to minimize tunnel traffic."""
-    t0 = time.perf_counter()
-    base = url.rstrip("/")
-    target = f"{base}/{secret}/healthz" if secret else f"{base}/healthz"
-    for method in ("HEAD", "GET"):
-        req = urllib.request.Request(target, headers={"Cache-Control": "no-cache"}, method=method)
-        try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                ms = round((time.perf_counter() - t0) * 1000, 1)
-                return resp.status, ms, ""
-        except urllib.error.HTTPError as e:
-            if method == "HEAD" and e.code in (405, 501):
-                continue
-            ms = round((time.perf_counter() - t0) * 1000, 1)
-            return e.code, ms, str(e)
-        except Exception as e:
-            ms = round((time.perf_counter() - t0) * 1000, 1)
-            return 0, ms, str(e)
-    return 0, round((time.perf_counter() - t0) * 1000, 1), "probe failed"
+def _probe_public_healthz(url: str, timeout: float = 4.5) -> tuple[int, float, str]:
+    """Require the gateway's response, not a redirect or generic HTTP success page."""
+    code, data, ms = _http_get_json(url.rstrip("/") + "/_agentdock/healthz", timeout=timeout,
+                                    headers={"Cache-Control": "no-cache"})
+    if _gateway_ok(code, data):
+        return code, ms, ""
+    return code, ms, str(data.get("error") or "未收到 AgentDock 网关的健康响应")[:160]
 
 
 def _find_free_port(preferred: int = 20241) -> int:
@@ -321,8 +323,16 @@ def sync_legacy_env(cfg: AgentDockConfig) -> Optional[pathlib.Path]:
     for k, v in updates.items():
         if k not in seen and v != "":
             out.append(f"{k}={v}")
-    env_file.write_text("\n".join(out) + "\n", encoding="utf-8")
-    return env_file
+    return write_private_file(env_file, "\n".join(out) + "\n")
+
+
+def _serialized(method):
+    """Single writer for service lifecycle. Never hold the log reader lock across a wait."""
+    @functools.wraps(method)
+    def run(self, *args, **kwargs):
+        with self.control_lock:
+            return method(self, *args, **kwargs)
+    return run
 
 
 class AgentDockSupervisor:
@@ -334,7 +344,12 @@ class AgentDockSupervisor:
         on_alert: Optional[AlertCallback] = None,
         enable_watchdog_loop: bool = True,
     ) -> None:
-        self.cfg = cfg
+        self.cfg = self.saved_cfg = cfg
+        self.control_lock = threading.RLock()
+        self._instance = ""
+        self._generation = self._saved_generation = 1
+        self._applied_generation = 0
+        self._all_logs: collections.deque[str] = collections.deque(maxlen=1600)
         self._lock = threading.RLock()
         self._on_alert = on_alert
         self._server_proc: Optional[subprocess.Popen] = None
@@ -366,11 +381,40 @@ class AgentDockSupervisor:
             self._watchdog_thread = threading.Thread(target=self._watchdog_loop, daemon=True)
             self._watchdog_thread.start()
 
+    @_serialized
     def update_config(self, cfg: AgentDockConfig) -> None:
         with self._lock:
-            self.cfg = cfg
+            self.saved_cfg = cfg
+            self._saved_generation += 1
+            if not (self._wanted_running or self._server_proc or self._tunnel_proc or self.backend() == "systemd"):
+                self._adopt_saved()
             self._pub_cache = None
         self._notify_change()
+
+    def _adopt_saved(self) -> None:
+        with self._lock:
+            self.cfg = self.saved_cfg
+            self._generation = self._saved_generation
+            self._applied_generation = 0
+            self._conditions.clear()
+            self._pub_cache = None
+            self._live_quick_url = ""
+
+    def _public_base(self) -> str:
+        if self.cfg.tunnel_mode == "off":
+            return ""
+        if self.cfg.tunnel_mode == "quick":
+            return self._live_quick_url
+        return public_base_url(self.cfg.public_domain)
+
+    def reveal_endpoints(self) -> dict[str, str]:
+        with self._lock:
+            base, secret = self._public_base(), self.cfg.secret
+            return {
+                "secret": secret,
+                "local_mcp": self.cfg.mcp_local_url() if secret else "",
+                "public_mcp": f"{base.rstrip('/')}/{secret}/mcp" if base and secret else "",
+            }
 
     def backend(self) -> str:
         return resolve_runtime_backend(self.cfg)
@@ -396,13 +440,15 @@ class AgentDockSupervisor:
 
     def _redact_text(self, text: str) -> str:
         out = text
-        sec = (self.cfg.secret or "").strip()
-        if len(sec) >= 4:
-            out = out.replace(sec, mask_secret(sec))
-        tok = (self.cfg.tunnel_token or "").strip()
-        if len(tok) >= 8:
-            out = out.replace(tok, mask_secret(tok))
-        out = re.sub(r"(--token(?:=|\s+))([^\s\"']+)", r"\1[REDACTED]", out)
+        # A rotation can extend the old secret while it is still in use.
+        credentials = {v for cfg in (self.cfg, self.saved_cfg)
+                       for v in (cfg.secret, cfg.tunnel_token) if v}
+        for value in sorted(credentials, key=len, reverse=True):
+            out = out.replace(value, "[REDACTED]")
+        out = re.sub(r"/[^/\s]+/(mcp|healthz)(?=[/?#\s\"'\])]|$)", r"/[REDACTED]/\1", out)
+        out = re.sub(r"/(dl|img)/[A-Za-z0-9_-]+", r"/\1/[REDACTED]", out)
+        out = re.sub(r'''(?i)((?:--token|TUNNEL_TOKEN|AGENTDOCK_SECRET|PASSWORD)(?:=|\s+)["']?)[^\s"']+''',
+                     r"\1[REDACTED]", out)
         return out
 
     def _emit_log(self, source: str, line: str) -> None:
@@ -411,12 +457,13 @@ class AgentDockSupervisor:
         with self._lock:
             dq = self._logs.setdefault(source, collections.deque(maxlen=400))
             dq.append(msg)
+            self._all_logs.append(f"[{source}] {msg}")
 
     def _alert(self, level: str, title: str, message: str) -> None:
         self._emit_log("watchdog", f"[{level.upper()}] {title}: {message}")
         if self._on_alert is not None:
             try:
-                self._on_alert(level, title, message)
+                self._on_alert(level, self._redact_text(title), self._redact_text(message))
             except Exception:
                 pass
 
@@ -434,10 +481,13 @@ class AgentDockSupervisor:
                     m = _QUICK_TUNNEL_RE.search(text)
                     if m:
                         with self._lock:
-                            self._live_quick_url = m.group(0)
+                            if self._tunnel_proc is proc and self.cfg.tunnel_mode == "quick":
+                                self._live_quick_url = m.group(0)
                     cm = _REG_CONN_RE.search(text)
                     if cm:
                         with self._lock:
+                            if self._tunnel_proc is not proc:
+                                continue
                             self._conn_meta[int(cm.group("idx"))] = {
                                 "ip": cm.group("ip"),
                                 "location": cm.group("loc"),
@@ -461,6 +511,7 @@ class AgentDockSupervisor:
             if not srv_path.is_file():
                 return False, f"server script not found: {srv_path}"
             env = build_server_env(self.cfg)
+            self._instance = env["AGENTDOCK_INSTANCE"] = secrets.token_hex(16)
             if getattr(sys, "frozen", False):
                 cmd = [sys.executable, "--run-mcp-server"]
             else:
@@ -496,7 +547,7 @@ class AgentDockSupervisor:
             return [
                 str(cf_bin), "tunnel", *common,
                 "--protocol", protocol, "--edge-ip-version", "4",
-                "run", "--token", self.cfg.tunnel_token,
+                "run",
             ]
         if mode == "named_config":
             args = [str(cf_bin), "tunnel", *common, "--protocol", protocol, "--edge-ip-version", "4", "run"]
@@ -525,8 +576,14 @@ class AgentDockSupervisor:
             self._live_quick_url = ""
             proto = "http2" if self.cfg.tunnel_protocol in ("auto", "http2") else "quic"
             argv = self._build_tunnel_argv(cf, proto)
+            env = os.environ.copy()
+            for name in ("TUNNEL_TOKEN", "AGENTDOCK_SECRET", "AGENTDOCK_TUNNEL_TOKEN", "AGENTDOCK_INSTANCE",
+                         "AGENTDOCK_X5_PASSWORD", "AGENTDOCK_SSH_PASSWORD"):
+                env.pop(name, None)
+            if self.cfg.tunnel_mode == "named_token":
+                env["TUNNEL_TOKEN"] = self.cfg.tunnel_token
             self._tunnel_proc = subprocess.Popen(
-                argv,
+                argv, env=env,
                 cwd=str(get_config_dir()),
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
@@ -546,7 +603,6 @@ class AgentDockSupervisor:
     def _stop_managed_proc(self, attr: str) -> None:
         with self._lock:
             proc: Optional[subprocess.Popen] = getattr(self, attr)
-            setattr(self, attr, None)
         if proc is None:
             return
         try:
@@ -561,11 +617,18 @@ class AgentDockSupervisor:
                     except Exception:
                         pass
         finally:
-            try:
-                if proc.stdout is not None:
-                    proc.stdout.close()
-            except Exception:
-                pass
+            if proc.poll() is None:
+                raise RuntimeError(f"进程 {proc.pid} 未确认停止，保留进程记录")
+            with self._lock:
+                if getattr(self, attr) is proc:
+                    setattr(self, attr, None)
+                    if attr == "_tunnel_proc":
+                        self._live_quick_url = ""
+                        self._conn_meta.clear()
+                    else:
+                        self._applied_generation = 0
+            if proc.stdout is not None:
+                proc.stdout.close()
 
     def _systemctl(self, *args: str, timeout: float = 15.0) -> tuple[int, str]:
         try:
@@ -588,12 +651,22 @@ class AgentDockSupervisor:
                 if proc is not None and proc.poll() is not None:
                     return False
             code, data, _ = _http_get_json(f"http://127.0.0.1:{self.cfg.port}/healthz", timeout=0.6)
-            if code == 200 and bool(data.get("ok")):
-                return True
+            if _gateway_ok(code, data):
+                if not check_proc or (self._instance and data.get("instance") == self._instance):
+                    self._applied_generation = self._generation
+                    return True
             time.sleep(0.15)
         return False
 
+    @_serialized
     def start_all(self) -> dict[str, Any]:
+        if self.closed:
+            return {"ok": False, "detail": "控制器已关闭"}
+        if self._generation != self._saved_generation:
+            stopped = self.stop_all()
+            if not stopped["ok"]:
+                return stopped
+            self._adopt_saved()
         self._wanted_running = True
         with self._lock:
             self._pub_cache = None
@@ -602,7 +675,7 @@ class AgentDockSupervisor:
         self._notify_change()
         if self.backend() == "systemd":
             rc1, out1 = self._systemctl("start", "agentdock-server.service")
-            rc2, out2 = self._systemctl("start", "agentdock-tunnel.service")
+            rc2, out2 = self._systemctl("stop" if self.cfg.tunnel_mode == "off" else "start", "agentdock-tunnel.service")
             self._systemctl("start", "agentdock-watchdog.timer")
             ready = self._wait_server_ready(4.0, check_proc=False) if rc1 == 0 else False
             ok = (rc1 == 0 and rc2 == 0 and ready)
@@ -615,6 +688,7 @@ class AgentDockSupervisor:
         detail = f"{msg1}; {msg2}" + ("" if ready or not ok1 else "; server healthz pending/failed")
         return {"ok": ok1 and ok2 and ready, "backend": "managed", "ready": ready, "detail": detail}
 
+    @_serialized
     def stop_all(self) -> dict[str, Any]:
         self._wanted_running = False
         with self._lock:
@@ -635,7 +709,10 @@ class AgentDockSupervisor:
         self._emit_log("watchdog", "managed stop_all completed")
         return {"ok": True, "backend": "managed", "detail": "stopped"}
 
+    @_serialized
     def restart_server(self) -> dict[str, Any]:
+        if self.closed:
+            return {"ok": False, "detail": "控制器已关闭"}
         with self._lock:
             self._pub_cache = None
             self._restart["server"].reset()
@@ -650,7 +727,12 @@ class AgentDockSupervisor:
         ready = self._wait_server_ready(6.0, check_proc=True) if ok else False
         return {"ok": ok and ready, "backend": "managed", "ready": ready, "detail": msg}
 
+    @_serialized
     def restart_tunnel(self) -> dict[str, Any]:
+        if self.closed:
+            return {"ok": False, "detail": "控制器已关闭"}
+        if self.cfg.tunnel_mode == "off":
+            return {"ok": False, "detail": "公网隧道已关闭"}
         with self._lock:
             self._pub_cache = None
             self._restart["tunnel"].reset()
@@ -663,12 +745,17 @@ class AgentDockSupervisor:
         ok, msg = self._start_managed_tunnel()
         return {"ok": ok, "backend": "managed", "detail": msg}
 
+    @_serialized
     def restart_all(self) -> dict[str, Any]:
+        if self.closed:
+            return {"ok": False, "detail": "控制器已关闭"}
+        if self._generation != self._saved_generation:
+            return self.start_all()
         with self._lock:
             self._pub_cache = None
         if self.backend() == "systemd":
             rc1, out1 = self._systemctl("restart", "agentdock-server.service", timeout=20.0)
-            rc2, out2 = self._systemctl("restart", "agentdock-tunnel.service", timeout=20.0)
+            rc2, out2 = self._systemctl("stop" if self.cfg.tunnel_mode == "off" else "restart", "agentdock-tunnel.service", timeout=20.0)
             ready = self._wait_server_ready(4.0, check_proc=False) if rc1 == 0 else False
             return {"ok": rc1 == 0 and rc2 == 0 and ready, "backend": "systemd", "ready": ready, "detail": f"{out1} {out2}".strip()}
         self._stop_managed_proc("_tunnel_proc")
@@ -810,31 +897,26 @@ class AgentDockSupervisor:
             return False, str(e)
 
     @staticmethod
-    def _summarize_args(tool: str, args: dict[str, Any] | None) -> str:
-        if not isinstance(args, dict) or not args:
-            return tool
-        if tool in ("read_file", "write_file", "edit_file", "list_dir", "recycle_delete", "view_image"):
-            target = str(args.get("path") or args.get("paths") or args.get("action") or "").strip()
-            if tool == "read_file" and (args.get("offset") or args.get("limit")):
-                off = args.get("offset", 1)
-                lim = args.get("limit", "")
-                target = f"{target} · L{off}" + (f"+{lim}" if lim else "")
-            return (target or tool)[:120]
-        if tool in ("run_command", "run_background", "ssh_x5"):
-            cmd = str(args.get("command") or "").strip().replace("\n", " ")
-            return (cmd or tool)[:120]
-        if tool in ("grep_files", "search_files"):
-            pat = str(args.get("pattern") or "")
-            root = str(args.get("path") or args.get("root") or ".")
-            return (f"{pat} ({root})" if pat else root)[:120]
-        if tool in ("computer_use", "memory", "process"):
-            act = str(args.get("action") or "")
-            detail = args.get("query") or args.get("key") or args.get("text") or args.get("pid") or ""
-            if args.get("x") is not None and args.get("y") is not None:
-                detail = f"({args['x']}, {args['y']})"
-            return (f"{act} {detail}".strip() or tool)[:120]
-        parts = [f"{k}={v}" for k, v in list(args.items())[:3] if v not in ("", None)]
-        return (" · ".join(parts) or tool)[:120]
+    def _activity_rule(record: dict) -> str:
+        rule = record.get("rule")
+        return rule if rule in ("B0", "SENSITIVE", "rm", "netguard", "guard") else ""
+
+    @staticmethod
+    def _activity_args(record: dict) -> dict:
+        args = record.get("args")
+        if not isinstance(args, dict):
+            return {}
+        allowed = {"count", "limit", "timeout", "dry_run", "depth", "parallel", "max_results", "max_chars",
+                   "offset", "context", "files_only", "detach_after", "download_link", "replace_all", "lines"}
+        return {k: v for k, v in args.items() if k in allowed and type(v) in (int, float, bool)}
+
+    @staticmethod
+    def _summarize_args(tool: str, args: dict) -> str:
+        if args.get("dry_run"):
+            return "预演"
+        if args.get("count"):
+            return f"{args['count']} 条命令"
+        return tool
 
     def _probe_activity(
         self, local_ok: bool = True
@@ -910,7 +992,7 @@ class AgentDockSupervisor:
                         "id": str(ac.get("id", "") or ""),
                         "tool": str(ac.get("tool", "") or ""),
                         "platform": _plat_of(ua),
-                        "summary": self._redact_text(str(ac.get("summary", "") or "")),
+                        "summary": str(ac.get("tool", "") or ""),
                         "started_ts": float(ac.get("started_ts", 0) or 0),
                         "elapsed_ms": int(ac.get("elapsed_ms", 0) or 0),
                     })
@@ -922,7 +1004,7 @@ class AgentDockSupervisor:
                         continue
                     ua = str(rc.get("client", "") or "")
                     ts_val = float(rc.get("ts", 0) or 0)
-                    args_obj = rc.get("args") if isinstance(rc.get("args"), dict) else {}
+                    args_obj = self._activity_args(rc)
                     live_recent_calls.append({
                         "id": str(rc.get("id", "") or ""),
                         "ts": ts_val,
@@ -931,10 +1013,10 @@ class AgentDockSupervisor:
                         "ok": bool(rc.get("ok", True)),
                         "duration_ms": int(rc.get("duration_ms", 0) or 0),
                         "platform": _plat_of(ua),
-                        "summary": self._redact_text(str(rc.get("summary", "") or tool_name)),
+                        "summary": self._summarize_args(tool_name, args_obj),
                         "args": {str(k): self._redact_text(str(v)) for k, v in args_obj.items()},
                         "code": str(rc.get("code", "") or ""),
-                        "rule": str(rc.get("rule", "") or ""),
+                        "rule": self._activity_rule(rc),
                     })
 
         # 2) Recent JSONL audit logs (last 3 files) for historical / pre-restart visibility
@@ -984,9 +1066,9 @@ class AgentDockSupervisor:
             if jc["ts"] < oldest_live_ts - 0.5:
                 ua, tool, rec = jc["_src"]
                 ts_val = jc["ts"]
-                args_obj = rec.get("args") if isinstance(rec.get("args"), dict) else {}
+                args_obj = self._activity_args(rec)
                 tool_history.append({
-                    "id": f"jsonl-{int(ts_val * 1000)}-{tool}",
+                    "id": rec.get("id") or f"jsonl-{int(ts_val * 1000)}-{tool}",
                     "ts": ts_val,
                     "time_str": time.strftime("%H:%M:%S", time.localtime(ts_val)),
                     "tool": tool,
@@ -996,7 +1078,7 @@ class AgentDockSupervisor:
                     "summary": self._redact_text(self._summarize_args(tool, args_obj)),
                     "args": {str(k): self._redact_text(str(v)) for k, v in args_obj.items()},
                     "code": str(rec.get("code", "") or ""),
-                    "rule": str(rec.get("rule", "") or ""),
+                    "rule": self._activity_rule(rec),
                 })
         tool_history.sort(key=lambda x: x["ts"], reverse=True)
         return result, active_calls, tool_history[:40]
@@ -1055,7 +1137,7 @@ class AgentDockSupervisor:
     ) -> dict[str, Any]:
         backend = self.backend()
         local_code, local_data, local_ms = _http_get_json(f"http://127.0.0.1:{self.cfg.port}/healthz", timeout=0.8)
-        local_ok = (local_code == 200 and bool(local_data.get("ok")))
+        local_ok = _gateway_ok(local_code, local_data)
         proc_alive = False
 
         if backend == "systemd":
@@ -1070,22 +1152,19 @@ class AgentDockSupervisor:
             with self._lock:
                 proc_alive = bool(self._server_proc and self._server_proc.poll() is None)
                 srv_running = proc_alive or local_ok
+                if self._instance:
+                    local_ok = bool(proc_alive and local_ok and local_data.get("instance") == self._instance)
+                    srv_running = proc_alive
+                    if local_ok:
+                        self._applied_generation = self._generation
                 tun_running = bool(self._tunnel_proc and self._tunnel_proc.poll() is None)
                 srv_pid = self._server_proc.pid if proc_alive else local_data.get("pid")
                 wd_running = True
 
         ready_conns, tunnel_conns = self._probe_cloudflared_metrics() if tun_running else (None, [])
         with self._lock:
-            if self.cfg.tunnel_mode == "off":
-                pub_base = ""
-            elif self.cfg.tunnel_mode == "quick":
-                pub_base = self._live_quick_url
-            else:
-                pub_base = self.cfg.public_domain.strip()
-                if pub_base and not pub_base.startswith(("http://", "https://")):
-                    pub_base = f"https://{pub_base}"
-                if not pub_base and self._live_quick_url:
-                    pub_base = self._live_quick_url
+            pub_base = self._public_base()
+            generation = self._generation
 
         pub_code = 0
         pub_ms = 0.0
@@ -1102,16 +1181,17 @@ class AgentDockSupervisor:
                         cached = self._pub_cache
                     if cached is not None:
                         c_ts, c_base, c_res = cached
-                        ttl = public_max_age if c_res[0] == 200 else min(public_max_age, 15.0)
+                        ttl = public_max_age if c_res[0] == 200 and not c_res[2] else min(public_max_age, 15.0)
                         if c_base == pub_base and (time.monotonic() - c_ts) < ttl:
                             pub_code, pub_ms, pub_err = c_res
-                            pub_ok = (pub_code == 200)
+                            pub_ok = pub_code == 200 and not pub_err
                             cached_hit = True
             if not cached_hit:
-                pub_code, pub_ms, pub_err = _probe_public_healthz(pub_base, secret=self.cfg.secret, timeout=4.0)
-                pub_ok = (pub_code == 200)
+                pub_code, pub_ms, pub_err = _probe_public_healthz(pub_base, timeout=4.0)
+                pub_ok = pub_code == 200 and not pub_err
                 with self._lock:
-                    self._pub_cache = (time.monotonic(), pub_base, (pub_code, pub_ms, pub_err))
+                    if generation == self._generation:
+                        self._pub_cache = (time.monotonic(), pub_base, (pub_code, pub_ms, pub_err))
 
         clash_info = self._probe_clash() if include_clash else {"enabled": self.cfg.clash_enabled, "reachable": False, "group": "", "current": "", "nodes": []}
         if include_activity:
@@ -1132,11 +1212,19 @@ class AgentDockSupervisor:
             "cf_installed": cf_installed, "rs": rs, "rt": rt,
         })
 
-        sec = self.cfg.secret
+        sec = "[REDACTED]" if self.cfg.secret else ""
         live_mcp_url = f"{pub_base.rstrip('/')}/{sec}/mcp" if (pub_base and sec) else ""
-        local_mcp_url = self.cfg.mcp_local_url() if sec else ""
-
+        local_mcp_url = f"http://127.0.0.1:{self.cfg.port}/{sec}/mcp" if sec else ""
         snap = {
+            "sampled_at": time.time(),
+            "configuration": {
+                "saved": self._saved_generation,
+                "running": (self._applied_generation or None) if local_ok else None,
+                "pending": self._generation != self._saved_generation,
+                "roots": self.cfg.roots,
+                "guard_mode": self.cfg.guard_mode,
+                "sandbox": self.cfg.sandbox,
+            },
             "overall": overall,
             "headline": headline,
             "backend": backend,
@@ -1176,8 +1264,8 @@ class AgentDockSupervisor:
             "active_calls": active_calls,
             "tool_history": tool_history,
             "endpoints": {
-                "local_mcp": local_mcp_url,
-                "public_mcp": live_mcp_url,
+                "local_mcp_masked": local_mcp_url,
+                "public_mcp_masked": live_mcp_url,
             },
         }
         fingerprint = (overall, headline, tuple((c["type"], c["status"], c["reason"]) for c in conditions))
@@ -1186,7 +1274,14 @@ class AgentDockSupervisor:
                 self._status_fp = fingerprint
                 self._version += 1
                 self._changed.notify_all()
-        return snap
+        return self._safe_snapshot(snap)
+
+    def _safe_snapshot(self, value):
+        if isinstance(value, dict):
+            return {k: self._safe_snapshot(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [self._safe_snapshot(v) for v in value]
+        return self._redact_text(value) if isinstance(value, str) else value
 
     def _condition(self, ctype: str, status: str, reason: str, message: str) -> dict[str, Any]:
         """Record a condition; `since` only moves when status flips (Kubernetes lastTransitionTime semantics)."""
@@ -1244,7 +1339,7 @@ class AgentDockSupervisor:
             conds.append(self._condition("TunnelConnected", *tun))
 
             if not f["include_public"]:
-                pub = self._last_condition("PublicReachable")
+                pub = self._condition("PublicReachable", "Unknown", "NotProbed", "本次未探测公网")
             elif not f["pub_base"]:
                 pub = self._condition("PublicReachable", "Unknown", "NoPublicURL", "还没有公网地址")
             elif f["pub_ok"]:
@@ -1295,12 +1390,14 @@ class AgentDockSupervisor:
             return conds, "yellow", "隧道正在建立连接..."
         if tunnel_on and f["include_public"] and f["pub_base"] and not f["pub_ok"]:
             overall = "yellow" if (f["ready_conns"] and f["ready_conns"] >= 1) else "red"
+            if f["pub_code"] == 200:
+                return conds, overall, "公网返回非网关响应"
             return conds, overall, f"公网探测异常 (HTTP {f['pub_code'] or 'timeout'})"
         if not tunnel_on:
             return conds, "green", f"仅本机运行 ({f['local_ms']}ms)"
         if f["pub_ok"]:
-            return conds, "green", f"全链路畅通 · 公网200 ({f['pub_ms']}ms)"
-        return conds, "green", f"运行中 · 本机正常 ({f['local_ms']}ms)"
+            return conds, "green", f"公网网关可达 · HTTP 200 ({f['pub_ms']}ms)"
+        return conds, "yellow", "本机正常 · 公网待验证"
 
     def get_logs(self, source: str = "all", lines: int = 120) -> list[str]:
         limit = max(10, min(500, int(lines)))
@@ -1329,11 +1426,7 @@ class AgentDockSupervisor:
         with self._lock:
             if source in self._logs:
                 return [self._redact_text(x) for x in list(self._logs[source])[-limit:]]
-            merged: list[str] = []
-            for k in ("watchdog", "tunnel", "server"):
-                for item in self._logs[k]:
-                    merged.append(self._redact_text(f"[{k}] {item}"))
-            return merged[-limit:]
+            return [self._redact_text(x) for x in list(self._all_logs)[-limit:]]
 
     def install_cloudflared(self) -> tuple[bool, str]:
         """Download the official cloudflared into the managed bin dir, verified against the release's SHA256."""
@@ -1371,6 +1464,7 @@ class AgentDockSupervisor:
         self._emit_log("watchdog", f"cloudflared installed at {dest_path} ({note})")
         return True, f"安装成功: {dest_path}（{note}）"
 
+    @_serialized
     def _reconcile(self) -> None:
         """Managed backend: bring server/tunnel processes back to the wanted state, with restart backoff."""
         if not (self._wanted_running and self.cfg.onboarding_completed and self.backend() == "managed"):
@@ -1386,6 +1480,10 @@ class AgentDockSupervisor:
             exited = proc is not None and proc.poll() is not None
             if exited:
                 setattr(self, attr, None)
+                if name == "tunnel":
+                    self._live_quick_url = ""
+                    self._conn_meta.clear()
+                    self._pub_cache = None
         if exited and proc is not None:
             try:
                 if proc.stdout is not None:
@@ -1415,7 +1513,7 @@ class AgentDockSupervisor:
         if name != "server":
             return False
         code, data, _ = _http_get_json(f"http://127.0.0.1:{self.cfg.port}/healthz", timeout=0.6)
-        return code == 200 and bool(data.get("ok"))
+        return _gateway_ok(code, data)
 
     def _component_down(self, name: str, detail: str) -> None:
         """Log every failure; notify only on the first one and on entering crash-loop backoff."""
@@ -1462,6 +1560,7 @@ class AgentDockSupervisor:
             self._incident = False
             self._alert("info", "AgentDock 已恢复", snap["headline"])
 
+    @_serialized
     def _check_edge_loss(self, snap: dict[str, Any]) -> None:
         """Restart cloudflared when a named tunnel keeps running with zero edge connections for 90 s.
 
@@ -1513,9 +1612,10 @@ class AgentDockSupervisor:
             self._wake.wait(max(0.2, min([next_eval, *pending]) - now))
             self._wake.clear()
 
+    @_serialized
     def close(self) -> None:
         self._stop_event.set()
         self._wake.set()
         self._notify_change()
-        if self.backend() == "managed" and self._wanted_running:
+        if self.backend() == "managed" and (self._wanted_running or self._server_proc or self._tunnel_proc):
             self.stop_all()

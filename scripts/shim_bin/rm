@@ -4,7 +4,7 @@
 # xargs / find -exec / command / exec / env / nohup / timeout / sh -c / dash 脚本 / python subprocess / make 配方里
 # 按 PATH 查找的 rm、rmdir、unlink，同样移入回收站。rmdir、unlink 是指向本文件的软链，按 $0 区分。
 # 找不到解释器就直接失败（exec 失败退出 127），绝不退回真删。
-# 用 bash 而不是 sh：快速路径全程只靠内建（参数展开 + mv + printf），不起任何子进程。
+# 用 bash 而不是 sh：仅无目标的快速路径使用内建命令。
 name=${0##*/}
 
 # ── 快速路径 1：rm -f 且目标全都不存在（configure 里的 rm -f conftest* 极常见）——
@@ -29,69 +29,7 @@ if [ "$name" = rm ]; then
     if [ $fast = 1 ] && [ $force = 1 ]; then exit 0; fi
 fi
 
-# ── 快速路径 2：单个普通文件（非目录、非链接、无通配、仅 -f）→ 内建 mv 进回收站。
-# 第三方脚本里的 rm 绝大多数是这种形态：单次约 2ms（原 ~35ms，起一个 Python 进程）。
-# 其余一切（目录、通配、符号链接、受保护/敏感路径、dryrun、多目标、带 -r 等）都回落给 Python。
-if [ "$name" = rm ] && [ -z "${AGENTDOCK_SHIM_DRYRUN:-}" ]; then
-    _n=0 _tgt="" _bad=0 _end=0
-    for a in "$@"; do
-        if [ $_end = 0 ]; then
-            case "$a" in
-                --) _end=1; continue ;;
-                -f|--force) continue ;;
-                -?*) _bad=1; break ;;
-            esac
-        fi
-        _n=$((_n + 1)); _tgt=$a
-    done
-    if [ "$_bad" = 0 ] && [ "$_n" = 1 ] && [ -n "$_tgt" ]; then
-        case "$_tgt" in
-            *[\*\?\[]*) ;;                       # 通配：交给 Python
-            *)
-                if [ ! -L "$_tgt" ] && [ -f "$_tgt" ]; then
-                    # 不用 dirname/basename/pwd 子进程：参数展开 + 相对转绝对
-                    case "$_tgt" in
-                        /*) _real=$_tgt ;;
-                        *)  _real=$PWD/$_tgt ;;
-                    esac
-                    # 去掉 ./ 与重复斜杠（够用即可；真正的 realpath 归一由 Python 兜底）
-                    while case "$_real" in *//*) true ;; *) false ;; esac; do _real=${_real//\/\//\/}; done
-                    _real=${_real//\/.\//\/}
-                    case "$_real" in
-                        ""|/) ;;
-                        /bin|/sbin|/lib|/lib32|/lib64|/libx32|/usr|/etc|/var|/boot|/srv|/snap|/opt|/home) ;;
-                        "$HOME"/.ssh/*|"$HOME"/.gnupg/*|"$HOME"/.config/agentdock/*) ;;
-                        *) _quick_ok=1 ;;
-                    esac
-                fi ;;
-        esac
-    fi
-fi
-
-if [ "${_quick_ok:-0}" = 1 ]; then
-    _td=${XDG_DATA_HOME:-$HOME/.local/share}/Trash
-    # 只在缺失时 mkdir（多数情况下目录已存在，省一次 fork）
-    if [ ! -d "$_td/files" ] || [ ! -d "$_td/info" ]; then
-        mkdir -p "$_td/files" "$_td/info" 2>/dev/null
-    fi
-    if [ -d "$_td/files" ]; then
-        _base=${_real##*/}
-        _dest=$_td/files/$_base
-        _i=1
-        while [ -e "$_dest" ]; do _dest=$_td/files/$_base.$_i; _i=$((_i + 1)); done
-        printf '[Trash Info]\nPath=%s\nDeletionDate=%(%Y-%m-%dT%H:%M:%S)T\n' \
-            "$_real" -1 > "$_td/info/${_dest##*/}.trashinfo" 2>/dev/null
-        if mv -f -- "$_real" "$_dest" 2>/dev/null; then
-            if [ -n "${AGENTDOCK_TRASH_LOG:-}" ]; then
-                printf '{"head":"rm","argv":["-f","%s"],"moved":["%s"],"skipped":[],"errors":[],"denied":[],"quick":true}\n' \
-                    "$_real" "$_real" >> "$AGENTDOCK_TRASH_LOG" 2>/dev/null
-            fi
-            exit 0
-        fi
-        /bin/rm -f -- "$_td/info/${_dest##*/}.trashinfo" 2>/dev/null
-    fi
-    # 快速路径失败：回落 Python 走完整检查（它会给出明确原因）
-fi
+# 所有实际移动均由 trash_core 检查写入根、受保护路径和回收站元数据。
 
 here=${BASH_SOURCE[0]%/*}
 exec "${AGENTDOCK_SHIM_PY:-$here/../../.venv/bin/python}" "$here/../trash_shim.py" "$name" "$@"

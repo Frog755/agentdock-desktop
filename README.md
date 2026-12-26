@@ -170,7 +170,7 @@ python -m venv .venv
 - **开箱即用 4 步向导**
   1. **环境体检**：自动识别 Windows / Linux、检测端口占用，支持在面板内**一键下载安装官方 `cloudflared`**。
   2. **Secret 自由选择**：支持一键生成 **28 位高强度随机密钥**，也支持输入**自定义固定密钥**（带实时强度评估与风险提示），方便多平台长期复用固定 URL。
-  3. **工作区与审批策略**：可视化设定默认工作区与允许写入根目录（`AGENTDOCK_ROOTS`），自由切换 **标准分级确认** 与 **免确认极速模式（`NO_CONFIRM`）**。
+  3. **工作区与审批策略**：可视化设定默认工作区与允许写入根目录（`AGENTDOCK_ROOTS`），工具按能力分级，是否要求确认由客户端决定。
   4. **公网隧道与代理容灾**：同时支持零配置 `trycloudflare.com` 临时隧道、Cloudflare `Tunnel Token`、读取已有 `~/.cloudflared/config.yml` 以及仅本机模式；自动探测本地 Clash / Mihomo（HTTP API 或 Linux Unix Socket），支持在线切换出口节点。
 - **多层安全防护体系**
   - **控制面隔离**：Web 控制中心固定监听 `127.0.0.1:18322`，经 `LocalhostSecurityMiddleware` 校验 `Host` 与 `Origin`，防 DNS Rebinding 与跨站请求，且不通过隧道暴露。

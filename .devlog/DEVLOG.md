@@ -87,3 +87,10 @@
 - **影响/结果**: golden 6 例按预期更新、新增 3 例（共 161 例），grep 多组合用例与 v4.0.0 逐字一致；grep 2×3 组合 0.57–1.67s → 0.36–0.37s。CI 全绿，v4.0.1 已发布，本机已替换为官方构建并在线验证。
 - **关联文件**:
   - `scripts/server.py`、`tests/test_stage7_mcp_golden.py`、`tests/golden/mcp/*.json`、`CHANGELOG.md`
+
+## [2026-12-26 03:39] AgentDock 独立工作树自查复核
+
+- **背景/动机**　继续核对 improve/trust-830387b 上中断的变更，确认配置、回收站与审计行为符合预期。
+- **核心操作**　完善轮换凭据脱敏和来源端口校验，统一删除与还原预检，修正快照会话匹配，补充 Web、运行时 shim 和 MCP 集成断言。
+- **影响/结果**　完整测试 112 项、护栏 132 项及内联脚本语法检查通过。改动仅留在新工作树，未提交，未发布。打包 GUI 尚未实测。
+- **关联文件**　`agentdock_desktop/`、`scripts/`、`tests/`、`agentdock-final-report.md`

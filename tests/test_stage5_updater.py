@@ -211,7 +211,7 @@ class Stage5UpdaterTests(unittest.TestCase):
                 sup = AgentDockSupervisor(cfg, enable_watchdog_loop=False)
                 upd = UpdateManager(sup, releases_api_url=f"{base_url}/releases")
                 app = create_control_app(sup, updater=upd)
-                client = TestClient(app)
+                client = TestClient(app, base_url="http://127.0.0.1:18322")
 
                 boot = client.get("/api/bootstrap").json()
                 self.assertIn("version", boot)

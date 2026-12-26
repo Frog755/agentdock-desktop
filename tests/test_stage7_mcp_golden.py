@@ -275,6 +275,7 @@ def server_env(tmp: pathlib.Path, port: int, secret: str) -> dict:
         "NO_PROXY": "127.0.0.1,localhost",
         "no_proxy": "127.0.0.1,localhost",
         "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CEILING_DIRECTORIES": str(tmp),  # TMPDIR may be inside a checkout
         "PYTHONUSERBASE": site.getuserbase(),        # HOME moved: keep user-site packages importable
     })
     cfg = AgentDockConfig(onboarding_completed=True, secret=secret, port=port,
@@ -284,6 +285,7 @@ def server_env(tmp: pathlib.Path, port: int, secret: str) -> dict:
     env.update({
         # ~120 throttled calls in a burst; the default bucket (30, +5/s) would make results timing-dependent.
         "AGENTDOCK_RATE_BURST": "1000",
+        "AGENTDOCK_NO_CONFIRM": "1",  # Legacy preference must not downgrade tool annotations.
         # TEST-NET-1 address: exercises the credential/guard paths; every case fails before connecting.
         "AGENTDOCK_SSH_HOST": "192.0.2.1",
         # Fake driver inside the temp dir; an explicit socket keeps the failure path away from
@@ -603,12 +605,12 @@ async def run_scenario(url: str, tmp: pathlib.Path, norm: Normalizer, port: int,
         # ── plain HTTP endpoints ─────────────────────────────────────────────
         base = f"http://127.0.0.1:{port}"
         http = {}
-        for name, path, hdrs in (("healthz", "/healthz", None), ("secret_healthz", f"/{secret}/healthz", None)):
+        for name, path, hdrs in (("healthz", "/healthz", None), ("public_healthz", "/_agentdock/healthz", {"X-Forwarded-For": "203.0.113.9"})):
             code, body = _http(base + path, hdrs)
             http[name] = {"status": code, "keys": sorted(json.loads(body))}
         code, _ = _http(base + "/healthz", {"X-Forwarded-For": "203.0.113.9"})
         http["healthz_via_proxy_header"] = {"status": code}
-        code, body = _http(f"{base}/{secret}/dl/invalid-token")
+        code, body = _http(f"{base}/dl/invalid-token")
         http["download_invalid_token"] = {"status": code, "body": body.decode("utf-8")}
         dl_url = re.search(r"下载: (\S+)", dl_text).group(1)
         code, body = _http(dl_url)
@@ -619,6 +621,51 @@ async def run_scenario(url: str, tmp: pathlib.Path, norm: Normalizer, port: int,
         code, body = _http(base + "/clients")
         http["clients"] = {"status": code, "keys": sorted(json.loads(body))}
         result["tools_list"]["http"] = http
+        checks = result["_checks"] = {}
+        checks["public"] = json.loads(_http(base + "/_agentdock/healthz")[1])
+        checks["private"] = [_http(base + path, {"Forwarded": "for=192.0.2.1"})[0]
+                             for path in ("/healthz", "/clients")]
+        checks["wrong_route"] = [_http(dl_url.replace("/dl/", "/img/"))[0],
+                                 _http(img_url.replace("/img/", "/dl/"))[0]]
+        (ws / "fixtures/hello.txt").write_text("new content", encoding="utf-8")
+        checks["changed"] = _http(dl_url)[0]
+        checks["links_clean"] = secret not in dl_url and secret not in img_url
+        checks["credentials"] = (secret, dl_url.rsplit("/", 1)[1], img_url.rsplit("/", 1)[1].split(".")[0])
+
+        # Exercise the real tools after recording goldens, so the extra calls don't change their counts.
+        async def invoke(tool, **args):
+            response = await c.call_tool(tool, args)
+            return "\n".join(b.text for b in response.content if b.type == "text")
+
+        kept = ws / "rd/kept.txt"
+        _write(kept, "keep")
+        checks["denied"] = await invoke("recycle_delete", path=f"{kept}|{ws}")
+        checks["intact"] = kept.is_file()
+        link = ws / "rd/link.txt"
+        link.symlink_to(pathlib.Path(out) / "note.txt")
+        checks["moved"] = await invoke("recycle_delete", path=str(link))
+        checks["link_only"] = not os.path.lexists(link) and (pathlib.Path(out) / "note.txt").is_file()
+        # A second entry targeting the workspace must block the first restore as well.
+        trash = tmp / "home/.local/share/Trash"
+        _write(trash / "info/protected.trashinfo", f"[Trash Info]\nPath={ws}\n")
+        _write(trash / "files/protected", "fixture")
+        checks["restore_denied"] = await invoke("recycle_delete", action="restore",
+                                                path=f"{link.name}|protected")
+        checks["still_trashed"] = not os.path.lexists(link)
+        checks["restored"] = await invoke("recycle_delete", action="restore", path=link.name)
+        checks["roundtrip"] = link.is_symlink() and link.read_text() == "outside the roots\n"
+
+        for label in ("alpha", "beta"):
+            rel = f"rb/{label}.txt"
+            _write(ws / rel, "original")
+            await invoke("write_file", path=rel, content="edited", session=f"private-{label}")
+        checks["filtered"] = await invoke("recycle_delete", action="snapshots", path="private-alpha")
+        await invoke("recycle_delete", action="rollback", path="latest", session="private-alpha")
+        await invoke("recycle_delete", action="rollback", path="latest", session="no-snapshots")
+        checks["files"] = [(ws / f"rb/{name}.txt").read_text() for name in ("alpha", "beta")]
+
+        checks["guard"] = await invoke("run_command", command=f"rm {out}/guard-private-marker", dry_run=True)
+        checks["telemetry"] = json.loads(_http(base + "/clients")[1])["recent_calls"]
 
     result.update(r.cases)
     result["_grep_py_notes"] = r.grep_py_notes
@@ -730,6 +777,87 @@ class Stage7McpGoldenTests(unittest.TestCase):
         for case, exp in want.items():
             with self.subTest(tool=tool, case=case):
                 self.assertEqual(exp, got[case])
+
+    def test_capabilities_and_private_http(self):
+        checks = self.results["_checks"]
+        self.assertEqual(checks["public"], {"ok": True, "service": "agentdock-mcp"})
+        self.assertEqual(checks["private"], [404, 404])
+        self.assertEqual(checks["wrong_route"], [404, 404])
+        self.assertEqual(checks["changed"], 404)
+        self.assertTrue(checks["links_clean"])
+        tools = {t["name"]: t["annotations"] for t in self.results["tools_list"]["tools"]}
+        self.assertTrue(tools["run_command"]["destructiveHint"])
+        self.assertFalse(tools["run_command"]["readOnlyHint"])
+        self.assertTrue(tools["read_file"]["readOnlyHint"])
+
+    def test_trash_batch_and_symlink_roundtrip(self):
+        checks = self.results["_checks"]
+        self.assertIn("ERROR [DENIED]", checks["denied"])
+        self.assertTrue(checks["intact"])
+        self.assertIn("OK 已移入回收站", checks["moved"])
+        self.assertTrue(checks["link_only"])
+        self.assertIn("ERROR [DENIED]", checks["restore_denied"])
+        self.assertTrue(checks["still_trashed"])
+        self.assertIn("OK 已还原", checks["restored"])
+        self.assertTrue(checks["roundtrip"])
+
+    def test_runtime_shim_rejects_whole_batch(self):
+        ws = self.tmp / "ws"
+        kept = ws / "shim-kept.txt"
+        kept.write_text("original")
+        log = self.tmp / "shim.jsonl"
+        env = {**self.env, "AGENTDOCK_SHIM_ROOTS": str(ws), "AGENTDOCK_SHIM_WORKSPACE": str(ws),
+               "AGENTDOCK_TRASH_LOG": str(log), "AGENTDOCK_SHIM_DRYRUN": "1"}
+        cmd = [sys.executable, str(ROOT / "scripts/trash_shim.py"), "rm", str(kept)]
+        for extra, expected in (([str(ws)], 1), ([], 0)):
+            result = subprocess.run(cmd + extra, cwd=ws, env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, expected, result.stderr)
+        denied, allowed = log.read_text().splitlines()
+        record = json.loads(denied)
+        self.assertTrue(record["denied"])
+        self.assertEqual(record["moved"], [])
+        self.assertNotIn("argv", record)
+        self.assertNotIn("cwd", record)
+        self.assertNotIn(str(ws), denied)
+        self.assertEqual(json.loads(allowed)["moved"], [str(kept)])
+        self.assertEqual(log.stat().st_mode & 0o777, 0o600)
+
+    def test_runtime_shim_protects_sensitive_directory_links(self):
+        home = self.tmp / "ws" / "shim-home"
+        store = home / "keys"
+        store.mkdir(parents=True)
+        (home / ".ssh").symlink_to(store, target_is_directory=True)
+        env = {**self.env, "HOME": str(home), "AGENTDOCK_SHIM_ROOTS": str(home),
+               "AGENTDOCK_SHIM_WORKSPACE": str(home), "AGENTDOCK_SHIM_DRYRUN": "1"}
+        for target in (home / ".ssh", store, home / ".config"):
+            with self.subTest(target=target):
+                result = subprocess.run(
+                    [sys.executable, str(ROOT / "scripts/trash_shim.py"), "rm", "-rf", str(target)],
+                    cwd=home, env=env, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("敏感目录", result.stderr)
+
+    def test_rollback_respects_session(self):
+        checks = self.results["_checks"]
+        self.assertIn("alpha.txt", checks["filtered"])
+        self.assertNotIn("beta.txt", checks["filtered"])
+        self.assertEqual(checks["files"], ["original", "edited"])
+
+    def test_guard_and_credential_redaction(self):
+        checks = self.results["_checks"]
+        self.assertIn("guard-private-marker", checks["guard"])
+        logs = self.tmp / "data/logs"
+        for directory, pattern in ((logs, "agentdock-*.jsonl"), (logs / "audit", "audit-*.jsonl")):
+            records = [json.loads(line) for p in sorted(directory.glob(pattern))
+                       for line in p.read_text().splitlines()]
+            self.assertTrue(records)
+            self.assertEqual(records[-1]["code"], "DENIED")
+            self.assertEqual(records[-1]["rule"], "rm")
+        self.assertEqual(checks["telemetry"][0]["rule"], "rm")
+        texts = [(self.tmp / "server.log").read_text(errors="replace"), json.dumps(checks["telemetry"])]
+        texts.extend(p.read_text() for p in (self.tmp / "data").rglob("*.jsonl"))
+        for value in (*checks["credentials"], "guard-private-marker", "private-alpha", "private-beta"):
+            self.assertFalse(any(value in text for text in texts))
 
     def test_tools_list(self):
         actual = self.results["tools_list"]

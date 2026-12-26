@@ -27,7 +27,8 @@ def _record(rec: dict) -> None:
     if not log:
         return
     try:
-        with open(log, "a", encoding="utf-8") as f:
+        # Only the command summary consumes these records. Keep refusal details out of them.
+        with open(log, "a", encoding="utf-8", opener=lambda p, flags: os.open(p, flags, 0o600)) as f:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
     except OSError:
         pass
@@ -48,7 +49,7 @@ def main(argv: list[str]) -> int:
     ws = pathlib.Path(os.environ.get("AGENTDOCK_SHIM_WORKSPACE")
                       or pathlib.Path.home() / "ai_workspace/gpt_workspace").resolve()
     dry = os.environ.get("AGENTDOCK_SHIM_DRYRUN") == "1"
-    rec = {"ts": dt.datetime.now().isoformat(timespec="seconds"), "head": head, "argv": args, "cwd": str(cwd),
+    rec = {"ts": dt.datetime.now().isoformat(timespec="seconds"), "head": head,
            "moved": [], "skipped": [], "errors": [], "denied": [], "dry": dry}
 
     spec, err = C.parse_rm_ex(head, args)
@@ -70,7 +71,7 @@ def main(argv: list[str]) -> int:
         try:
             todo, sk, er = C.resolve_targets(head, one, cwd, roots, ws, literal=True)
         except PermissionError as e:
-            rec["denied"].append(f"{t}: {e}")
+            rec["denied"].append("受保护目标，整批未执行")
             print(f"{head}: 已拒绝删除 '{t}'：{e}", file=sys.stderr)
             continue
         rec["skipped"] += sk
@@ -89,6 +90,10 @@ def main(argv: list[str]) -> int:
                     plan.append(ap)
                     lifted.add(ap)
                 parent = os.path.dirname(parent)
+
+    if rec["denied"]:
+        _record(rec)
+        return 1
 
     if not dry:
         from send2trash import send2trash

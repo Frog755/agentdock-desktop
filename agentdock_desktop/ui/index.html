@@ -1053,6 +1053,17 @@ body.has-savebar .page-wrap { padding-bottom: 140px; }
   .prefs-head h2 { font-size: 25px; }
 }
 
+  /* Compact overview shell keeps evidence visible above the fold. */
+  .hero-v4 { min-height: 0; grid-template-columns: minmax(240px, 0.9fr) minmax(300px, 1.1fr) minmax(190px, .65fr); gap: 16px; padding: 14px 0 18px; }
+  .dock-scene { height: 286px; --ds: .72; }
+  .hv4-title { font-size: clamp(40px, 3.8vw, 60px); margin: 14px 0 12px; }
+  .hv4-actions { margin-top: 18px; }
+  .hv4-meta { margin-top: 12px; color: var(--ink-3); }
+  .hv4-legend li { padding: 9px 11px; }
+  .tool-row { min-width: 0; }
+  @media (max-width: 1100px) { .hero-v4 { grid-template-columns: minmax(0, 1fr) minmax(280px, .9fr); grid-template-areas: "copy dock" "legend legend"; } .hv4-copy { grid-area: copy; } .dock-scene { grid-area: dock; } .hv4-legend { grid-area: legend; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+  @media (max-width: 760px) { .hero-v4 { grid-template-columns: minmax(0, 1fr); grid-template-areas: "copy" "dock" "legend"; } .dock-scene { height: 248px; --ds: .62; } .hv4-legend { grid-template-columns: repeat(2, minmax(0, 1fr)); } .hv4-actions { gap: 8px; } }
+  @media (max-width: 390px) { .hv4-title { font-size: 38px; } .dock-scene { height: 218px; --ds: .54; } .hv4-legend li { padding: 8px; } }
   </style>
 </head>
 <body>
@@ -1139,7 +1150,7 @@ body.has-savebar .page-wrap { padding-bottom: 140px; }
         <button class="pill tone-blue hidden" id="updPill" data-action="goto-updates" title="查看版本更新"><span id="updPillText">新版本</span></button>
         <button class="pill" id="globalStatusPill" data-action="nav" data-view="overview" title="查看全链路拓扑详情"><span class="status-dot is-gray" id="globalStatusDot"></span><span id="globalStatusText">连接中…</span></button>
         <div class="split-btn">
-          <button class="btn btn-primary" id="globalActionBtn" data-action="quick-primary" data-act="restart"><span>重启全链路</span></button>
+          <button class="btn btn-primary" id="globalActionBtn" data-action="quick-primary" data-act="start"><span>启动 / 检查接入</span></button>
           <button class="btn btn-primary split-caret" data-action="toggle-service-menu" aria-label="更多服务操作"><svg class="ico ico-sm"><use href="#i-chev-down"/></svg></button>
         </div>
         <button class="btn btn-secondary btn-icon hide-mobile" data-action="open-diag" title="诊断与运行报告" aria-label="诊断与运行报告"><svg class="ico"><use href="#i-activity"/></svg></button>
@@ -1566,7 +1577,7 @@ body.has-savebar .page-wrap { padding-bottom: 140px; }
         { t: '开启开发者模式', html: '打开 ChatGPT 网页版左下角头像菜单 → <span class="code-inline">Settings</span> → <span class="code-inline">Apps / Connectors</span> → <span class="code-inline">Advanced</span>，开启 <span class="code-inline">Developer Mode</span>。' },
         { t: '创建自定义连接器', html: '点击 <span class="code-inline">Create</span> 按钮，名称填入 <span class="code-inline">AgentDock</span>，把上方生成的公网 MCP URL 粘贴到 MCP Server URL 输入框。' },
         { t: '选择鉴权方式并保存', html: 'Authentication 下拉选择 <span class="code-inline">No authentication</span>，勾选风险确认提示后点击创建。' },
-        { t: '在对话中启用', html: '新建对话，点击输入框旁的 <span class="code-inline">+</span> 或工具菜单 → <span class="code-inline">Developer Mode</span>，勾选 AgentDock。<strong>提示：</strong>后续若调整免确认模式或工具集，请在连接器详情页点一次 <span class="code-inline">Refresh</span> 刷新工具列表。' },
+        { t: '在对话中启用', html: '新建对话，点击输入框旁的 <span class="code-inline">+</span> 或工具菜单 → <span class="code-inline">Developer Mode</span>，勾选 AgentDock。<strong>提示：</strong>后续若调整工具集，请在连接器详情页点一次 <span class="code-inline">Refresh</span> 刷新工具列表。' },
       ],
       tip: { tone: 'info', html: '<strong>为什么不用 OAuth？</strong> AgentDock 已将高强度随机 Secret 嵌入 URL 路径（/<SECRET>/mcp），外部请求没有完整路径无法访问网关，因此选择「No authentication」即可安全工作。' },
     },
@@ -1676,23 +1687,15 @@ body.has-savebar .page-wrap { padding-bottom: 140px; }
   const TUNNEL_MODE_LABEL = { quick: 'Quick 临时隧道', named_token: '固定 Token 隧道', named_config: '本地 config.yml', off: '仅本机运行' };
 
   function getPublicUrl(status, config) {
-    const fromStatus = status && status.endpoints ? status.endpoints.public_mcp : '';
-    if (fromStatus) return fromStatus;
-    const base = (status && status.tunnel && status.tunnel.public_base) || (config && config.public_domain) || '';
-    const masked = config ? config.mcp_public_url_masked : '';
-    if (base && masked && masked.includes('/')) {
-      const parts = maskUrlParts(masked);
-      if (parts.ok) return `${base.replace(/\/$/, '')}/${parts.secret}${parts.suffix}`;
-    }
-    return masked || '';
+    return status ? (status.endpoints?.public_mcp_masked || '') : (config?.mcp_public_url_masked || '');
   }
 
-  function buildAIOnboardPrompt(url, platName) {
-    const u = url || '（请在此填入 AgentDock 公网 MCP 地址）';
+  function buildAIOnboardPrompt(platName) {
+    const u = '（请在 AgentDock 控制台中复制接入地址）';
     return [
       `我已经在本机通过 AgentDock Desktop 开启了 MCP 网关，想让你（${platName || '网页端 AI'}）获得本机文件、终端和记忆操作能力。`,
       `MCP 接入地址（Streamable HTTP）：${u}`,
-      `如果当前平台支持自定义 MCP 连接器，请告诉我具体在哪个设置页面填写以下参数：名称 AgentDock、URL 填上面的地址、鉴权选「无 / No authentication」（OAuth 留空）。`,
+      `如果当前平台支持自定义 MCP 连接器，请告诉我具体在哪个设置页面填写以下参数：名称 AgentDock、URL 由我从控制台复制填写、鉴权选「无 / No authentication」（OAuth 留空）。`,
       `接入完成后，你可以使用 run_command、read_file、write_file、edit_file、grep_files、list_dir 等 17 个工具操作我的电脑；删除文件请使用 recycle_delete 而不是直接物理删除。`,
     ].join('\n');
   }
@@ -1887,7 +1890,7 @@ body.has-savebar .page-wrap { padding-bottom: 140px; }
     const cfg = state.config || {};
     switch (st.overall) {
       case 'green':
-        return { cls: 'is-green', pulse: true, label: cfg.tunnel_mode === 'off' ? '本机运行正常' : '全链路畅通', tone: 'tone-green' };
+        return { cls: 'is-green', pulse: true, label: st.tunnel?.mode === 'off' ? '本机网关已验证' : (st.tunnel?.public_ok ? '公网探测已验证' : '公网状态待验证'), tone: 'tone-green' };
       case 'yellow':
         return { cls: 'is-yellow', pulse: true, label: '链路建立中', tone: 'tone-amber' };
       case 'red':
@@ -1913,7 +1916,7 @@ body.has-savebar .page-wrap { padding-bottom: 140px; }
 
     const btn = $('#globalActionBtn');
     if (btn) {
-      const act = st && st.overall === 'stopped' ? 'start' : 'restart';
+      const act = st?.server?.running ? 'restart' : 'start';
       btn.className = 'btn btn-primary';
       btn.setAttribute('data-act', act);
       btn.innerHTML = serviceBtnHTML(act);
@@ -1966,8 +1969,7 @@ body.has-savebar .page-wrap { padding-bottom: 140px; }
 
   // --- Command palette -----------------------------------------------------
   function buildCommands() {
-    const pubUrl = getPublicUrl(state.status, state.config);
-    const localUrl = (state.status && state.status.endpoints && state.status.endpoints.local_mcp) || '';
+
     return [
       { group: '页面导航', label: '总览仪表盘', icon: 'overview', kw: 'overview zonglan dashboard 1', kbd: '1', run: () => navigate('overview') },
       { group: '页面导航', label: '接入管理（平台连接器）', icon: 'plug', kw: 'connect jieru chatgpt claude gemini 2', kbd: '2', run: () => navigate('connect') },
@@ -1979,8 +1981,8 @@ body.has-savebar .page-wrap { padding-bottom: 140px; }
       { group: '服务控制', label: '仅重启 Cloudflare 隧道', icon: 'cloud', kw: 'restart tunnel suidao chongqi 隧道', run: () => doServiceAction('restart-tunnel') },
       { group: '服务控制', label: '仅重启 MCP 服务', icon: 'server', kw: 'restart server fuwu 重启服务', run: () => doServiceAction('restart-server') },
       { group: '服务控制', label: '停止所有服务', icon: 'stop', kw: 'stop tingzhi 停止', run: () => doServiceAction('stop') },
-      { group: '地址与接入', label: '复制公网 MCP 地址', icon: 'copy', kw: 'copy url public gongwang 复制地址', run: () => copyText(pubUrl || state.config?.mcp_public_url_masked || '', '公网 MCP 地址') },
-      { group: '地址与接入', label: '复制本机 MCP 地址', icon: 'link', kw: 'copy local bendi 本机地址', run: () => copyText(localUrl, '本机 MCP 地址') },
+      { group: '地址与接入', label: '复制公网 MCP 地址', icon: 'copy', kw: 'copy url public gongwang 复制地址', run: () => copyEndpoint('public') },
+      { group: '地址与接入', label: '复制本机 MCP 地址', icon: 'link', kw: 'copy local bendi 本机地址', run: () => copyEndpoint('local') },
       { group: '地址与接入', label: '轮换 Secret 密钥', icon: 'key', kw: 'rotate secret key huanxin 密钥', run: () => ConnectView.rotateSecret() },
       { group: '系统', label: state.theme === 'dark' ? '切换为瓷白浅色主题' : '切换为夜航深色主题', icon: state.theme === 'dark' ? 'sun' : 'moon', kw: 'theme dark light zhuti heiye 主题', run: () => applyTheme(state.theme === 'dark' ? 'light' : 'dark') },
       { group: '系统', label: '检查软件更新', icon: 'download', kw: 'update gengxin 更新', run: () => { SettingsView.cat = 'system'; navigate('settings'); SettingsView.renderPane(); SettingsView.checkUpdates(true); } },
@@ -2077,7 +2079,7 @@ body.has-savebar .page-wrap { padding-bottom: 140px; }
       `Server    : running=${st.server?.running} pid=${st.server?.pid || '-'} local_ok=${st.server?.local_ok} latency=${st.server?.latency_ms}ms port=${st.server?.port}`,
       `Tunnel    : mode=${st.tunnel?.mode} running=${st.tunnel?.running} proto=${st.tunnel?.protocol} conns=${st.tunnel?.ready_connections} public_http=${st.tunnel?.public_code} public_ms=${st.tunnel?.public_latency_ms}`,
       `PublicBase: ${st.tunnel?.public_base || '(none)'}`,
-      `Guard     : mode=${cfg.guard_mode} no_confirm=${cfg.no_confirm} max_chars=${cfg.max_chars} sandbox=${cfg.sandbox || 'off'} roots=${(cfg.roots || []).length}`,
+      `Guard     : mode=${cfg.guard_mode} max_chars=${cfg.max_chars} sandbox=${cfg.sandbox || 'off'} roots=${(cfg.roots || []).length}`,
       `Secret    : ${cfg.secret_masked || '(masked)'} (masked by design)`,
       `Clash     : enabled=${cfg.clash_enabled} reachable=${st.clash?.reachable} group=${st.clash?.group || '-'} current=${st.clash?.current || '-'}`,
       `Watchdog  : running=${st.watchdog?.running}`,
@@ -2430,11 +2432,11 @@ body.has-savebar .page-wrap { padding-bottom: 140px; }
       set('mcp', 'is-busy', srv && active);
       set('tun', 'is-off', tunOff || !tun);
       set('guard', 'is-off', !srv);
-      set('guard', 'is-warn', srv && (cfg.guard_mode === 'compat' || !!cfg.no_confirm));
+      set('guard', 'is-warn', srv && cfg.guard_mode === 'compat');
       if (this.rig) this.rig.classList.toggle('mcp-off', !srv);
       DockGL.setState({
         off: [!srv, !srv, tunOff || !tun, !srv],
-        warn: [false, false, false, srv && (cfg.guard_mode === 'compat' || !!cfg.no_confirm)],
+        warn: [false, false, false, srv && cfg.guard_mode === 'compat'],
         busy: [srv && active, srv && active, false, false],
         power: srv ? 1 : 0,
         blueBusy: srv && active,
@@ -2442,7 +2444,7 @@ body.has-savebar .page-wrap { padding-bottom: 140px; }
           !srv ? LED_OFF : (active ? LED_BLUE : (online ? LED_OK : LED_IDLE)),
           LED_OFF,
           tunOff ? LED_OFF : (tun ? LED_OK : LED_WARN),
-          !srv ? LED_OFF : ((cfg.guard_mode === 'compat' || cfg.no_confirm) ? LED_WARN : LED_OK),
+          !srv ? LED_OFF : (cfg.guard_mode === 'compat' ? LED_WARN : LED_OK),
         ],
         blink: [srv && active, false, !tunOff && !tun, false],
       });
@@ -3383,10 +3385,9 @@ void main() {
     update() {
       if (!this._built) return;
       const st = state.status;
-      const cfg = state.config || {};
       if (!st) return;
-
-      const offMode = cfg.tunnel_mode === 'off' || st.tunnel.mode === 'off';
+      const cfg = { ...state.config, ...st.configuration };
+      const offMode = st.tunnel.mode === 'off';
       const srv = !!st.server.running;
       const tun = !!st.tunnel.running;
       const clients = st.clients || [];
@@ -3404,7 +3405,7 @@ void main() {
       if (st.overall === 'green') {
         $('#heroSub').textContent = offMode
           ? 'MCP 网关只在本机回环提供服务，公网隧道已关闭。'
-          : `网页端 AI 经 Cloudflare 加密隧道连接本机 MCP 网关，公网探测 HTTP ${st.tunnel.public_code || 200}。`;
+          : `本机网关已响应。公网探测 ${st.tunnel.public_ok ? 'HTTP ' + st.tunnel.public_code : '尚未验证'}，连接器握手需单独确认。`;
       } else {
         $('#heroSub').textContent = st.headline || '';
       }
@@ -3426,10 +3427,10 @@ void main() {
       const locMs = st.server.local_ok ? st.server.latency_ms : 0;
       const edges = offMode ? 0 : (st.tunnel.ready_connections != null ? st.tunnel.ready_connections : (st.tunnel.connections || []).length);
       const setLg = (id, txt) => { const el = $('#lg-' + id); if (el && el.textContent !== txt) el.textContent = txt; };
-      setLg('ai', active.length ? `${active.length} 个调用进行中` : (online ? `${online} 个平台在线` : '等待接入'));
+      setLg('ai', active.length ? `${active.length} 个调用进行中` : (online ? `${online} 个客户端近 6 小时有活动` : '等待接入'));
       setLg('mcp', srv ? `${locMs ? Number(locMs).toFixed(1) : '—'} ms · :${st.server.port || cfg.port || 8322}` : '未运行');
       setLg('tun', offMode ? '已关闭 · 仅本机' : (tun ? `${edges} 边缘 · ${pubMs ? Math.round(pubMs) + ' ms' : '探测中'}` : '未运行'));
-      setLg('guard', strict ? (cfg.no_confirm ? '严格护栏 · 免确认' : '严格护栏 · 回收站') : '兼容模式');
+      setLg('guard', strict ? '严格护栏 · 回收站保护' : '兼容模式');
       Dock.update(st, cfg);
 
       // Calls summary card
@@ -3513,19 +3514,19 @@ void main() {
         this._lastUrlHtml = uHtml;
         $('#ovUrlText').innerHTML = uHtml;
       }
-      $('#ovLocalUrlText').textContent = maskUrlParts(st.endpoints.local_mcp).prefix ? `127.0.0.1:${st.server.port || cfg.port}/<SECRET>/mcp` : '—';
+      $('#ovLocalUrlText').textContent = maskUrlParts(st.endpoints.local_mcp_masked).prefix ? `127.0.0.1:${st.server.port || cfg.port}/<SECRET>/mcp` : '—';
 
       const strict = cfg.guard_mode !== 'compat';
       const gb = $('#ovGuardBadge');
       gb.className = 'stxt ' + (strict ? 'ok' : 'warn');
-      gb.textContent = strict ? '● 严格护栏' : '● 兼容模式';
+      gb.textContent = (strict ? '● 严格护栏' : '● 兼容模式') + (st.configuration?.pending ? ' · 有配置待重启' : '');
       const roots = cfg.roots || [];
       const clashOn = cfg.clash_enabled;
       const curNode = displayNodeName((st.clash && st.clash.current) || (clashOn ? '未选择' : '未启用'));
       $('#ovGuardKv').innerHTML = `
         <div class="kv-row"><span class="kv-k">写白名单目录</span><span class="kv-v" title="${esc(roots.join('\n'))}">${roots.length} 个受信目录</span></div>
         <div class="kv-row"><span class="kv-k">删除与恢复</span><span class="kv-v">${strict ? '回收站保护 · 写前快照' : '兼容直删（谨慎）'}</span></div>
-        <div class="kv-row"><span class="kv-k">免确认极速模式</span><span class="kv-v">${cfg.no_confirm ? '<span class="stxt warn">已开启</span>' : '<span class="muted">未开启</span>'}</span></div>
+        <div class="kv-row"><span class="kv-k">操作确认</span><span class="kv-v">由客户端决定</span></div>
         <div class="kv-row"><span class="kv-k">Clash 出口</span><span class="kv-v" style="display:flex;align-items:center;gap:8px;justify-content:flex-end;min-width:0">
           <span class="mono" style="font-size:11.5px;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:400" title="${esc(curNode)}">${esc(curNode)}</span>
           <button class="btn btn-ghost btn-sm" style="height:24px;padding:0 7px" data-action="nav" data-view="network">切换</button>
@@ -3686,7 +3687,7 @@ void main() {
         if (!p || !p.fields[idx]) return;
         const f = p.fields[idx];
         let val = f.copyVal !== undefined ? f.copyVal : f.v;
-        if (f.isUrl) val = getPublicUrl(state.status, state.config) || '';
+        if (f.isUrl) return copyEndpoint('public');
         if (!val) { toast('info', '地址暂未生成，请先启动隧道'); return; }
         copyText(val, `${f.k} `);
       });
@@ -3701,7 +3702,7 @@ void main() {
     updateUrls() {
       if (!this._built) return;
       const pub = getPublicUrl(state.status, state.config);
-      const loc = (state.status && state.status.endpoints && state.status.endpoints.local_mcp) || '';
+      const loc = (state.status && state.status.endpoints && state.status.endpoints.local_mcp_masked) || '';
       const html = renderUrlHTML(pub || (state.status?.tunnel?.public_base ? state.status.tunnel.public_base + '/<SECRET>/mcp' : ''), state.revealed.public, '公网隧道未运行，启动隧道后此处显示完整公网 MCP 地址');
       if (html !== this._lastBigUrlHtml) {
         this._lastBigUrlHtml = html;
@@ -3711,7 +3712,7 @@ void main() {
       const locEl = $('#connLocalUrl');
       if (locEl) {
         const mp = maskUrlParts(loc);
-        locEl.textContent = mp.ok ? `http://127.0.0.1:${state.config?.port || 8322}/<SECRET>/mcp` : (loc || '—');
+        locEl.textContent = mp.ok ? `http://127.0.0.1:${state.status?.server?.port || 8322}/<SECRET>/mcp` : (loc || '—');
       }
     },
 
@@ -3844,7 +3845,7 @@ void main() {
     async rotateSecret() {
       const ok = await confirmDialog({
         title: '轮换 Secret 访问密钥？',
-        html: '系统将生成一个全新的 28 位高强度随机密钥并重启服务。<br/><br/><strong style="color:var(--red)">注意：旧的公网 MCP 地址会立即失效</strong>，你需要把新地址重新填入 ChatGPT / Claude 等平台的连接器配置中。',
+        html: '系统将生成一个全新的 28 位高强度随机密钥并重启服务。<br/><br/><strong style="color:var(--red)">注意：服务成功切换密钥后旧地址才会失效</strong>，你需要把新地址重新填入 ChatGPT / Claude 等平台的连接器配置中。',
         confirmText: '生成新密钥并重启',
         tone: 'danger',
       });
@@ -3858,26 +3859,12 @@ void main() {
         });
         state.config = saved.config || state.config;
         state.revealed.public = false;
-        toast('success', '新密钥已保存，正在重启服务使新地址生效');
-        setTimeout(async () => {
-          await pollStatus(true);
-          const url = getPublicUrl(state.status, state.config);
-          openModal({
-            title: '新密钥已生效',
-            bodyHTML: `
-              <p style="margin:0 0 12px">旧地址已失效。请复制下方新的公网 MCP 地址，更新到各网页端 AI 的连接器设置里：</p>
-              <div class="url-box"><div class="url-text">${renderUrlHTML(url, true)}</div></div>`,
-            footHTML: `
-              <button class="btn btn-secondary" data-close-modal>稍后去接入页看</button>
-              <button class="btn btn-primary" id="copyNewSecUrl">${icon('copy')}<span>复制新地址</span></button>`,
-            onMount: (el, close) => {
-              el.querySelector('#copyNewSecUrl').addEventListener('click', () => {
-                copyText(url, '新公网地址');
-                close(true);
-              });
-            },
-          });
-        }, 2200);
+        await pollStatus(true);
+        if (!saved.action?.ok || !saved.action?.ready) {
+          toast('info', '新密钥已保存，服务尚未确认就绪。请检查服务状态并重启，旧地址可能仍有效。');
+        } else {
+          toast('success', '本机网关已就绪。请在接入页复制新地址并更新连接器。');
+        }
       } catch (e) {
         toast('error', `轮换失败：${e.message || e}`);
       }
@@ -3957,7 +3944,7 @@ void main() {
         }
         const cp = e.target.closest('[data-copy-local]');
         if (cp) {
-          copyText(state.status?.endpoints?.local_mcp || '', '本机 MCP 地址');
+          copyEndpoint('local');
         }
       });
 
@@ -4002,7 +3989,7 @@ void main() {
           saveForm.disabled = true;
           try {
             const res = await api('/api/config', { method: 'POST', body });
-            state.config = res.config || { ...state.config, ...body };
+            state.config = res.config || state.config;
             state.network.clashFormOpen = false;
             toast('success', enable ? 'Clash 出口配置已保存，正在重启隧道使出口生效' : '已关闭 Clash 出口联动');
             if (enable) {
@@ -4642,16 +4629,16 @@ void main() {
   ];
 
   const SET_FIELDS = ['tunnel_mode', 'tunnel_token', 'tunnel_name', 'public_domain', 'tunnel_protocol',
-    'secret', 'secret_mode', 'port', 'ctrl_port', 'workspace', 'roots', 'guard_mode', 'no_confirm', 'sandbox',
+    'secret', 'secret_mode', 'port', 'ctrl_port', 'workspace', 'roots', 'guard_mode', 'sandbox',
     'max_chars', 'stateless_http', 'clash_enabled', 'clash_api', 'clash_group', 'runtime_backend', 'autostart',
     'update_prerelease', 'github_mirror'];
   const RESTART_FIELDS = new Set(['tunnel_mode', 'tunnel_token', 'tunnel_name', 'public_domain', 'tunnel_protocol',
-    'secret', 'port', 'workspace', 'roots', 'guard_mode', 'no_confirm', 'sandbox', 'max_chars', 'stateless_http',
+    'secret', 'port', 'workspace', 'roots', 'guard_mode', 'sandbox', 'max_chars', 'stateless_http',
     'clash_enabled', 'clash_api', 'clash_group']);
   const FIELD_LABEL = {
     tunnel_mode: '公网接入方式', tunnel_token: 'Tunnel Token', tunnel_name: '隧道名称', public_domain: '公网域名',
     tunnel_protocol: '传输协议', secret: '访问密钥', port: 'MCP 端口', ctrl_port: '控制台端口', workspace: '默认工作区',
-    roots: '允许写入的目录', guard_mode: '删除保护', no_confirm: '免确认模式', sandbox: '内核沙箱', max_chars: '单次输出上限',
+    roots: '允许写入的目录', guard_mode: '删除保护', sandbox: '内核沙箱', max_chars: '单次输出上限',
     stateless_http: '无状态会话', clash_enabled: 'Clash 出口', clash_api: 'Clash API', clash_group: '策略组',
     runtime_backend: '托管方式', autostart: '开机启动', update_prerelease: '测试版更新', github_mirror: '下载镜像',
   };
@@ -4811,7 +4798,7 @@ void main() {
         ])}
         ${this.group('删除与确认', [
           this.row('删除保护', d.guard_mode === 'compat' ? '兼容模式：减少命令拦截，仍受写入目录约束。' : '严格模式：硬删除命令会被拦截并改为移入回收站，覆盖前自动快照。', this.segmented('guard_mode', [['strict', '严格'], ['compat', '兼容']]), { field: 'guard_mode' }),
-          this.row('免确认模式', '高危操作不再逐条确认。只在完全信任接入的 AI 时开启。', this.toggle('no_confirm'), { field: 'no_confirm', badge: d.no_confirm ? '<span class="prow-warn">已开启</span>' : '' }),
+          this.row('操作确认', '工具按能力分级，是否要求确认由客户端决定。', ''),
           ...(b.os === 'linux' ? [this.row('Bubblewrap 内核沙箱', '根目录只读挂载，只放行允许写入的目录', this.toggle('sandbox'), { field: 'sandbox' })] : []),
         ])}
         ${this.group('输出', [
@@ -4868,7 +4855,7 @@ void main() {
         const t = e.target;
         const tab = t.closest('[data-cat]'); if (tab) { this.setCat(tab.getAttribute('data-cat')); return; }
         const tg = t.closest('[data-tg]');
-        if (tg) { const f = tg.getAttribute('data-tg'); this.draft[f] = !this.draft[f]; this.afterChange(f, f === 'clash_enabled' || f === 'no_confirm'); return; }
+        if (tg) { const f = tg.getAttribute('data-tg'); this.draft[f] = !this.draft[f]; this.afterChange(f, f === 'clash_enabled'); return; }
         const sg = t.closest('[data-sg]');
         if (sg) { const f = sg.getAttribute('data-sg'); this.draft[f] = sg.getAttribute('data-v'); this.afterChange(f, f === 'guard_mode' ? 'soft' : false); return; }
         const ch = t.closest('[data-ch]');
@@ -4990,9 +4977,11 @@ void main() {
       bar && bar.classList.add('is-busy');
       try {
         const res = await api('/api/config', { method: 'POST', body });
-        state.config = res.config || { ...state.config, ...body };
+        state.config = res.config || state.config;
         this.resetDraft(true);
-        toast('success', restartNow ? '已保存，服务正在重启' : '已保存');
+        const action = res.action || {};
+        if (action.ok === false) toast('info', `配置已保存，但服务未确认生效：${action.detail || '请检查服务状态'}`);
+        else toast('success', restartNow ? '已保存，服务正在重启' : '已保存');
         pollStatus(true);
         if (restartNow) setTimeout(() => pollStatus(true), 2400);
       } catch (e) {
@@ -5212,14 +5201,6 @@ void main() {
   // ==========================================================================
   // wizard.js — Immersive 4-step first-run setup experience
   // ==========================================================================
-  function switchHTML(mod, field, title, desc, val) {
-    return `<div class="switch-row">
-      <div class="switch-txt"><strong>${esc(title)}</strong><small>${esc(desc)}</small></div>
-      <button type="button" class="switch ${val ? 'is-on' : ''}" data-set-switch="1" data-mod="${mod}" data-field="${field}" aria-pressed="${!!val}"></button>
-    </div>`;
-  }
-
-  const WZ_NO_CONFIRM_WARN = () => `<div class="callout callout-warn" style="margin-top:10px"><span class="ico">${icon('alert')}</span><div>你已开启免确认模式，请确认只把接入地址交给完全可信的 AI 会话。</div></div>`;
 
   const WZ_STEPS = [
     { n: 1, title: '运行环境体检', short: '环境体检', desc: '检查操作系统、端口与隧道组件' },
@@ -5243,7 +5224,6 @@ void main() {
         workspace: cfg.workspace || boot.default_workspace || '',
         roots: Array.isArray(cfg.roots) && cfg.roots.length ? [...cfg.roots] : (cfg.workspace ? [cfg.workspace] : (boot.default_workspace ? [boot.default_workspace] : [])),
         guard_mode: cfg.guard_mode || 'strict',
-        no_confirm: !!cfg.no_confirm,
         tunnel_mode: cfg.tunnel_mode || 'quick',
         tunnel_token: '',
         public_domain: cfg.public_domain || '',
@@ -5303,13 +5283,14 @@ void main() {
       this.renderStepsNav();
       this.renderStep();
       // Pre-generate a fresh strong secret for frictionless first-run
-      if (!state.wizard.data.secret) {
+      if (!cfg.has_secret && !state.wizard.data.secret) {
         this.genSecret(true);
       }
     },
 
     close() {
       state.wizard.active = false;
+      state.wizard.data = {};
       $('#wizardRoot').innerHTML = '';
       const shell = $('#appShell');
       shell.style.visibility = 'visible';
@@ -5438,10 +5419,7 @@ void main() {
                 <div class="choice-card-desc">减少拦截以兼容特殊构建脚本，仍受写白名单目录约束。</div>
               </button>
             </div>
-            <div style="border:1px solid var(--border);border-radius:10px;padding:4px 14px;background:var(--bg-elev)">
-              ${switchHTML('wz', 'no_confirm', '免确认极速模式（NO_CONFIRM）', '开启后高危操作不再逐条确认。建议保持关闭，让每次敏感操作都经过你允许', d.no_confirm)}
-            </div>
-            <div id="wzNoConfirmWarn">${d.no_confirm ? WZ_NO_CONFIRM_WARN() : ''}</div>
+            <p class="muted">工具按能力分级，是否要求确认由客户端决定。</p>
           </div>`;
       } else {
         const tm = d.tunnel_mode;
@@ -5489,7 +5467,7 @@ void main() {
           <div class="field" style="margin:0 0 12px">
             <label class="field-label">启动摘要</label>
             <div class="summary-list">
-              <div class="kv-row"><span class="kv-k">访问密钥</span><span class="kv-v mono">${d.secret ? esc(d.secret.slice(0, 4) + '••••••••' + d.secret.slice(-3)) : esc(cfg.secret_masked || '(沿用已有)')}</span></div>
+              <div class="kv-row"><span class="kv-k">访问密钥</span><span class="kv-v mono">${d.secret ? '••••••••' : esc(cfg.secret_masked || '(沿用已有)')}</span></div>
               <div class="kv-row"><span class="kv-k">服务端口 / 工作区</span><span class="kv-v mono" style="font-size:12px">${esc(d.port)} · ${esc(d.workspace)}</span></div>
               <div class="kv-row"><span class="kv-k">护栏 / 隧道</span><span class="kv-v">${d.guard_mode === 'compat' ? '兼容模式' : '严格护栏'} · ${esc(TUNNEL_MODE_LABEL[tm] || tm)}</span></div>
             </div>
@@ -5584,14 +5562,7 @@ void main() {
           $$('[data-wz-gmode]').forEach(x => x.classList.toggle('is-on', x === b));
         }));
 
-        const sw = $('[data-set-switch][data-mod="wz"]');
-        if (sw) sw.addEventListener('click', (e) => {
-          e.stopPropagation();
-          state.wizard.data.no_confirm = !state.wizard.data.no_confirm;
-          sw.classList.toggle('is-on', state.wizard.data.no_confirm);
-          sw.setAttribute('aria-pressed', String(state.wizard.data.no_confirm));
-          $('#wzNoConfirmWarn').innerHTML = state.wizard.data.no_confirm ? WZ_NO_CONFIRM_WARN() : '';
-        });
+
       } else if (n === 4) {
         $$('[data-wz-tmode]').forEach(b => b.addEventListener('click', () => {
           state.wizard.data.tunnel_mode = b.getAttribute('data-wz-tmode');
@@ -5609,9 +5580,12 @@ void main() {
     },
 
     async genSecret(silent) {
+      const draft = state.wizard.data;
+      const previous = draft.secret;
       try {
         const r = await api('/api/secret/generate', { method: 'POST', body: { length: 28 } });
-        state.wizard.data.secret = r.secret;
+        if (draft !== state.wizard.data || draft.secret !== previous) return;
+        draft.secret = r.secret;
         const inp = $('#wzSecretInp');
         if (inp) inp.value = r.secret;
         const sb = $('#wzStrengthBox');
@@ -5699,7 +5673,6 @@ void main() {
         workspace: d.workspace.trim(),
         roots: d.roots,
         guard_mode: d.guard_mode,
-        no_confirm: !!d.no_confirm,
         tunnel_mode: d.tunnel_mode,
         tunnel_protocol: d.tunnel_protocol,
         public_domain: String(d.public_domain || '').trim(),
@@ -5715,7 +5688,8 @@ void main() {
       try {
         const res = await api('/api/onboarding/complete', { method: 'POST', body });
         state.config = res.config || state.config;
-        toast('success', '配置完成！欢迎回来，AgentDock 已就绪');
+        if (d.start_now && (!res.action?.ok || !res.action?.ready)) toast('info', '配置已保存，服务尚未确认就绪，请检查服务状态');
+        else toast('success', d.start_now ? '配置已保存，本机网关已就绪' : '配置已保存');
         this.close();
         // Reload bootstrap so secrets/paths/install state fully sync
         try {
@@ -5753,14 +5727,14 @@ void main() {
   // ==========================================================================
   // main.js — Boot sequence, global event delegation & keyboard shortcuts
   // ==========================================================================
-  async function getFullPublicUrl() {
+  async function copyEndpoint(kind) {
+    const label = kind === 'local' ? '本机 MCP 地址' : '公网 MCP 地址';
     try {
-      const r = await api('/api/reveal-endpoints', { method: 'POST', body: {} });
-      if (r.public_mcp) return r.public_mcp;
-      const base = state.status?.tunnel?.public_base || (state.config?.public_domain ? (state.config.public_domain.startsWith('http') ? state.config.public_domain : 'https://' + state.config.public_domain) : '');
-      if (base && r.secret) return `${base.replace(/\/$/, '')}/${r.secret}/mcp`;
-    } catch (_) {}
-    return getPublicUrl(state.status, state.config);
+      const endpoints = await api('/api/reveal-endpoints', { method: 'POST', body: {} });
+      const url = kind === 'local' ? endpoints.local_mcp : endpoints.public_mcp;
+      if (!url) { toast('info', label + '暂不可用'); return; }
+      await copyText(url, label);
+    } catch (e) { toast('error', label + '复制失败'); }
   }
 
   async function fetchBootstrapAndStart() {
@@ -5933,40 +5907,28 @@ void main() {
           OverviewView.openHistoryDrawer();
           break;
         case 'toggle-ov-reveal':
-          state.revealed.public = !state.revealed.public;
-          OverviewView._lastUrlHtml = '';
-          if (state.status) OverviewView.renderSideCards(state.status, state.config || {});
-          actEl.innerHTML = icon(state.revealed.public ? 'eye-off' : 'eye');
-          break;
         case 'toggle-conn-reveal':
-          state.revealed.public = !state.revealed.public;
-          ConnectView._lastBigUrlHtml = '';
-          ConnectView.updateUrls();
-          ConnectView.renderPlatDetail();
-          ConnectView.refreshRevealIcon();
-          break;
-        case 'copy-public-url':
           (async () => {
-            const url = await getFullPublicUrl();
-            if (!url) { toast('info', '公网隧道尚未分配地址，请先启动隧道或检查隧道设置'); return; }
-            copyText(url, '公网 MCP 地址');
+            try {
+              const endpoints = await api('/api/reveal-endpoints', { method: 'POST', body: {} });
+              const url = endpoints.public_mcp || '';
+              if (!url) { toast('info', '公网地址暂不可用'); return; }
+              openModal({ title: '公网 MCP 地址', bodyHTML: `<div class="url-box"><div class="url-text" style="word-break:break-all">${esc(url)}</div></div><p class="muted" style="margin-top:10px">关闭窗口后页面不会保留明文地址。</p>`, footHTML: `<button class="btn btn-secondary" data-close-modal>关闭</button><button class="btn btn-primary" id="copyRevealUrl">${icon('copy')}<span>复制地址</span></button>`, onMount: (el, close) => { el.querySelector('#copyRevealUrl').addEventListener('click', async () => { await copyText(url, '公网 MCP 地址'); close(true); }); } });
+            } catch (e) { toast('error', `读取公网地址失败：${e.message || e}`); }
           })();
+          break;
+
+        case 'copy-public-url':
+          copyEndpoint('public');
           break;
         case 'copy-local-url':
-          (async () => {
-            let url = '';
-            try { url = (await api('/api/reveal-endpoints', { method: 'POST', body: {} })).local_mcp; } catch (_) {}
-            copyText(url || state.status?.endpoints?.local_mcp || '', '本机 MCP 地址');
-          })();
+          copyEndpoint('local');
           break;
-        case 'copy-ai-prompt':
-          (async () => {
-            const url = await getFullPublicUrl();
-            if (!url) { toast('info', '公网地址暂未就绪，请先启动隧道'); return; }
-            const plat = PLATFORMS.find(p => p.id === state.connect.platform);
-            copyText(buildAIOnboardPrompt(url, state.view === 'connect' && plat ? plat.fullName : '网页端 AI'), 'AI 接入指令');
-          })();
+        case 'copy-ai-prompt': {
+          const plat = PLATFORMS.find(p => p.id === state.connect.platform);
+          copyText(buildAIOnboardPrompt(state.view === 'connect' && plat ? plat.fullName : '网页端 AI'), 'AI 接入指令');
           break;
+        }
         case 'rotate-secret':
           ConnectView.rotateSecret();
           break;
