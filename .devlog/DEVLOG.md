@@ -101,3 +101,13 @@
 - **核心操作**　发现并修复 `scripts/v29_features_test.py` 中沿用旧 `_public_base_url` 行为的断言；提交并 fast-forward 合并到 `main`；升级版本至 `v4.0.2` 并同步 `CHANGELOG.md`、`SERVER_VERSION` 与 MCP golden，推送 `main` 与 `v4.0.2` tag。
 - **影响/结果**　`unittest` 112 项及服务端 5 套 CI 脚本全部通过，已触发 GitHub Release 构建流程。
 - **关联文件**　`agentdock_desktop/__init__.py`、`pyproject.toml`、`scripts/server.py`、`scripts/v29_features_test.py`、`tests/golden/mcp/get_system_info.json`、`CHANGELOG.md`
+
+## [2026-12-27 02:10] v4.1.0：工作回执、临时连接器授权、配置预演/撤销与发布验收
+
+- **背景/动机**　将源树基于 `50224a8` 研发的控制台首屏与首次接入改版、MCP 文件修改工作回执与整批撤回、限时只读/可反馈临时连接器授权、配置预演/撤销及跨平台打包验收脚本整合至 `v4.0.2`（`9234abd`）之上，完成发布候选审查与隔离实测。
+- **核心操作**
+  1. 三方合入源树改动与新增模块（`changes.py`、`receipts.py`、`work_receipts.py`、`connector_grants.py`、`verify_release.py`、`browser_smoke.py` 及三组专项测试），保留 `v4.0.2` 历史并排除本地报告与未引用截图。
+  2. 同步 `v4.1.0` 全部版本号（`pyproject.toml`、`agentdock_desktop/__init__.py`、`scripts/server.py`、`tests/golden/mcp/get_system_info.json`、`packaging/windows/agentdock.iss`）、中文 `CHANGELOG.md` 与 `AGENT_GUIDE.md`。
+  3. 审查修复多处隐患：`v29_features_test.py` 回执编号正则、`ui/index.html` 总览页 `st.configuration?.pending` 判定与授权按钮状态同步、`server.py` `recycle_delete` 写锁与 `_snapshot` 规范路径、`work_receipts.py` 0600 锁与显式解锁、`receipts.py` 孤儿 `.after` 检查/异常恢复目录清理与锁内回读、`connector_grants.py` 软链接库拦截/非 HTTP 作用域透传、`web_api.py` 配置提交 `no-store`、`supervisor.py` 启动等待 12s、`verify_release.py` 及测试本机回环绕过代理与 Windows 临时目录隔离、`.github/workflows/release.yml` PowerShell 退出码校验/Windows 非 tag 版本/Release 仅限 tag push 触发。
+- **影响/结果**　隔离环境下完成全量 `unittest`、Linux 5 套服务端脚本、`git diff --check`、内联 JS 语法、wheel 非编辑安装与 Playwright 双视口验收、Linux PyInstaller 冻结包验证，并提交至本地 `publish/agentdock-410`（未推送、未打标签）。
+- **关联文件**　`agentdock_desktop/`、`scripts/`、`packaging/`、`tests/`、`.github/workflows/release.yml`、`agentdock.spec`、`CHANGELOG.md`、`README.md`

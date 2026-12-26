@@ -269,7 +269,7 @@ def main(argv: list[str] | None = None) -> int:
         else:
             send_desktop_notification(title, message)
 
-    supervisor = AgentDockSupervisor(cfg, on_alert=_on_alert, enable_watchdog_loop=True)
+    supervisor = AgentDockSupervisor(cfg, on_alert=_on_alert, enable_watchdog_loop=True, desktop_port=ctrl_port)
     if cfg.onboarding_completed and supervisor.backend() == "managed":
         supervisor.start_all()
 

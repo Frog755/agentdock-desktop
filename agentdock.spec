@@ -1,7 +1,7 @@
 # -*- mode: python ; coding: utf-8 -*-
 """PyInstaller spec for building AgentDock Desktop on Windows & Linux."""
 
-from PyInstaller.utils.hooks import collect_submodules
+from PyInstaller.utils.hooks import collect_submodules, copy_metadata, get_package_paths
 import os
 import pathlib
 import sys
@@ -34,6 +34,18 @@ def _linux_qt_runtime_binaries() -> list[tuple[str, str]]:
             if p.is_file() and p.name not in seen_names:
                 found.append((str(p), "."))
                 seen_names.add(p.name)
+    # Collection by the Qt hook can be empty even with PySide6-Essentials installed.
+    plugins = pathlib.Path(get_package_paths("PySide6")[1]) / "Qt" / "plugins"
+    for name in ("libqxcb.so", "libqoffscreen.so", "libqwayland.so"):
+        plugin = plugins / "platforms" / name
+        if plugin.exists():
+            found.append((str(plugin), "PySide6/Qt/plugins/platforms"))
+    for group in ("imageformats", "platforminputcontexts", "xcbglintegrations",
+                  "wayland-shell-integration", "wayland-decoration-client", "wayland-graphics-integration-client"):
+        for plugin in (plugins / group).glob("*.so"):
+            # These optional plugins require Qt Addons, absent in Essentials.
+            if plugin.name not in {"libqpdf.so", "libqtvirtualkeyboardplugin.so"}:
+                found.append((str(plugin), f"PySide6/Qt/plugins/{group}"))
     return found
 
 _ICON = "agentdock_desktop/assets/agentdock.ico" if sys.platform == "win32" else None
@@ -47,9 +59,13 @@ hidden = (
     + collect_submodules("anyio")
     + collect_submodules("sse_starlette")
     + [
+        "server",
         "agent_rules",
         "memory_store",
         "trash_core",
+        "work_receipts",
+        "connector_grants",
+        "sqlite3",
         "send2trash",
         "platformdirs",
         "yaml",
@@ -64,7 +80,12 @@ a = Analysis(
         ("agentdock_desktop/ui/index.html", "agentdock_desktop/ui"),
         ("agentdock_desktop/assets", "agentdock_desktop/assets"),
         ("agentdock_desktop/docs", "agentdock_desktop/docs"),
-        ("scripts", "scripts"),
+        ("scripts/server.py", "scripts"),
+        ("scripts/trash_shim.py", "scripts"),
+        ("scripts/trash_shim.bash", "scripts"),
+        ("scripts/shim_bin", "scripts/shim_bin"),
+        *copy_metadata("fastmcp"),
+        *copy_metadata("mcp"),
     ],
     hiddenimports=hidden,
     hookspath=[],

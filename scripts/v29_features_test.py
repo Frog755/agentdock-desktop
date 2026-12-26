@@ -125,8 +125,8 @@ def main() -> int:
         ])
         res_edit = S.edit_file(edits=edits, session="sess-rb")
         assert "OK 批量替换成功" in res_edit, res_edit
-        m = re.search(r"批次 ([0-9]{8}-[0-9]{6}-[0-9a-f]{6})", res_edit)
-        assert m, f"未在返回中找到批次号: {res_edit}"
+        m = re.search(r"工作回执 ([0-9]{8}-[0-9]{6}-[0-9a-f]{6})", res_edit)
+        assert m, f"未在返回中找到工作回执编号: {res_edit}"
         bid = m.group(1)
         assert f1.read_text(encoding="utf-8") == "alpha-v2\n"
         assert f2.read_text(encoding="utf-8") == "beta-v2\n"

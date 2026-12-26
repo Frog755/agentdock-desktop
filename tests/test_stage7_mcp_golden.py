@@ -637,6 +637,19 @@ async def run_scenario(url: str, tmp: pathlib.Path, norm: Normalizer, port: int,
             response = await c.call_tool(tool, args)
             return "\n".join(b.text for b in response.content if b.type == "text")
 
+        _write(ws / "patch/markers.txt", "-- old\n")
+        checks["marker_patch"] = await invoke(
+            "apply_patch", root="patch",
+            patch="--- a/markers.txt\n+++ b/markers.txt\n@@ -1 +1 @@\n--- old\n+++ new\n")
+
+        # Both lists exceed the head/tail budget. The lookup ID must remain visible.
+        edits = []
+        for i in range(42):
+            rel = f"bulk/{i:02d}-{'批量' * 24}.txt"
+            _write(ws / rel, "before")
+            edits.append(dict(path=rel, old_string="before", new_string="after"))
+        checks["bulk_edit"] = await invoke("edit_file", edits=json.dumps(edits, ensure_ascii=False))
+
         kept = ws / "rd/kept.txt"
         _write(kept, "keep")
         checks["denied"] = await invoke("recycle_delete", path=f"{kept}|{ws}")
@@ -778,6 +791,39 @@ class Stage7McpGoldenTests(unittest.TestCase):
             with self.subTest(tool=tool, case=case):
                 self.assertEqual(exp, got[case])
 
+    def test_isolated_review_registries(self):
+        from scripts import connector_grants as grants
+
+        db = pathlib.Path(self.env["AGENTDOCK_GRANTS_DB"])
+        base = "http://127.0.0.1:" + self.env["AGENTDOCK_PORT"]
+        tokens = [grants.issue(db, role, role, 15, {"note.txt": role}) for role in ("read", "comment")]
+
+        async def check(token, role):
+            async with Client(f"{base}/{token}/mcp") as client:
+                tools = {t.name for t in await client.list_tools()}
+                expected = {"read_shared_file", "list_shared_files"}
+                if role == "comment":
+                    expected.add("submit_feedback")
+                    await client.call_tool("submit_feedback", {"message": "已阅"})
+                self.assertEqual(tools, expected)
+                result = await client.call_tool("read_shared_file", {"name": "note.txt"})
+                self.assertEqual(result.content[0].text, role)
+
+        async def run():
+            await asyncio.gather(check(tokens[0], "read"), check(tokens[1], "comment"))
+
+        clean_proxy = {k: "" for k in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy")}
+        clean_proxy.update({"NO_PROXY": "127.0.0.1,localhost", "no_proxy": "127.0.0.1,localhost"})
+        with mock.patch.dict(os.environ, clean_proxy):
+            asyncio.run(run())
+            rows = {r["role"]: r for r in grants.manage(db)}
+            self.assertEqual(rows["comment"]["notes"], ["已阅"])
+            self.assertEqual(rows["read"]["calls"], 1)
+            grants.manage(db, rows["read"]["id"])
+            self.assertEqual(_http(f"{base}/{tokens[0]}/mcp")[0], 404)
+            self.assertNotIn(tokens[0], (self.tmp / "server.log").read_text(errors="replace"))
+            asyncio.run(check(tokens[1], "comment"))
+
     def test_capabilities_and_private_http(self):
         checks = self.results["_checks"]
         self.assertEqual(checks["public"], {"ok": True, "service": "agentdock-mcp"})
@@ -836,6 +882,52 @@ class Stage7McpGoldenTests(unittest.TestCase):
                     cwd=home, env=env, capture_output=True, text=True)
                 self.assertEqual(result.returncode, 1)
                 self.assertIn("敏感目录", result.stderr)
+
+    def test_patch_content_resembling_headers_has_one_receipt_target(self):
+        from scripts import work_receipts
+
+        reply = self.results["_checks"]["marker_patch"]
+        match = re.search(r"工作回执 (\S+?)（", reply)
+        self.assertIsNotNone(match, reply)
+        path = work_receipts.location((self.tmp / "data/backups").resolve(), match.group(1))
+        record = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(record["status"], "done")
+        target = self.tmp / "ws/patch/markers.txt"
+        self.assertEqual([item["target"] for item in record["files"]], [str(target)])
+        self.assertEqual(target.read_text(), "++ new\n")
+
+    def test_clipped_batch_keeps_searchable_receipt(self):
+        from scripts import work_receipts
+
+        reply = self.results["_checks"]["bulk_edit"]
+        self.assertIn("中间省略", reply)
+        match = re.search(r"工作回执 (\S+?)（", reply)
+        self.assertIsNotNone(match, reply[:300])
+        path = work_receipts.location((self.tmp / "data/backups").resolve(), match.group(1))
+        record = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(record["status"], "done")
+        self.assertEqual(len(record["files"]), 42)
+
+    def test_mcp_receipts_survive_disconnect(self):
+        from agentdock_desktop.config import AgentDockConfig
+        from agentdock_desktop.receipts import query_receipts
+        from types import SimpleNamespace
+
+        cfg = AgentDockConfig(workspace=str(self.tmp / "ws"))
+        sup = SimpleNamespace(cfg=cfg, saved_cfg=cfg)
+        with mock.patch.dict(os.environ, self.env):
+            rows = query_receipts(sup, {"more": True})["receipts"]
+            for name, tool, count in (("existing.txt", "write_file", 1), ("log.txt", "write_file", 1),
+                                      ("e3.txt", "edit_file", 2), ("p.txt", "apply_patch", 1),
+                                      ("created.txt", "apply_patch", 1), ("g.txt", "apply_patch", 1)):
+                matching = [r for r in rows if any(f["name"] == name for f in r["files"])]
+                self.assertEqual(len(matching), 1, name)
+                row = matching[0]
+                self.assertEqual((row["tool"], len(row["files"])), (tool, count))
+                detail = query_receipts(sup, {"action": "detail", "id": row["id"]})["receipt"]
+                self.assertTrue(detail["can_undo"], detail)
+                self.assertIn("@@", detail["files"][0]["diff"])
+            self.assertNotIn("private-alpha", str(rows))
 
     def test_rollback_respects_session(self):
         checks = self.results["_checks"]

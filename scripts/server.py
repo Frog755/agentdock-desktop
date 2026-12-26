@@ -62,6 +62,8 @@ from mcp.types import TextContent, ToolAnnotations
 from agent_rules import render_rules
 import memory_store as _MEM
 import trash_core as _TC
+import work_receipts as receipts
+import connector_grants
 
 # ── 配置 ──────────────────────────────────────────────────────────────
 SECRET = os.environ.get("AGENTDOCK_SECRET", "change-me-to-a-long-random-string")
@@ -162,7 +164,7 @@ DL_TOKEN_TTL = max(30, int(os.environ.get("AGENTDOCK_DL_TTL", "600")))
 #   以及「自动备份成功后」的 git reset --hard，其余硬删除照拦。会产生真实删除，必须显式开启。
 _GUARD_RAW = os.environ.get("AGENTDOCK_GUARD_MODE", "strict").strip().lower()
 GUARD_MODE = _GUARD_RAW if _GUARD_RAW in ("strict", "compat") else "strict"
-SERVER_VERSION = "4.0.2"
+SERVER_VERSION = "4.1.0"
 # bwrap：命令在 bubblewrap 里跑，/ 只读挂载，仅 roots 可写（内核级兜底）。默认关闭。
 # 写错的值按「开启」处理（fail-closed）：宁可多挡，不可静默失效。
 _SANDBOX_RAW = os.environ.get("AGENTDOCK_SANDBOX", "").strip().lower()
@@ -1167,6 +1169,7 @@ def _summarize_tool_args(tool: str, args: dict) -> str:
 
 
 def _redact_log(text: str) -> str:
+    text = re.sub(r"adg_[a-zA-Z0-9_-]{43}", "[REDACTED]", text)
     if SECRET:
         text = text.replace(SECRET, "[REDACTED]")
     text = re.sub(r"/[^/\s]+/(mcp|healthz)\b", r"/[REDACTED]/\1", text)
@@ -1463,7 +1466,12 @@ def _execute_tool(tool, session, args, fn, idem_key, idem_paths, session_key, re
             "started_mono": t0,
         }
     try:
-        out = fn()
+        if tool in ("write_file", "edit_file") or (tool == "apply_patch" and not args.get("dry_run")) or (
+                tool == "recycle_delete" and (args.get("action") or "delete").strip().lower() in ("delete", "restore", "rollback")):
+            with receipts.mutation_lock(BACKUP_ROOT):
+                out = fn()
+        else:
+            out = fn()
         ms = int((time.perf_counter() - t0) * 1000)
         # ToolResult（如 view_image 的图片内容）原样透传，日志只记文本摘要
         if isinstance(out, ToolResult):
@@ -4163,6 +4171,17 @@ def _text_digest(content: str) -> str:
     return hashlib.sha256(content.replace("\n", os.linesep).encode("utf-8")).hexdigest()
 
 
+def _receipt(bid, tool, files):
+    # Never persist arbitrary User-Agent text, tokens or caller-supplied session names.
+    tag = _client_tag().lower()
+    labels = (("Codex", "codex"), ("ChatGPT", "openai|chatgpt"), ("Claude", "anthropic|claude"),
+              ("Gemini", "gemini|google"), ("AWS Quick", "amazon|aws|quicksuite|java-http-client"),
+              ("Cursor", "cursor"), ("Windsurf", "windsurf"), ("Antigravity", "antigravity"),
+              ("本地脚本", "python-httpx|curl/|python-urllib"))
+    actor = next((name for name, pattern in labels if re.search(pattern, tag)), "MCP 客户端")
+    return receipts.record(BACKUP_ROOT, bid, tool, actor, files)
+
+
 def _snapshot(target: pathlib.Path, *, batch_id: str = "", session: str = "default",
               tool: str = "", expected: str = "") -> str:
     """仅新文件无需备份。复制或索引失败必须向上传播，阻止覆盖。"""
@@ -4172,7 +4191,7 @@ def _snapshot(target: pathlib.Path, *, batch_id: str = "", session: str = "defau
         return ""
     if not target.is_file():
         raise ValueError(f"快照目标不是普通文件: {target}")
-    day = BACKUP_ROOT / dt.date.today().isoformat()
+    day = BACKUP_ROOT.resolve() / dt.date.today().isoformat()
     day.mkdir(parents=True, exist_ok=True)
     stamp = dt.datetime.now().strftime("%H%M%S-%f")
     h = hashlib.sha1(str(target).encode("utf-8")).hexdigest()[:8]
@@ -5031,15 +5050,17 @@ def write_file(
             bid = _new_batch_id()
             if m == "append":
                 suffix = content.replace("\n", os.linesep).encode("utf-8")
-                expected = _file_digest(target, suffix) if target.is_file() else ""
+                expected = _file_digest(target, suffix) if target.is_file() else hashlib.sha256(suffix).hexdigest()
                 bk = _snapshot(target, batch_id=bid, session=session, tool="write_file", expected=expected)
-                with open(target, "ab") as f:
-                    f.write(suffix)
-                note = f"\n写前快照（批次 {bid}）: {bk}" if bk else ""
+                with _receipt(bid, "write_file", [(target, bk, expected)]):
+                    with open(target, "ab") as f:
+                        f.write(suffix)
+                note = f"\n工作回执 {bid}（控制台可查差异与撤回）\n写前快照: {bk}" if bk else f"\n工作回执 {bid}（新建）"
                 return f"OK 已追加到 {target}（+{len(content)} 字符，现共 {target.stat().st_size} 字节）{note}"
             bk = _snapshot(target, batch_id=bid, session=session, tool="write_file", expected=_text_digest(content))
-            _atomic_write_text(target, content)
-            note = f"\n写前快照（批次 {bid}）: {bk}\n还原: cp {bk} {target}" if bk else ""
+            with _receipt(bid, "write_file", [(target, bk, _text_digest(content))]):
+                _atomic_write_text(target, content)
+            note = f"\n工作回执 {bid}（控制台可查差异与撤回）\n写前快照: {bk}" if bk else f"\n工作回执 {bid}（新建）"
             return f"OK 已写入 {target}（{len(content)} 字符）{note}"
 
     return _run(
@@ -5117,19 +5138,20 @@ def edit_file(
                 ]
                 if not all(backups):
                     raise OSError("快照时文件消失，批量编辑未执行")
-                written = []
-                for target, new_text in staged.items():
-                    try:
-                        _atomic_write_text(target, new_text)
-                    except OSError as exc:
-                        raise OSError(f"批次 {bid} 写入失败: {target}，已写入 {written}。请检查快照后回滚: {exc}") from exc
-                    written.append(str(target))
+                entries = [(t, bk, _text_digest(staged[t])) for t, bk in zip(staged, backups)]
+                with _receipt(bid, "edit_file", entries):
+                    written = []
+                    for target, new_text in staged.items():
+                        try:
+                            _atomic_write_text(target, new_text)
+                        except OSError as exc:
+                            raise OSError(f"批次 {bid} 写入失败: {target}，已写入 {written}。请检查快照后回滚: {exc}") from exc
+                        written.append(str(target))
             done = "\n".join(f"  {label}" for label in labels)
-            tail = (
-                f"\n写前快照（批次 {bid}，一键回滚: recycle_delete(action=\"rollback\", path=\"{bid}\")）:\n"
-                + "\n".join(f"  {b}" for b in backups)
-            ) if backups else ""
-            return f"OK 批量替换成功（{len(labels)} 项，{len(staged)} 个文件）:\n{done}{tail}"
+            snapshots = "\n".join(f"  {b}" for b in backups)
+            # Keep the lookup ID ahead of both variable-length lists when output is clipped.
+            return (f"OK 批量替换成功（{len(labels)} 项，{len(staged)} 个文件）:\n"
+                    f"工作回执 {bid}（控制台可查差异与撤回）\n{done}\n写前快照:\n{snapshots}")
         if not path or not old_string:
             raise ValueError("单文件模式需要 path + old_string；批量请用 edits")
         return _edit(path, old_string, new_string, replace_all, session=session)
@@ -5201,8 +5223,9 @@ def _edit(path: str, old_string: str, new_string: str, replace_all: bool = False
         bk = _snapshot(p, batch_id=bid, session=session, tool="edit_file", expected=_text_digest(updated))
         if not bk:
             raise OSError("快照时文件消失，编辑未执行")
-        _atomic_write_text(p, updated)
-    note = f"\n写前快照（批次 {bid}）: {bk}\n还原: cp {bk} {p}" if bk else ""
+        with _receipt(bid, "edit_file", [(p, bk, _text_digest(updated))]):
+            _atomic_write_text(p, updated)
+    note = f"\n工作回执 {bid}（控制台可查差异与撤回）\n写前快照: {bk}"
     return f"OK 替换成功（{n} 处）{note}"
 
 
@@ -5646,8 +5669,23 @@ def _patch_paths(patch: str) -> tuple[list[str], list[str]]:
     """从统一 diff 中提取被改动的路径（原样，未去前缀）以及被删除的文件。"""
     paths, deleted = [], []
     old = None
-    for line in patch.splitlines():
-        m = re.match(r"^(---|\+\+\+) (.+?)(\t.*)?$", line)
+    # A removed "-- ..." or added "++ ..." line inside a hunk is content,
+    # not another target. Count both sides until the next file/hunk header.
+    before = after = 0
+    for line in patch.split("\n"):
+        hunk = re.match(r"^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@", line)
+        if (before or after) and not line.startswith((" ", "-", "+", "\\ ")):
+            raise ValueError("补丁行数与区块头不符")
+        if hunk:
+            before, after = (int(n or 1) for n in hunk.groups())
+            continue
+        if (before or after) and line.startswith((" ", "-", "+")):
+            before -= line[0] != "+"
+            after -= line[0] != "-"
+            if min(before, after) < 0:
+                raise ValueError("补丁行数与区块头不符")
+            continue
+        m = re.match(r"^(---|\+\+\+) (.+?)(\t.*)?$", line.rstrip("\r"))
         if m:
             p = m.group(2).strip()
             if p.startswith('"') and p.endswith('"'):
@@ -5668,6 +5706,8 @@ def _patch_paths(patch: str) -> tuple[list[str], list[str]]:
             paths.append(("a/" if m.group(2) == "from" else "b/") + m.group(3).strip())
         if line.startswith("deleted file mode"):
             deleted.append("(deleted file mode)")
+    if before or after:
+        raise ValueError("补丁行数与区块头不符")
     return list(dict.fromkeys(paths)), deleted
 
 
@@ -5741,14 +5781,20 @@ def apply_patch(patch: str, root: str = ".", dry_run: bool = False, session: str
             for step, cmd in steps:
                 if step == "应用":
                     # 校验通过后才拍写前快照：校验失败的补丁不会在回滚列表里留下空批次
-                    snapshots = [s for s in (_snapshot((base / f).resolve(), batch_id=bid, session=session,
-                                                       tool="apply_patch") for f in files) if s]
-                r = subprocess.run(cmd, cwd=str(base), capture_output=True, text=True,
-                                   timeout=60, stdin=subprocess.DEVNULL)
-                if r.returncode != 0:
-                    detail = (r.stderr + ("\n" + r.stdout if r.stdout else "")).strip()
-                    impact = "未改动任何文件" if step == "校验" else f"请核对文件及快照批次 {bid}"
-                    raise ValueError(f"{tool} {step}失败（{impact}）:\n{_clip_output(detail, 2500, 1500)}")
+                    entries = []
+                    for name in files:
+                        target = (base / name).resolve()
+                        bk = _snapshot(target, batch_id=bid, session=session, tool="apply_patch")
+                        entries.append((target, bk, ""))
+                        if bk:
+                            snapshots.append(bk)
+                with _receipt(bid, "apply_patch", entries) if step == "应用" else contextlib.nullcontext():
+                    r = subprocess.run(cmd, cwd=str(base), capture_output=True, text=True,
+                                       timeout=60, stdin=subprocess.DEVNULL)
+                    if r.returncode != 0:
+                        detail = (r.stderr + ("\n" + r.stdout if r.stdout else "")).strip()
+                        impact = "未改动任何文件" if step == "校验" else f"请核对文件及快照批次 {bid}"
+                        raise ValueError(f"{tool} {step}失败（{impact}）:\n{_clip_output(detail, 2500, 1500)}")
         finally:
             _release_exec()
             try:
@@ -5759,13 +5805,14 @@ def apply_patch(patch: str, root: str = ".", dry_run: bool = False, session: str
             return f"OK [DRYRUN] {tool} 校验通过（-p{level}，root={base}），将涉及 {len(files)} 个文件（未改动任何文件）:\n" + "\n".join(
                 f"  {p}" for p in files
             )
+        note = "控制台可查差异与撤回" if snapshots else "新建"
         snap = (
-            f"\n写前快照（{len(snapshots)} 个，批次 {bid}，一键回滚: recycle_delete(action=\"rollback\", path=\"{bid}\")）:\n"
+            f"\n写前快照（{len(snapshots)} 个）:\n"
             + "\n".join(f"  {s}" for s in snapshots)
         ) if snapshots else ""
-        return f"OK 已通过 {tool} 应用补丁（-p{level}，root={base}），涉及 {len(files)} 个文件:\n" + "\n".join(
-            f"  {p}" for p in files
-        ) + snap
+        changed = "\n".join(f"  {p}" for p in files)
+        return (f"OK 已通过 {tool} 应用补丁（-p{level}，root={base}），涉及 {len(files)} 个文件:\n"
+                f"工作回执 {bid}（{note}）\n{changed}{snap}")
 
     return _run("apply_patch", session,
                 {"patch": patch, "root": root, "session": session, **({"dry_run": True} if dry_run else {})},
@@ -7041,6 +7088,8 @@ if __name__ == "__main__":
     # P4：SSE 心跳。中间代理会掐掉长时间无数据的连接，每 15 秒发一行注释帧保活。
     # FastMCP 4.x 的 run() 不透传 middleware，所以这里自己 build ASGI app + uvicorn。
     app = mcp.http_app(path=f"/{SECRET}/mcp", stateless_http=STATELESS_HTTP)
+    if os.environ.get("AGENTDOCK_GRANTS_DB"):
+        app = connector_grants.with_reviews(app, pathlib.Path(os.environ["AGENTDOCK_GRANTS_DB"]))
     if SSE_KEEPALIVE_SEC > 0:
         app = _keepalive_wrap(app)
     app = _download_wrap(app)

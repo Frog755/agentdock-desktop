@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import collections
+import dataclasses
 import functools
 import http.client
 import json
@@ -24,6 +25,7 @@ import urllib.request
 from datetime import datetime
 from typing import Any, Callable, Optional
 
+from .changes import DESKTOP, IMMEDIATE, differences
 from .config import (
     AgentDockConfig,
     agentdock_env_vars,
@@ -150,7 +152,8 @@ class _Restarter:
             self.failures = 0
         self.started_at = 0.0
         self.failures += 1
-        delay = 0.0 if self.failures == 1 else min(_BACKOFF_MAX, _BACKOFF_INITIAL * 2 ** (self.failures - 2))
+        # A machine may stay offline for days. Bound the exponent before converting to float.
+        delay = 0.0 if self.failures == 1 else min(_BACKOFF_MAX, _BACKOFF_INITIAL * 2 ** min(self.failures - 2, 30))
         self.next_at = now + delay
 
     def view(self, now: float) -> dict[str, Any]:
@@ -343,12 +346,14 @@ class AgentDockSupervisor:
         cfg: AgentDockConfig,
         on_alert: Optional[AlertCallback] = None,
         enable_watchdog_loop: bool = True,
+        desktop_port: Optional[int] = None,
     ) -> None:
         self.cfg = self.saved_cfg = cfg
         self.control_lock = threading.RLock()
         self._instance = ""
         self._generation = self._saved_generation = 1
         self._applied_generation = 0
+        self.desktop_port = desktop_port or cfg.ctrl_port
         self._all_logs: collections.deque[str] = collections.deque(maxlen=1600)
         self._lock = threading.RLock()
         self._on_alert = on_alert
@@ -384,8 +389,20 @@ class AgentDockSupervisor:
     @_serialized
     def update_config(self, cfg: AgentDockConfig) -> None:
         with self._lock:
+            if self.saved_cfg == cfg:
+                self._pub_cache = None
+                return
             self.saved_cfg = cfg
             self._saved_generation += 1
+            changed = set(differences(self.cfg, cfg))
+            if not changed - IMMEDIATE - DESKTOP:
+                verified = self._applied_generation == self._generation
+                self.cfg = cfg
+                self._generation = self._saved_generation
+                self._applied_generation = self._generation if verified else 0
+            elif changed & IMMEDIATE:
+                # Desktop preferences take effect even while a gateway change is pending.
+                self.cfg = dataclasses.replace(self.cfg, **{k: getattr(cfg, k) for k in changed & IMMEDIATE})
             if not (self._wanted_running or self._server_proc or self._tunnel_proc or self.backend() == "systemd"):
                 self._adopt_saved()
             self._pub_cache = None
@@ -407,6 +424,12 @@ class AgentDockSupervisor:
             return self._live_quick_url
         return public_base_url(self.cfg.public_domain)
 
+    def review_endpoints(self, token: str) -> dict[str, str]:
+        with self._lock:
+            base = self._public_base()
+            return {"local": f"http://127.0.0.1:{self.cfg.port}/{token}/mcp",
+                    "public": f"{base.rstrip('/')}/{token}/mcp" if base else ""}
+
     def reveal_endpoints(self) -> dict[str, str]:
         with self._lock:
             base, secret = self._public_base(), self.cfg.secret
@@ -418,6 +441,10 @@ class AgentDockSupervisor:
 
     def backend(self) -> str:
         return resolve_runtime_backend(self.cfg)
+
+    @property
+    def wanted_running(self) -> bool:
+        return self._wanted_running
 
     @property
     def closed(self) -> bool:
@@ -439,7 +466,7 @@ class AgentDockSupervisor:
             return self._version
 
     def _redact_text(self, text: str) -> str:
-        out = text
+        out = re.sub(r"adg_[a-zA-Z0-9_-]{43}", "[REDACTED]", text)
         # A rotation can extend the old secret while it is still in use.
         credentials = {v for cfg in (self.cfg, self.saved_cfg)
                        for v in (cfg.secret, cfg.tunnel_token) if v}
@@ -642,7 +669,7 @@ class AgentDockSupervisor:
         except Exception as e:
             return 1, str(e)
 
-    def _wait_server_ready(self, timeout_sec: float = 6.0, check_proc: bool = True) -> bool:
+    def _wait_server_ready(self, timeout_sec: float = 12.0, check_proc: bool = True) -> bool:
         deadline = time.monotonic() + timeout_sec
         while time.monotonic() < deadline:
             if check_proc:
@@ -653,7 +680,9 @@ class AgentDockSupervisor:
             code, data, _ = _http_get_json(f"http://127.0.0.1:{self.cfg.port}/healthz", timeout=0.6)
             if _gateway_ok(code, data):
                 if not check_proc or (self._instance and data.get("instance") == self._instance):
-                    self._applied_generation = self._generation
+                    # systemd health alone does not attest to the loaded configuration.
+                    if check_proc:
+                        self._applied_generation = self._generation
                     return True
             time.sleep(0.15)
         return False
@@ -684,7 +713,7 @@ class AgentDockSupervisor:
 
         ok1, msg1 = self._start_managed_server()
         ok2, msg2 = self._start_managed_tunnel()
-        ready = self._wait_server_ready(6.0, check_proc=True) if ok1 else False
+        ready = self._wait_server_ready(12.0, check_proc=True) if ok1 else False
         detail = f"{msg1}; {msg2}" + ("" if ready or not ok1 else "; server healthz pending/failed")
         return {"ok": ok1 and ok2 and ready, "backend": "managed", "ready": ready, "detail": detail}
 
@@ -724,7 +753,7 @@ class AgentDockSupervisor:
             return {"ok": rc == 0 and ready, "backend": "systemd", "ready": ready, "detail": out or "restarted"}
         self._stop_managed_proc("_server_proc")
         ok, msg = self._start_managed_server()
-        ready = self._wait_server_ready(6.0, check_proc=True) if ok else False
+        ready = self._wait_server_ready(12.0, check_proc=True) if ok else False
         return {"ok": ok and ready, "backend": "managed", "ready": ready, "detail": msg}
 
     @_serialized
@@ -1215,12 +1244,26 @@ class AgentDockSupervisor:
         sec = "[REDACTED]" if self.cfg.secret else ""
         live_mcp_url = f"{pub_base.rstrip('/')}/{sec}/mcp" if (pub_base and sec) else ""
         local_mcp_url = f"http://127.0.0.1:{self.cfg.port}/{sec}/mcp" if sec else ""
+        recovery = []
+        if backend == "managed" and self._wanted_running and self.cfg.onboarding_completed:
+            for component, counters, running in (("server", rs, proc_alive), ("tunnel", rt, tun_running)):
+                if component == "tunnel" and self.cfg.tunnel_mode == "off":
+                    continue
+                if not running and counters["failures"]:
+                    recovery.append({"component": component, "attempt": counters["failures"],
+                                     "retry_in": counters["retry_in"], "crashloop": counters["crashloop"]})
+        pending = self._generation != self._saved_generation
+        verified = local_ok and self._applied_generation == self._generation
+        phase = ("pending" if pending else "applied" if verified else
+                 "unverified" if local_ok else "starting" if self._wanted_running or srv_running else "stopped")
         snap = {
             "sampled_at": time.time(),
             "configuration": {
                 "saved": self._saved_generation,
                 "running": (self._applied_generation or None) if local_ok else None,
-                "pending": self._generation != self._saved_generation,
+                "pending": pending,
+                "phase": phase,
+                "desktop_pending": self.desktop_port != self.saved_cfg.ctrl_port,
                 "roots": self.cfg.roots,
                 "guard_mode": self.cfg.guard_mode,
                 "sandbox": self.cfg.sandbox,
@@ -1257,6 +1300,7 @@ class AgentDockSupervisor:
                 "retry_in_sec": rt["retry_in"],
             },
             "watchdog": {
+                "recovery": recovery,
                 "running": wd_running,
             },
             "clash": clash_info,
@@ -1268,7 +1312,8 @@ class AgentDockSupervisor:
                 "public_mcp_masked": live_mcp_url,
             },
         }
-        fingerprint = (overall, headline, tuple((c["type"], c["status"], c["reason"]) for c in conditions))
+        fingerprint = (overall, headline, phase, self._saved_generation,
+                       tuple((r["component"], r["attempt"]) for r in recovery), tuple((c["type"], c["status"], c["reason"]) for c in conditions))
         with self._changed:
             if fingerprint != self._status_fp:
                 self._status_fp = fingerprint

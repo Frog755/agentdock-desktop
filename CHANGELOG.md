@@ -1,5 +1,27 @@
 # AgentDock Desktop 更新日志
 
+## v4.1.0
+
+### 🧾 工作回执与整批安全撤回
+- **持久化文件修改回执**（[scripts/work_receipts.py](scripts/work_receipts.py)、[scripts/server.py](scripts/server.py)）：`write_file`、`edit_file`、`apply_patch` 在落盘前后记录工作回执编号、写前快照、写后受限副本与文件身份摘要，并在批量输出被截断时保持回执编号可见；跨进程文件变更与 `recycle_delete` 写操作通过互斥锁串行协调。
+- **差异预览与整批撤回**（[agentdock_desktop/receipts.py](agentdock_desktop/receipts.py)、[agentdock_desktop/web_api.py](agentdock_desktop/web_api.py)）：新增 `/api/receipts` 接口与控制台回执抽屉，支持按编号/项目/文件名/客户端检索最近回执、查看带行号和换行符标记（`CRLF`/`CR`）的差异，并在核对批次完整性、权限范围与文件未被后续修改后执行整批恢复或新建文件移入回收站。
+
+### 🔑 临时连接器授权（只读 / 可反馈）
+- **独立隔离的审阅连接器**（[scripts/connector_grants.py](scripts/connector_grants.py)、[agentdock_desktop/web_api.py](agentdock_desktop/web_api.py)）：在桌面托管模式下新增 `/api/grants` 与「系统设置 → 连接器授权」，可为单个客户端生成限时（15 分钟 / 1 小时 / 24 小时）独立审阅地址，仅分享 1–20 份选定 UTF-8 文本副本（总计 ≤ 512 KiB），支持只读或可反馈（最多 20 条意见），调用上限 1000 次，与主 MCP 工具集完全隔离。
+- **凭据最小暴露**：授权库仅存令牌 SHA-256 摘要（`0600` 权限、防软链接与 `secure_delete=ON`），完整地址仅在创建后展示一次，服务与控制面日志自动脱敏 `adg_*` 令牌。
+
+### 🧭 控制台首屏改版与配置预演 / 撤销
+- **配置预演、一次性应用与会话内撤销**（[agentdock_desktop/changes.py](agentdock_desktop/changes.py)、[agentdock_desktop/web_api.py](agentdock_desktop/web_api.py)、[agentdock_desktop/supervisor.py](agentdock_desktop/supervisor.py)）：新增 `/api/config/preview` 与 `/api/config/apply`，保存前清晰展示变更项、生效时机、待应用的旧改动与可撤销性；检测外部同长度/同时间戳改写与控制台端口占用；支持在当前桌面会话内安全撤销上一次普通设置（密钥/令牌变更与非法旧配置修复不可回滚），重启期间锁定设置表单避免丢失草稿。
+- **总览与首次接入重排**（[agentdock_desktop/ui/index.html](agentdock_desktop/ui/index.html)）：保留四格 Dock 视觉并前置工作回执与「下一步」引导卡片，补充实时配置状态（待应用 / 网关已确认 / 未确认）与自动恢复提示，优化窄屏与移动端排版。
+
+### 📦 打包与发布验收
+- **发布前端到端验证**（[packaging/verify_release.py](packaging/verify_release.py)、[packaging/browser_smoke.py](packaging/browser_smoke.py)、[agentdock.spec](agentdock.spec)、[.github/workflows/release.yml](.github/workflows/release.yml)）：wheel 非编辑安装优先加载内置 `_server`；新增隔离配置/数据的端到端验收脚本与 Playwright 双视口烟测，覆盖控制面启动、配置预演应用、真实 MCP 读写与批撤回、临时授权隔离与撤销 404 及 Linux shim 分发；PyInstaller 显式打包 Qt 平台插件与新模块；CI 固定 Linux `appimagetool` 与 `type2-runtime` SHA-256 校验，并修正 Windows 非 tag 构建版本号与 Release 触发条件。
+
+### 🧪 质量
+- 新增工作回执、配置预演/撤销与临时连接器授权单元测试及 MCP 集成测试；CI 运行全量 `unittest`、5 套 Linux 服务端专项脚本与 wheel/冻结包验收。
+
+---
+
 ## v4.0.2
 
 ### 🔒 安全与可信性加固

@@ -31,8 +31,9 @@
           "type": "text",
           "lines": [
             "OK 已通过 patch 应用补丁（-p1，root=<TMP>/ws/patch），涉及 1 个文件:",
+            "工作回执 <STAMP>（控制台可查差异与撤回）",
             "  p.txt",
-            "写前快照（1 个，批次 <STAMP>，一键回滚: recycle_delete(action=\"rollback\", path=\"<STAMP>\")）:",
+            "写前快照（1 个）:",
             "  <TMP>/data/backups/<DATE>/<SNAP>-p.txt"
           ]
         }
@@ -50,6 +51,7 @@
           "type": "text",
           "lines": [
             "OK 已通过 patch 应用补丁（-p1，root=<TMP>/ws/patch），涉及 1 个文件:",
+            "工作回执 <STAMP>（新建）",
             "  created.txt"
           ]
         }
@@ -131,8 +133,9 @@
           "type": "text",
           "lines": [
             "OK 已通过 git apply 应用补丁（-p1，root=<TMP>/ws/patchrepo），涉及 1 个文件:",
+            "工作回执 <STAMP>（控制台可查差异与撤回）",
             "  g.txt",
-            "写前快照（1 个，批次 <STAMP>，一键回滚: recycle_delete(action=\"rollback\", path=\"<STAMP>\")）:",
+            "写前快照（1 个）:",
             "  <TMP>/data/backups/<DATE>/<SNAP>-g.txt"
           ]
         }

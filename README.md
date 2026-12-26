@@ -84,6 +84,18 @@ AgentDock 专为 **网页端 AI** 赋予本机文件、终端与记忆操作能�
 
 ---
 
+### 只邀请对方审阅文件
+
+在桌面进程托管模式下，打开 **系统设置 → 连接器授权 → 创建临时连接器**。每个客户端单独创建一个链接。选择只读或可反馈，再选有效期和 UTF-8 文本。核对文件名后复制地址，关闭对话框后无法再次查看。公网客户端需要已就绪的隧道。
+
+- 一份授权可分享 1–20 份文本副本，合计不超过 512 KiB。对方可列出和分页阅读副本，可反馈模式还可提交 20 条纯文本意见。每个链接最多调用 1000 次。请自行检查文件内容是否含有私密信息。
+- 分享后本机文件的后续变化不会同步。打开“刷新授权与反馈”查看调用次数、最近使用时间和意见。撤销后新请求失效，副本和反馈从授权库移除。过期后立即停止访问，下次创建或管理授权时清理过期记录。已读出的内容无法收回。
+- 链接本身就是访问凭据。完整地址仍能调用原有工具，适合可信客户端。临时链接独立于完整地址，轮换主密钥时请另行撤销不再需要的临时授权。
+
+### 修改设置与核对运行状态
+
+保存前可核对更改项、应用时机和将随重启一起生效的旧设置。仅保存后可在系统设置里选择“重启并应用”。同一次桌面会话内，下次保存前可以预演并撤销上一次普通设置变更。变更访问密钥、隧道令牌和首次配置不保留可撤销副本。配置版本只在本次桌面进程内有效。控制台端口需要重启桌面应用。
+
 ## 快速开始（统一推荐 `.exe` / `.AppImage` 安装）
 
 为了方便版本管理、桌面图标创建以及后续 **Web 控制台一键在线更新**，推荐在 Windows 与 Linux 上统一使用标准安装包 / 单文件镜像（无需配置 Python 环境）：
@@ -152,7 +164,7 @@ python -m venv .venv
 1. 检查 git、python（要求 >=3.10）和当前操作系统（Windows 或 Linux）。
 2. 将仓库 https://github.com/Frog755/agentdock-desktop.git 克隆到工作目录（若已存在则 git pull 更新到最新 main）。
 3. 创建虚拟环境 .venv，安装依赖：pip install -e ".[dev]"。
-4. 运行单元测试验证环境：python -m unittest discover -s tests -p "test_stage*.py" -v。
+4. 运行单元测试验证环境：python -m unittest discover -v。
 5. 后台启动 `python -m agentdock_desktop --no-open`，确认 `http://127.0.0.1:18322/api/health` 返回 `{"ok": true}`。
 ```
 
@@ -236,7 +248,7 @@ agentdock-desktop/
 ```bash
 # 运行全部单元测试（含 MCP 行为基线；基线用例仅在 Linux 上运行）
 pip install -e ".[dev]"
-python -m unittest discover -s tests -p "test_stage*.py" -v
+python -m unittest discover -v
 
 # 服务端护栏与工具脚本测试（Linux）
 python scripts/guard_test.py && python scripts/exit_and_batch_test.py && python scripts/read_budget_test.py
@@ -244,7 +256,15 @@ python scripts/guard_test.py && python scripts/exit_and_batch_test.py && python 
 # 使用 PyInstaller 本地打包（生成 dist/AgentDock/）
 pip install -e ".[build]"
 pyinstaller --noconfirm agentdock.spec
+
+# Linux 冻结程序。Windows 将可执行路径换为 dist/AgentDock/AgentDock.exe
+python packaging/verify_release.py --frozen dist/AgentDock/AgentDock
+
+# 已非编辑安装 wheel 的独立 Python 环境
+python packaging/verify_release.py --wheel-python /path/to/venv/bin/python
 ```
+
+验收脚本在临时用户目录和随机回环端口中启动控制台与真实网关，关闭公网隧道。它检查程序自带的页面、配置预演与应用、受限读取、写入回执及撤销。Linux 还检查代理脚本分发和冻结程序的 Qt 离屏初始化。可附加 `--browser /path/to/python`，该解释器需已安装 Playwright 和 Chromium。Linux 发布流程校验 appimagetool 和运行时的 SHA-256，上游 continuous 资产变化时需要复核并更新两个摘要。
 
 ---
 

@@ -947,6 +947,16 @@ html.theme-switching *, html.theme-switching *::before, html.theme-switching *::
 
 
 /* ---------- v5: Preferences pane ---------- */
+.grant-list { display:grid; gap:12px; margin-bottom:22px; }
+.grant-item { padding:16px; overflow-wrap:anywhere; min-width:0; }
+.grant-item .row { gap:8px; flex-wrap:wrap; }
+.grant-meta { color:var(--ink-2); font-size:13px; line-height:1.7; margin-top:6px; }
+.grant-item details { margin-top:10px; }
+.grant-item summary { cursor:pointer; color:var(--accent); font-weight:600; }
+.grant-item p { white-space:pre-wrap; }
+.grant-form { display:grid; gap:14px; }
+.grant-form .input { display:block; margin-top:6px; width:100%; max-width:100%; }
+.grant-form label { min-width:0; }
 .prefs { display: grid; grid-template-columns: 236px minmax(0, 720px); gap: 48px; align-items: start; justify-content: center; padding-top: 6px; }
 .prefs-nav { position: sticky; top: calc(var(--top-h) + 12px); display: flex; flex-direction: column; gap: 4px; }
 .prefs-tab { display: flex; align-items: flex-start; gap: 12px; width: 100%; padding: 12px 14px; border: 0; border-radius: 14px; background: transparent; text-align: left; color: var(--ink-2); transition: background 0.18s var(--ease-out); }
@@ -1048,22 +1058,158 @@ body.has-savebar .page-wrap { padding-bottom: 140px; }
 @media (max-width: 700px) {
   .savebar, body:not(.side-collapsed) .savebar, body.side-collapsed .savebar { left: 50%; bottom: 14px; }
   .savebar-txt span { display: none; }
+  .savebar { flex-wrap: wrap; justify-content:center; width:max-content; gap:6px; padding:8px; }
+  .savebar-txt { margin-right:0; }
+  .savebar .btn { padding-inline:9px; }
   .prow { flex-wrap: wrap; gap: 12px; }
   .prow-ctl .input { width: 100% !important; }
   .prefs-head h2 { font-size: 25px; }
 }
 
-  /* Compact overview shell keeps evidence visible above the fold. */
-  .hero-v4 { min-height: 0; grid-template-columns: minmax(240px, 0.9fr) minmax(300px, 1.1fr) minmax(190px, .65fr); gap: 16px; padding: 14px 0 18px; }
-  .dock-scene { height: 286px; --ds: .72; }
-  .hv4-title { font-size: clamp(40px, 3.8vw, 60px); margin: 14px 0 12px; }
-  .hv4-actions { margin-top: 18px; }
-  .hv4-meta { margin-top: 12px; color: var(--ink-3); }
-  .hv4-legend li { padding: 9px 11px; }
-  .tool-row { min-width: 0; }
-  @media (max-width: 1100px) { .hero-v4 { grid-template-columns: minmax(0, 1fr) minmax(280px, .9fr); grid-template-areas: "copy dock" "legend legend"; } .hv4-copy { grid-area: copy; } .dock-scene { grid-area: dock; } .hv4-legend { grid-area: legend; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); } }
-  @media (max-width: 760px) { .hero-v4 { grid-template-columns: minmax(0, 1fr); grid-template-areas: "copy" "dock" "legend"; } .dock-scene { height: 248px; --ds: .62; } .hv4-legend { grid-template-columns: repeat(2, minmax(0, 1fr)); } .hv4-actions { gap: 8px; } }
-  @media (max-width: 390px) { .hv4-title { font-size: 38px; } .dock-scene { height: 218px; --ds: .54; } .hv4-legend li { padding: 8px; } }
+/* Console and receipt ledger */
+.hero-v4 {
+  grid-template-columns: minmax(230px, 1fr) minmax(220px, 1.15fr) minmax(196px,.78fr);
+  grid-template-areas: "copy dock legend"; gap: 10px; min-height: 0; margin: 0;
+  padding: 6px 2.5%; border: 1px solid var(--border); border-radius: 24px;
+  background: radial-gradient(ellipse at 52% 60%, rgba(104,142,255,.18), transparent 60%), var(--bg-elev);
+}
+.hv4-copy { grid-area: copy; align-self: center; padding: 15px 0; }
+.dock-scene { grid-area: dock; height: 254px; --ds: .68; }
+.dock-gl { mask-image: radial-gradient(ellipse 50% 50% at center, black 52%, transparent 100%); }
+.hero-v4::before,.wz-map::before {
+  content: ''; position: absolute; inset: 0; pointer-events: none;
+  background: radial-gradient(var(--border-strong) .8px, transparent 1px) 0 0/16px 16px;
+  mask-image: radial-gradient(ellipse 45% 95% at 52% 55%,black,transparent);
+}
+.hv4-eyebrow { font-size: 11px; letter-spacing: 0; }
+.hv4-title { margin: 13px 0 9px; font-size: 36px; line-height: 1.2; }
+.hv4-title span { display: inline; }
+.hv4-sub { font-size: 13px; line-height: 1.6; }
+.hv4-actions { margin-top: 19px; gap: 8px; }
+.hv4-legend { grid-area: legend; align-self: center; display: flex; gap: 0; }
+.hv4-legend li { padding: 8px 10px; column-gap: 11px; row-gap: 2px; }
+.hv4-legend .lg-val { color: var(--ink-2); }
+#view-overview .card { border: 1px solid var(--border); border-radius: 20px; }
+#view-overview .card-head-row { padding: 17px 21px 9px; flex-wrap: wrap; gap: 6px; }
+#view-overview .card-body { padding: 14px 21px 19px; }
+.live-strip[hidden],#ovPublicCard[hidden] { display: none; }
+.live-strip { margin-top: 14px; min-height: 44px; padding-block: 9px; }
+.ov-bottom, .ov-priority {
+  display: grid; grid-template-columns: minmax(0,1.85fr) minmax(295px,1fr);
+  gap: 16px; margin-top: 16px;
+}
+.ov-priority .card { overflow: hidden; }
+.ov-next { padding: 21px 22px 15px; display: flex; flex-direction: column; align-items: start; }
+.ov-next h3 { margin: 11px 0 4px; font-size: 18px; font-weight: 600; }
+.ov-next p { color: var(--ink-2); font-size: 13px; line-height: 1.65; margin: 0 0 11px; }
+.ov-next .btn { margin-bottom: 16px; }
+.ov-next .btn:last-child { margin: auto 0 0; border-top: 1px solid var(--border); padding: 13px 0 0; height: auto; width: 100%; justify-content: start; border-radius: 0; }
+.ov-next .btn:last-child .ico:last-child { margin-left: auto; }
+.ov-next .btn:last-child span { overflow: hidden; text-overflow: ellipsis; }
+.tool-row { min-width: 0; }
+#recentReceipts { padding: 0 10px 10px; }
+.rc-retry { font-size: 13px; padding: 10px 12px; display: flex; gap: 8px; align-items: center; justify-content: space-between; flex-wrap: wrap; color: var(--amber); }
+.rc-row {
+  display: grid; width: 100%; min-width: 0; text-align: left; align-items: center;
+  grid-template-columns: 35px minmax(0,1fr) auto auto 15px; gap: 12px;
+  padding: 11px 12px; background: transparent; color: var(--ink-1); border: 0;
+  border-top: 1px solid var(--border-soft); font: inherit; cursor: pointer;
+}
+.rc-row:hover, .rc-row:focus-visible { border-radius: 12px; background: var(--bg-hover); }
+.rc-row time, .rc-row > .ico { font: 11px var(--font-mono); color: var(--ink-3); }
+.rc-mark { background: var(--accent-soft); color: var(--accent); height: 35px; display: grid; place-items: center; border-radius: 11px; }
+.rc-main strong, .rc-main small { display: block; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.rc-main strong { font-size: 13px; font-weight: 550; }
+.rc-main b { padding: 0 3px; color: var(--ink-4); }
+.rc-main small { color: var(--ink-3); font-size: 11.5px; margin-top: 3px; }
+.rc-state { font-size: 11px; padding: 4px 8px; border-radius: 7px; background: var(--bg-subtle); color: var(--ink-2); }
+.rc-state.saved { color: var(--green); background: var(--green-soft); }
+.rc-state.warn, .rc-warning { color: var(--amber); }
+.rc-empty { min-height: 175px; padding: 26px; display: grid; justify-items: center; align-content: center; gap: 9px; text-align: center; font-size: 13px; color: var(--ink-3); }
+.rc-empty strong { color: var(--ink-1); font-size: 15px; }
+.rc-body { padding: 20px 24px 0; overflow-wrap: anywhere; }
+.rc-body .row { flex-wrap: wrap; gap: 8px; }
+.rc-body h2 { font-size: 21px; margin: 25px 0 6px; }
+.rc-note { margin: 20px 0; background: var(--accent-soft); padding: 15px 17px; border-radius: 14px; color: var(--accent); }
+.rc-note p { font-size: 13px; color: var(--ink-2); line-height: 1.6; margin: 6px 0 0; }
+.rc-file { border-top: 1px solid var(--border-soft); padding: 14px 0; }
+.rc-file summary { display: flex; align-items: center; gap: 9px; cursor: pointer; list-style: none; }
+.rc-file summary::-webkit-details-marker { display: none; }
+.rc-file summary .ico { color: var(--ink-3); flex: none; }
+.rc-file[open] summary .ico { transform: rotate(90deg); }
+.rc-file summary strong { flex: 1; min-width: 0; }
+.rc-file .rc-count { font: 12px var(--font-mono); color: var(--green); white-space: nowrap; }
+.rc-count span { color: var(--red); }
+.rc-file.matched summary { color: var(--accent); }
+.drawer-body:has(> #rcDetail) { padding-bottom: 0; }
+.rc-undo-list { margin: 12px 0; padding: 0; max-height: 27vh; overflow: auto; list-style: none; }
+.rc-undo-list li { display: flex; gap: 10px; padding: 6px 0; border-top: 1px solid var(--border); }
+.rc-undo-list b { flex: none; font-weight: 500; }
+.rc-undo-list code { overflow-wrap: anywhere; font: 12px/1.7 var(--font-mono); }
+.rc-file .mono { font-size: 11px; margin-top: 6px; }
+.rc-file pre { margin-bottom: 0; font: 12px/1.85 var(--font-mono); background: var(--bg-subtle); border: 1px solid var(--border); padding-block: 10px; border-radius: 12px; overflow: auto; display: grid; grid-template-columns: minmax(100%,max-content); max-height: 46vh; }
+.rc-file pre span { padding: 0 13px; min-height: 1em; }
+.rc-file pre [data-lines]::before {
+  content: attr(data-lines); display: inline-block; padding-right: 10px; margin-right: 10px;
+  color: var(--ink-3); border-right: 1px solid var(--border); user-select: none;
+}
+.rc-file .plus { color: var(--green); background: var(--green-soft); }
+.rc-file .minus { color: var(--red); background: var(--red-soft); }
+.rc-file .hunk { color: var(--accent); }
+.rc-foot { position: sticky; bottom: 0; background: var(--bg-elev); border-top: 1px solid var(--border); padding: 16px 0; display: flex; justify-content: space-between; }
+#rcResults { padding-top: 15px; }
+#rcResults .rc-row { padding-inline: 4px; }
+.wz-scroll { display: flex; flex-direction: column; }
+.wz-inner { width: 100%; margin: auto; }
+.wz-hero-title { margin: 34px 0 10px; }
+.wz-hero-sub { margin-bottom: 30px; }
+.check-card { border: 1px solid var(--border); border-radius: 16px; }
+.wz-map { position: relative; display: grid; grid-template-columns: 1fr .9fr 1fr; align-items: center; gap: 10px; padding: 26px 18px; margin: 24px 0 14px; border-radius: 20px; background: linear-gradient(112deg,#11182a,#253967 55%,#11182a); color: white; text-align: center; }
+.wz-map::before { --border-strong: #92b1ff66; }
+.wz-map > div { position: relative; font-size: 14px; }
+.wz-map small { display: block; color: #bdccee; margin-top: 6px; font-size: 12px; }
+.wz-map .brand-mark { width: 48px; height: 48px; margin: auto; }
+.wz-map > div:nth-child(2)::before,.wz-map > div:nth-child(2)::after { content: ''; width: calc(50% - 32px); position: absolute; top: 50%; left: 0; border-top: 1px dashed #91acfe; }
+.wz-map > div:nth-child(2)::after { left: auto; right: 0; }
+@media(max-width:1100px) {
+  .hero-v4 { grid-template-columns: minmax(0,1fr) minmax(0,1fr); grid-template-areas: "copy dock" "legend legend"; }
+  .hv4-legend { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); }
+  .dock-scene { height: 205px; --ds: .55; }
+  .ov-bottom,.ov-priority { grid-template-columns: minmax(0,1fr); }
+  .ov-next { padding: 16px 20px; }
+}
+@media(max-width:760px) {
+  .hero-v4 { grid-template-columns: minmax(0,1.15fr) minmax(0,1fr); padding: 10px 14px; gap: 0; }
+  .hv4-legend { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .hv4-legend li { padding: 6px 4px; gap: 2px 8px; }
+  .hv4-legend .lg-val { font-size: 11px; white-space: normal; overflow-wrap: anywhere; line-height: 1.4; }
+  .hv4-copy { padding: 9px 0; }
+  .hv4-title { font-size: 24px; }
+  .hv4-eyebrow { font-size: 9px; gap: 6px; letter-spacing: 0; }
+  .hv4-sub { font-size: 12px; }
+  .hv4-actions { margin-top: 12px; }
+  .dock-scene { height: 162px; --ds: .36; }
+  .wz-map { padding: 20px 9px; gap: 4px; }
+  .wz-map small { font-size: 10px; }
+  .wz-map > div { font-size: 12px; }
+  .wz-h2 { font-size: 26px; }
+  .wz-foot .row { gap: 4px !important; }
+  #wzBackBtn { padding: 0 4px; }
+}
+@media(max-width:600px) {
+  .rc-row { grid-template-columns: minmax(0,1fr) auto auto; gap: 8px; padding-inline: 6px; }
+  .rc-row .rc-mark, .rc-row > .ico { display: none; }
+  .rc-main strong { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  .rc-main strong span { white-space: nowrap; }
+  #rcResults .rc-main small { white-space: normal; overflow-wrap: anywhere; }
+  .rc-body { padding: 16px 14px 0; }
+  .rc-state { padding-inline: 4px; }
+  #view-overview .card-head-row { padding-inline: 16px; }
+  #view-overview .card-body { padding-inline: 14px; }
+  #view-overview .card-head-row .row { flex-wrap: wrap !important; }
+  #ovGuardKv .kv-row { flex-wrap: wrap; }
+  .check-grid { grid-template-columns: minmax(0,1fr); }
+}
   </style>
 </head>
 <body>
@@ -1476,7 +1622,14 @@ body.has-savebar .page-wrap { padding-bottom: 140px; }
   }
 
   // --- Drawer --------------------------------------------------------------
+  // Only retain the ID in this history entry. Reloads re-query, never replay an undo.
+  function rememberReceipt(id) {
+    if (!id && !history.state?.receipt) return;
+    try { history.replaceState(id ? {receipt: id} : null, ''); } catch (_) {}
+  }
+
   function openDrawer(opts) {
+    rememberReceipt(opts.receipt);
     let wrap = $('#drawerWrap');
     if (!wrap) {
       wrap = document.createElement('div');
@@ -1500,6 +1653,7 @@ body.has-savebar .page-wrap { padding-bottom: 140px; }
   }
 
   function closeDrawer() {
+    rememberReceipt(null);
     const wrap = $('#drawerWrap');
     if (wrap) wrap.classList.remove('is-open');
   }
@@ -1799,6 +1953,9 @@ body.has-savebar .page-wrap { padding-bottom: 140px; }
 
   // --- Service actions -----------------------------------------------------
   async function doServiceAction(act, sourceBtn) {
+    if (['start', 'restart'].includes(act) && state.status?.configuration?.pending) {
+      return SettingsView.review({ restart_now: true });
+    }
     if (act === 'stop') {
       const ok = await confirmDialog({
         title: '停止所有服务？',
@@ -1862,6 +2019,7 @@ body.has-savebar .page-wrap { padding-bottom: 140px; }
     if (state.view === 'overview') OverviewView.update();
     else if (state.view === 'network') NetworkView.update();
     else if (state.view === 'connect') ConnectView.onStatus();
+    else if (state.view === 'settings') SettingsView.updateStatus();
   }
 
   async function pollStatus(forceFresh = false) {
@@ -2259,6 +2417,7 @@ body.has-savebar .page-wrap { padding-bottom: 140px; }
     if (!host) return;
     const d = diagnoseLinkState(state.status, state.config);
     if (!d) {
+      delete host.dataset.sig;
       if (host.innerHTML) host.innerHTML = '';
       return;
     }
@@ -2287,7 +2446,7 @@ body.has-savebar .page-wrap { padding-bottom: 140px; }
   // is the MCP gateway and carries the light beam.
   // ==========================================================================
   const DOCK_SLABS = [
-    { id: 'ai', name: 'AI 平台', gx: 0, gy: 0, kind: 'white', go: 'connect' },
+    { id: 'ai', name: 'AI 连接器', gx: 0, gy: 0, kind: 'white', go: 'connect' },
     { id: 'mcp', name: 'MCP 网关', gx: 1, gy: 0, kind: 'blue', go: 'network' },
     { id: 'tun', name: '公网隧道', gx: 0, gy: 1, kind: 'white', go: 'network' },
     { id: 'guard', name: '安全护栏', gx: 1, gy: 1, kind: 'white', go: 'settings' },
@@ -3267,6 +3426,179 @@ void main() {
     </div>`;
   }
 
+  // Receipts are independent of the transient tool history and event stream.
+  const Receipts = {
+    labels: { done:'已完成', pending:'等待确认', unconfirmed:'结果待核对', undoing:'撤回待核对', partial:'撤回中止', undone:'已撤回' },
+    request(body) { return api('/api/receipts', { method: 'POST', body }); },
+    summary(r) {
+      if (r.status !== 'done') return this.labels[r.status] || '未知状态';
+      if (r.files.some(f => f.problem)) return '需要核对';
+      return r.files.every(f => f.created) ? '新建文件' : '快照已保存';
+    },
+    rows(rows, expanded = false) {
+      if (!rows.length) return `<div class="rc-empty">${icon('folder','ico-lg')}<strong>${expanded ? '未找到匹配的工作回执' : '等待第一次文件修改'}</strong>
+        <span>${expanded ? '请核对编号或搜索文件名。过期回执会随快照清理。' : '通过文件工具写入、编辑或应用补丁后，在这里查看差异和撤回。'}</span></div>`;
+      return rows.map(r => {
+        const f = r.files[r.match_index ?? 0], count = r.files.length;
+        const action = r.tool === 'apply_patch' ? '应用补丁' : f.created ? '新建' : '修改';
+        const projects = new Set(r.files.map(file => file.project)).size;
+        const when = new Date(r.ts);
+        const time = when.toDateString() === new Date().toDateString()
+          ? when.toLocaleTimeString('zh-CN', {hour:'2-digit',minute:'2-digit'})
+          : when.toLocaleDateString('zh-CN',{month:'2-digit',day:'2-digit'});
+        const ok = r.status === 'done' && !r.files.some(x => x.problem);
+        return `<button class="rc-row" data-receipt="${esc(r.id)}" data-match="${r.match_index ?? -1}">
+          <span class="rc-mark">${icon(count > 1 ? 'layers' : 'folder')}</span>
+          <span class="rc-main"><strong>${esc(f.project)} <b>/</b> ${esc(f.name)}${count > 1 ? ' <span>等 ' + count + ' 个文件</span>' : ''}</strong>
+            <small>${esc(r.actor)} · ${action}${projects > 1 ? ' · ' + projects + ' 个项目' : ''}${expanded ? ' · ' + esc(r.id) : ''}</small></span>
+          <span class="rc-state ${ok ? 'saved' : r.status === 'undone' ? '' : 'warn'}">${esc(this.summary(r))}</span>
+          <time title="${esc(when.toLocaleString())}">${esc(time)}</time>${icon('chev-right','ico-sm')}</button>`;
+      }).join('');
+    },
+    async refresh() {
+      const host = $('#recentReceipts');
+      if (!host || document.hidden || state.wizard.active || state.view !== 'overview') return;
+      const seq = this.seq = (this.seq || 0) + 1;
+      try {
+        const { receipts } = await this.request({action:'list'});
+        if (seq !== this.seq) return;
+        const html = this.rows(receipts);
+        host.querySelector('.rc-retry')?.remove();
+        if (host._html !== html) host.innerHTML = host._html = html;
+      } catch (e) {
+        if (seq !== this.seq) return;
+        if (e.status === 403) {
+          host._html = null;
+          host.innerHTML = '<div class="rc-empty">请刷新控制台后重新查询</div>';
+          return;
+        }
+        if (host.querySelector('.rc-retry')) return;
+        const stale = !!host.querySelector('[data-receipt]');
+        if (!stale) { host.replaceChildren(); host._html = null; }
+        host.insertAdjacentHTML('afterbegin', `<div class="rc-retry">${stale ? '连接中断，以下为上次结果' : '回执暂时不可用'}<button class="btn btn-soft btn-sm" data-rc-retry>重新加载</button></div>`);
+      }
+    },
+    search(query = '') {
+      openDrawer({title:'查找工作回执', sub:'断线后可按编号或文件名查结果。最多显示最近 60 条匹配记录。', bodyHTML:`
+        <div class="rc-body"><input class="input" id="rcQuery" type="search" aria-label="查找工作回执" placeholder="粘贴回执，或搜索项目、文件名、客户端" maxlength="256" value="${esc(query)}">
+        <div id="rcResults" aria-live="polite"></div></div>`,
+        onMount: body => {
+          body.scrollTop = 0;
+          const input = $('#rcQuery'), results = $('#rcResults');
+          let seq = 0;
+          const run = async () => {
+            const version = ++seq;
+            try {
+              const raw = input.value.trim();
+              const pasted = /工作回执\s+(\d{8}-\d{6}-[a-f0-9]{6})\b/i.exec(raw);
+              const data = await this.request({action:'list',more:true,query:pasted?.[1] || raw});
+              if (version === seq) results.innerHTML = this.rows(data.receipts, true);
+            } catch (e) {
+              if (version === seq) results.textContent = e.message;
+            }
+          };
+          const schedule = debounce(run, 220);
+          input.addEventListener('input', () => {
+            ++seq;
+            results.textContent = '正在查找…';
+            schedule();
+          });
+          input.addEventListener('keydown', e => { if (e.key === 'Enter') run(); });
+          input.focus();
+          run();
+        }
+      });
+    },
+    file(f, open, matched) {
+      let before, after;
+      const lines = (f.diff || '').split('\n').map(line => {
+        const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
+        if (hunk) {
+          before = Number(hunk[1]);
+          after = Number(hunk[2]);
+          return '<span class="hunk">' + esc(line) + '</span>';
+        }
+        if (before === undefined || !/^[ +\-]/.test(line)) return '<span>' + esc(line) + '</span>';
+        const kind = line[0] === '+' ? 'plus' : line[0] === '-' ? 'minus' : '';
+        const oldNo = kind === 'plus' ? '' : String(before++);
+        const newNo = kind === 'minus' ? '' : String(after++);
+        const numbers = oldNo.padStart(4) + ' ' + newNo.padStart(4);
+        return '<span class="' + kind + '" data-lines="' + numbers + '">' + esc(line) + '</span>';
+      }).join('');
+      const count = Number.isInteger(f.added)
+        ? `<span class="rc-count" aria-label="增加 ${f.added} 行，删除 ${f.removed} 行">+${f.added} <span>−${f.removed}</span></span>` : '';
+      return `<details class="rc-file ${matched ? 'matched' : ''}" ${open || f.problem ? 'open' : ''}>
+        <summary>${icon('chev-right','ico-sm')}<strong>${f.created ? '新增' : '修改'} · ${esc(f.name)}</strong>${count}</summary>
+        <div class="mono muted">${esc(f.path || f.project)}</div>
+        ${f.problem ? `<p class="rc-warning">${esc(f.problem)}</p>` : ''}
+        ${f.diff ? `<pre>${lines}</pre>` : ''}</details>`;
+    },
+    async detail(id, query = '', match = -1) {
+      openDrawer({ receipt:id, title:'工作回执', sub:'客户端名称来自请求标识，仅供参考', bodyHTML:'<div class="rc-body" id="rcDetail">正在核对快照与当前文件…</div>' });
+      const host = $('#rcDetail');
+      host.parentElement.scrollTop = 0;
+      let r;
+      try { r = (await this.request({action:'detail', id})).receipt; }
+      catch (e) {
+        if (!host.isConnected) return;
+        host.innerHTML = `<div class="rc-note"><strong class="mono">${esc(id)}</strong>
+          <p>${e.status ? esc(e.message) : '暂时无法连接。请重连后查询结果，避免重复操作。'}</p></div>
+          <button id="rcReload" class="btn btn-secondary">重新查询此回执</button>`;
+        $('#rcReload').onclick = () => this.detail(id, query, match);
+        return;
+      }
+      if (!host.isConnected) return;
+      const projects = [...new Set(r.files.map(f => f.project))];
+      const message = r.status === 'undone' ? '已撤回。下方保留原始改动记录。'
+        : ['partial','undoing'].includes(r.status) ? `已记录撤回 ${Number(r.restored) || 0}/${r.files.length} 个文件，请核对实际内容。`
+        : r.can_undo ? '当前文件与写入结果一致。撤回前会再次核对整批文件。'
+        : r.status === 'done' ? '有文件未通过核对。已停用整批撤回，原始差异仍可供参考。'
+        : '结果尚未确认，请核对文件和快照，避免重复写入。';
+      host.innerHTML = `<div class="row between"><button id="rcBack" class="btn btn-ghost btn-sm">${icon('chev-left')}查找回执</button>
+        <button id="rcCopy" class="btn btn-secondary btn-sm mono">${esc(id)} ${icon('copy')}</button></div>
+        <h2>${esc(r.actor)} · ${esc(projects.join('、'))}</h2>
+        <div class="small muted">${esc(new Date(r.ts).toLocaleString())} · ${esc(r.tool)} · ${r.files.length} 个文件</div>
+        <div class="rc-note"><strong>${esc(this.summary(r))}</strong><p>${message}</p>
+          ${r.recovery ? `<p>安全副本按文件顺序从 0 编号</p><p class="mono">${esc(r.recovery)}</p>` : ''}</div>
+        ${r.files.map((f, i) => this.file(f, match < 0 || match === i, match === i)).join('')}
+        <div class="rc-foot"><button class="btn btn-secondary" id="rcReload">重新核对</button>
+        <button class="btn btn-danger" id="undoReceipt" ${r.can_undo ? '' : 'disabled'}>撤回本次修改</button></div>`;
+      const hit = host.querySelector('.matched summary');
+      if (hit && hit.getBoundingClientRect().bottom > $('.rc-foot').getBoundingClientRect().top - 80) {
+        hit.scrollIntoView({block:'center'});
+      }
+      $('#rcCopy').onclick = () => copyText(id, '回执编号');
+      $('#rcBack').onclick = () => this.search(query);
+      $('#rcReload').onclick = () => this.detail(id, query, match);
+      $('#undoReceipt').onclick = async e => {
+        const btn = e.currentTarget;
+        const collapsed = host.querySelector('.rc-file:not([open])');
+        const targets = r.files.map(f => `<li><b>${f.created ? '移入回收站' : '恢复快照'}</b>
+          <code title="${esc(f.path)}">${esc(f.project)}/${esc(f.name)}</code></li>`).join('');
+        if (!await confirmDialog({tone:'danger', title:'撤回整批修改？', confirmText:'确认撤回',
+          html:`本次撤回涉及 <strong>${r.files.length} 个文件</strong>${collapsed ? '，包括折叠的文件' : ''}。
+            <ul class="rc-undo-list">${targets}</ul>先核对文件并保存当前版本。发现后续修改就停止撤回。`})) return;
+        btn.disabled = true;
+        try {
+          await this.request({action:'undo', id, confirm:id});
+          toast('success','已撤回本次修改');
+        } catch (e) {
+          toast('error', e.status ? e.message : '未收到撤回结果，请核对回执状态');
+        }
+        if (host.isConnected && $('#drawerWrap').classList.contains('is-open')) this.detail(id, query, match);
+        this.refresh();
+      };
+    }
+  };
+
+  document.addEventListener('click', e => {
+    const row = e.target.closest('[data-receipt]');
+    if (row) Receipts.detail(row.dataset.receipt, $('#rcQuery')?.value || '', Number(row.dataset.match));
+    if (e.target.closest('[data-rc-search]')) Receipts.search();
+    if (e.target.closest('[data-rc-retry]')) Receipts.refresh();
+    if (e.target.closest('[data-permissions]')) { navigate('settings'); SettingsView.setCat('security'); }
+  });
+
   const OverviewView = {
     _lastListSig: '',
     _clockTimer: null,
@@ -3278,18 +3610,16 @@ void main() {
         <div id="diagBannerHost"></div>
         <section class="hero-v4" id="heroV4">
           <div class="hv4-copy">
-            <div class="hv4-eyebrow"><span class="status-dot is-green is-pulse" id="heroPulseDot"></span><span>AgentDock · Live</span></div>
-            <h1 class="hv4-title" id="heroTitle"><span>全链路</span><span>畅通</span></h1>
+            <div class="hv4-eyebrow"><span class="status-dot is-green is-pulse" id="heroPulseDot"></span><span>AgentDock</span> / <span id="heroUpdated"></span></div>
+            <h1 class="hv4-title" id="heroTitle"></h1>
             <p class="hv4-sub" id="heroSub"></p>
             <div class="hv4-actions">
-              <button class="btn btn-primary btn-lg" id="ovHeroActBtn" data-action="service-run" data-act="restart">${serviceBtnHTML('restart')}</button>
-              <button class="btn btn-secondary btn-lg" data-action="copy-public-url">${icon('copy')}<span>复制接入地址</span></button>
+              <button class="btn btn-primary" id="ovHeroActBtn" data-act="start"></button>
             </div>
-            <div class="hv4-meta mono" id="heroUpdated"></div>
           </div>
           <div class="dock-scene" id="dockScene"></div>
           <ol class="hv4-legend" id="hv4Legend">
-            ${DOCK_SLABS.map(sl => `<li data-slab="${sl.id}" data-go="${sl.go}"><i class="sw sw-${sl.kind}"></i><span class="lg-name">${esc(sl.name)}</span><span class="lg-val mono" id="lg-${sl.id}">—</span></li>`).join('')}
+            ${DOCK_SLABS.map(sl => `<li role="button" tabindex="0" data-slab="${sl.id}" data-go="${sl.go}"><i class="sw sw-${sl.kind}"></i><span class="lg-name">${esc(sl.name)}</span><span class="lg-val mono" id="lg-${sl.id}">—</span></li>`).join('')}
           </ol>
         </section>
 
@@ -3297,6 +3627,22 @@ void main() {
           <span class="ls-tag" id="lsTag"><span class="status-dot is-green" style="width:6px;height:6px"></span><span id="lsTagTxt">STANDBY</span></span>
           <div class="ls-main" id="lsMain"><span class="ls-sum">网关空闲 · 正在监听来自网页端 AI 的工具调用</span></div>
           <div class="ls-right" id="lsRight"></div>
+        </div>
+
+        <div class="ov-priority">
+          <section class="card">
+            <div class="card-head-row">
+              <h3 class="card-title">工作回执</h3>
+              <button class="btn btn-ghost btn-sm" data-rc-search>查找全部 ${icon('arrow-up-right')}</button>
+            </div>
+            <div id="recentReceipts" aria-live="polite"></div>
+          </section>
+          <section class="card ov-next">
+            <div class="stxt blue">${icon('sparkles')} 下一步</div>
+            <h3 id="nextTitle"></h3><p id="nextHint"></p>
+            <button id="nextAction" class="btn btn-soft btn-sm"></button>
+            <button class="btn btn-ghost btn-sm" data-permissions>${icon('shield-check')}<span id="permissionSummary"></span>${icon('chev-right')}</button>
+          </section>
         </div>
 
         <div class="ov-bottom">
@@ -3317,7 +3663,7 @@ void main() {
           </div>
 
           <div class="stack">
-            <div class="card">
+            <div class="card" id="ovPublicCard">
               <div class="card-head-row">
                 <h3 class="card-title">公网接入地址</h3>
                 <button class="btn btn-ghost btn-sm" data-action="nav" data-view="connect">管理 ${icon('arrow-right')}</button>
@@ -3362,11 +3708,20 @@ void main() {
         const id = li.getAttribute('data-slab');
         li.addEventListener('mouseenter', () => Dock.hover(id, true));
         li.addEventListener('mouseleave', () => Dock.hover(id, false));
-        li.addEventListener('click', () => navigate(li.getAttribute('data-go')));
+        li.addEventListener('click', () => {
+          navigate(li.getAttribute('data-go'));
+          if (id === 'guard') SettingsView.setCat('security');
+        });
+        li.addEventListener('keydown', e => {
+          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); li.click(); }
+        });
       });
       this._built = true;
       this._lastListSig = '';
       this.update();
+      Receipts.refresh();
+      clearInterval(this._receiptTimer);
+      this._receiptTimer = setInterval(() => Receipts.refresh(), 5000);
       if (this._clockTimer) clearInterval(this._clockTimer);
       this._clockTimer = setInterval(() => {
         if (state.view !== 'overview' || state.wizard.active || !this._built) return;
@@ -3393,44 +3748,55 @@ void main() {
       const clients = st.clients || [];
       const active = st.active_calls || [];
 
-      const T4 = { green: offMode ? ['本机网关', '运行中'] : ['全链路', '畅通'], stopped: ['服务', '未启动'], yellow: ['正在', '建立链路'], setup: ['待完成', '配置'], red: ['链路', '出现异常'] };
-      const tt = T4[st.overall] || T4.red;
-      if (this._titleKey !== tt.join('|')) {
-        this._titleKey = tt.join('|');
-        $('#heroTitle').innerHTML = `<span>${esc(tt[0])}</span><span>${esc(tt[1])}</span>`;
-      }
+      const healthy = st.overall === 'green';
+      const titles = { green: offMode ? '本机网关就绪' : '网关运行正常', stopped: '服务未启动', yellow: '正在连接', setup: '等待配置', red: '连接异常' };
+      $('#heroTitle').textContent = titles[st.overall] || titles.red;
       const nowSec = Date.now() / 1000;
-      const online = clients.filter(c => nowSec - (c.last_seen || 0) < 3600 * 6).length;
+      const recent = clients.filter(c => nowSec - (c.last_seen || 0) < 3600 * 6 && c.platform?.id !== 'local_script');
+      const online = recent.length;
       const strict = cfg.guard_mode !== 'compat';
-      if (st.overall === 'green') {
-        $('#heroSub').textContent = offMode
-          ? 'MCP 网关只在本机回环提供服务，公网隧道已关闭。'
-          : `本机网关已响应。公网探测 ${st.tunnel.public_ok ? 'HTTP ' + st.tunnel.public_code : '尚未验证'}，连接器握手需单独确认。`;
-      } else {
-        $('#heroSub').textContent = st.headline || '';
-      }
-      $('#heroUpdated').textContent = `更新于 ${fmtClock()}`;
-      const pd = $('#heroPulseDot');
-      if (pd) pd.className = 'status-dot is-pulse ' + (st.overall === 'green' ? 'is-green' : (st.overall === 'stopped' ? 'is-gray' : (st.overall === 'red' ? 'is-red' : 'is-yellow')));
+      const roots = cfg.roots || [];
+      const scope = roots.includes('/') ? '全盘可写' : roots.length ? `文件工具可写 ${roots.length} 个目录` : '未指定写入目录';
+      $('#heroSub').textContent = healthy
+        ? offMode ? '仅本机直连 · 公网隧道已关闭' : `本机已响应 · 公网探测 ${st.tunnel.public_ok ? 'HTTP ' + st.tunnel.public_code : '待验证'}`
+        : st.headline || '';
+      $('#heroUpdated').textContent = fmtClock();
+      $('#heroPulseDot').className = 'status-dot is-pulse ' + (healthy ? 'is-green' : st.overall === 'stopped' ? 'is-gray' : st.overall === 'red' ? 'is-red' : 'is-yellow');
       const heroBtn = $('#ovHeroActBtn');
-      if (heroBtn) {
-        const act = st.overall === 'stopped' ? 'start' : 'restart';
-        if (heroBtn.getAttribute('data-act') !== act || !heroBtn.dataset.ready) {
-          heroBtn.dataset.ready = '1';
-          heroBtn.setAttribute('data-act', act);
-          heroBtn.innerHTML = serviceBtnHTML(act);
-        }
+      const stopped = st.overall === 'stopped';
+      const copy = offMode ? 'copy-local-url' : 'copy-public-url';
+      const action = stopped ? 'service-run' : healthy ? copy : 'open-link-diag';
+      if (heroBtn.dataset.action !== action) {
+        heroBtn.dataset.action = action;
+        heroBtn.innerHTML = stopped ? serviceBtnHTML('start') : healthy
+          ? icon('copy') + (offMode ? '复制本机地址' : '复制接入地址') : icon('activity') + '查看诊断';
       }
+      const permission = $('#permissionSummary');
+      permission.textContent = `${scope} · ${cfg.sandbox ? '已配置沙箱' : '命令未沙箱隔离'}`;
+      permission.title = roots.join('\n');
+      const healing = recoveryText(st);
+      const step = healing ? ['正在自动恢复', healing, '查看诊断', 'network'] : st.configuration?.pending
+        ? ['应用待生效的配置','保存的设置与运行中的网关不同。启动或重启后再核对权限。','查看设置','settings']
+        : !healthy ? ['检查网关状态', '确认本机服务和接入方式，再测试连接器。','检查网络','network']
+        : !online ? ['接入第一个客户端',offMode ? '把本机地址填入支持 MCP 的本地客户端。' : '在 AI 客户端添加 MCP 连接器，发起一次只读调用来验证。','查看接入指南','connect']
+        : ['核对最近的改动','点击工作回执查看差异。连接中断后，也可以按编号或文件名查结果。','查找回执','receipts'];
+      $('#nextTitle').textContent = step[0];
+      $('#nextHint').textContent = step[1];
+      const next = $('#nextAction');
+      if (next.textContent.trim() !== step[2]) next.innerHTML = esc(step[2]) + icon('arrow-right');
+      next.onclick = () => step[3] === 'receipts' ? Receipts.search() : navigate(step[3]);
+      $('#ovPublicCard').hidden = offMode;
+      $('#liveStrip').hidden = !active.length;
       renderDiagBanner();
 
       const pubMs = st.tunnel.public_ok ? st.tunnel.public_latency_ms : 0;
       const locMs = st.server.local_ok ? st.server.latency_ms : 0;
       const edges = offMode ? 0 : (st.tunnel.ready_connections != null ? st.tunnel.ready_connections : (st.tunnel.connections || []).length);
       const setLg = (id, txt) => { const el = $('#lg-' + id); if (el && el.textContent !== txt) el.textContent = txt; };
-      setLg('ai', active.length ? `${active.length} 个调用进行中` : (online ? `${online} 个客户端近 6 小时有活动` : '等待接入'));
+      setLg('ai', active.length ? `${active.length} 个调用进行中` : (online ? `${recent[0].platform?.name || '客户端'}${online > 1 ? ' 等 ' + online + ' 个' : ''} · 6 小时内活跃` : '等待接入'));
       setLg('mcp', srv ? `${locMs ? Number(locMs).toFixed(1) : '—'} ms · :${st.server.port || cfg.port || 8322}` : '未运行');
       setLg('tun', offMode ? '已关闭 · 仅本机' : (tun ? `${edges} 边缘 · ${pubMs ? Math.round(pubMs) + ' ms' : '探测中'}` : '未运行'));
-      setLg('guard', strict ? '严格护栏 · 回收站保护' : '兼容模式');
+      setLg('guard', (strict ? '严格 · ' : '兼容 · ') + scope);
       Dock.update(st, cfg);
 
       // Calls summary card
@@ -3441,7 +3807,7 @@ void main() {
       $('#kpiCallsVal').textContent = String(totalCalls);
       const kr = $('#kpiRateTag');
       kr.className = 'stxt ' + (rate >= 95 ? 'ok' : (rate >= 80 ? 'blue' : 'warn'));
-      kr.textContent = `成功率 ${rate.toFixed(0)}%`;
+      kr.textContent = hist.length ? `成功率 ${rate.toFixed(0)}%` : '成功率 —';
       $('#kpiCallsMeta').textContent = hist.length ? `${hist.length} 条近期样本` : '等待首次调用';
 
       this.updateLiveStrip(false);
@@ -3843,9 +4209,13 @@ void main() {
     },
 
     async rotateSecret() {
+      if (SettingsView.dirtyKeys().length || state.status?.configuration?.pending) {
+        toast('info', '请先处理设置草稿和待应用的配置，再轮换密钥');
+        return;
+      }
       const ok = await confirmDialog({
         title: '轮换 Secret 访问密钥？',
-        html: '系统将生成一个全新的 28 位高强度随机密钥并重启服务。<br/><br/><strong style="color:var(--red)">注意：服务成功切换密钥后旧地址才会失效</strong>，你需要把新地址重新填入 ChatGPT / Claude 等平台的连接器配置中。',
+        html: '系统将生成一个全新的 28 位高强度随机密钥并重启服务。<br/><br/><strong style="color:var(--red)">注意：服务成功切换密钥后旧地址才会失效</strong>，请在各平台更新完整地址。临时授权仍然有效，可在「连接器授权」单独撤销。',
         confirmText: '生成新密钥并重启',
         tone: 'danger',
       });
@@ -3855,7 +4225,7 @@ void main() {
         const sec = gen.secret;
         const saved = await api('/api/config', {
           method: 'POST',
-          body: { secret: sec, secret_mode: 'random', restart_now: true, onboarding_completed: true },
+          body: { secret: sec, secret_mode: 'random', restart_now: true, onboarding_completed: true, revision: state.config.revision },
         });
         state.config = saved.config || state.config;
         state.revealed.public = false;
@@ -3988,13 +4358,8 @@ void main() {
           saveForm.classList.add('is-loading');
           saveForm.disabled = true;
           try {
-            const res = await api('/api/config', { method: 'POST', body });
-            state.config = res.config || state.config;
+            if (!await SettingsView.review({ ...body, restart_now: true })) return;
             state.network.clashFormOpen = false;
-            toast('success', enable ? 'Clash 出口配置已保存，正在重启隧道使出口生效' : '已关闭 Clash 出口联动');
-            if (enable) {
-              api('/api/action/restart-tunnel', { method: 'POST', body: {} }).catch(() => {});
-            }
             setTimeout(() => pollStatus(true), 1200);
             setTimeout(() => this.renderClash(), 400);
           } catch (err) {
@@ -4018,9 +4383,7 @@ void main() {
         const cur = !!(state.config && state.config.autostart);
         sw.disabled = true;
         try {
-          const res = await api('/api/config', { method: 'POST', body: { autostart: !cur } });
-          state.config = res.config || { ...state.config, autostart: !cur };
-          toast('success', !cur ? '已开启开机自动启动' : '已关闭开机自动启动');
+          if (!await SettingsView.review({ autostart: !cur })) return;
           this.renderSvcCards();
         } catch (err) {
           toast('error', err.message || '设置失败');
@@ -4623,6 +4986,7 @@ void main() {
   // ==========================================================================
   const SET_CATEGORIES = [
     { id: 'access', title: '连接与访问', sub: '网页端 AI 如何找到这台电脑', icon: 'link' },
+    { id: 'grants', title: '连接器授权', sub: '限时共享文件与收取反馈', icon: 'key' },
     { id: 'security', title: '安全与权限', sub: 'AI 能在这台电脑上做什么', icon: 'shield-check' },
     { id: 'system', title: '应用与更新', sub: '启动方式、后台托管与版本', icon: 'cpu' },
     { id: 'advanced', title: '高级与维护', sub: '端口、协议、诊断与重置', icon: 'sliders' },
@@ -4634,7 +4998,7 @@ void main() {
     'update_prerelease', 'github_mirror'];
   const RESTART_FIELDS = new Set(['tunnel_mode', 'tunnel_token', 'tunnel_name', 'public_domain', 'tunnel_protocol',
     'secret', 'port', 'workspace', 'roots', 'guard_mode', 'sandbox', 'max_chars', 'stateless_http',
-    'clash_enabled', 'clash_api', 'clash_group']);
+    'clash_enabled', 'clash_api', 'clash_group', 'runtime_backend']);
   const FIELD_LABEL = {
     tunnel_mode: '公网接入方式', tunnel_token: 'Tunnel Token', tunnel_name: '隧道名称', public_domain: '公网域名',
     tunnel_protocol: '传输协议', secret: '访问密钥', port: 'MCP 端口', ctrl_port: '控制台端口', workspace: '默认工作区',
@@ -4642,6 +5006,90 @@ void main() {
     stateless_http: '无状态会话', clash_enabled: 'Clash 出口', clash_api: 'Clash API', clash_group: '策略组',
     runtime_backend: '托管方式', autostart: '开机启动', update_prerelease: '测试版更新', github_mirror: '下载镜像',
   };
+
+  const Grants = {
+    request(body) { return api('/api/grants', { method: 'POST', body }); },
+
+    async refresh() {
+      const root = $('#grantList');
+      if (!root) return;
+      const seq = this.seq = (this.seq || 0) + 1;
+      try {
+        const { grants } = await this.request({ action: 'list' });
+        if (this.seq !== seq || !root.isConnected) return;
+        const date = s => new Date(s * 1000).toLocaleString();
+        root.innerHTML = grants.map(g => `<article class="card grant-item">
+          <div class="row between"><b>${esc(g.name)}</b>
+            <button class="btn btn-ghost btn-sm" data-revoke="${esc(g.id)}">撤销授权</button></div>
+          <div class="grant-meta">${g.role === 'read' ? '只读' : '可反馈'} · ${g.calls} 次调用 · ${g.last_used ? '上次使用 ' + date(g.last_used) : '还未使用'}<br>
+          ${date(g.expires)} 到期 · ${g.files.map(esc).join('、')}</div>
+          ${g.notes.length ? `<details><summary>${g.notes.length} 条审阅意见</summary>${g.notes.map(n => '<p>' + esc(n) + '</p>').join('')}</details>` : ''}
+        </article>`).join('') || '<div class="grant-meta">暂无有效授权。选择几份文本文件，为一个客户端生成独立地址。</div>';
+        root.querySelectorAll('[data-revoke]').forEach(btn => btn.onclick = async () => {
+          const g = grants.find(x => x.id === btn.dataset.revoke);
+          if (!await confirmDialog({ title: '撤销 ' + g.name + ' 的授权？', tone: 'danger',
+            message: '此地址将停止接受新请求，并清除共享副本和反馈。对方已经读取的内容无法收回。', confirmText: '撤销授权' })) return;
+          try {
+            await this.request({ action: 'revoke', id: g.id });
+            toast('success', '授权已撤销');
+          } catch (e) { toast('error', e.message); }
+          this.refresh();
+        });
+      } catch (e) { root.textContent = e.message; }
+    },
+
+    create() {
+      openModal({
+        title: '创建临时连接器',
+        bodyHTML: `<div class="grant-form">
+          <label>连接器名称<input class="input" maxlength="48" id="grantName" placeholder="例如 文档审阅" autocomplete="off"></label>
+          <label>允许的操作<select class="input" id="grantRole"><option value="read">只读 · 列出并阅读副本</option><option value="comment">可反馈 · 另可提交 20 条意见</option></select></label>
+          <label>有效期<select class="input" id="grantTime"><option value="15">15 分钟</option><option value="60" selected>1 小时</option><option value="1440">24 小时</option></select></label>
+          <label>共享文本副本<input id="grantFiles" class="input" type="file" multiple></label>
+          <span class="grant-meta">最多 20 份 UTF-8 文本，共 512 KiB。只共享当前副本，原文件之后的改动不会同步。请检查内容，避免分享凭据和隐私。</span>
+        </div>`,
+        footHTML: '<button class="btn btn-secondary" data-close-modal>取消</button><button class="btn btn-primary" id="grantPreview">预演授权</button>',
+        onMount: (el, close) => {
+          const btn = el.querySelector('#grantPreview');
+          btn.onclick = async () => {
+            btn.disabled = true;
+            try {
+              const name = $('#grantName').value.trim(), role = $('#grantRole').value, minutes = Number($('#grantTime').value);
+              const picks = Array.from($('#grantFiles').files);
+              if (!name || !picks.length || picks.length > 20 || picks.reduce((n, f) => n + f.size, 0) > 524288)
+                throw new Error('请输入名称，选择 1–20 份文本，总计不超过 512 KiB');
+              const files = Object.create(null);
+              for (const f of picks) {
+                if (f.name in files) throw new Error('请移除同名文件');
+                files[f.name] = new TextDecoder('utf-8', { fatal: true }).decode(await f.arrayBuffer());
+              }
+              if (!el.isConnected || !await confirmDialog({ title: '核对授权范围', confirmText: '生成独立地址',
+                html: `<b>${esc(name)}</b> · ${role === 'read' ? '只读' : '可反馈'} · ${minutes} 分钟<p style="overflow-wrap:anywhere">${picks.map(f => esc(f.name) + ' · ' + f.size + ' B').join('<br>')}</p>持有链接即可使用。共享副本和反馈保存在本机，撤销时清除，过期后下次管理授权时清理。` })) return;
+              const { endpoints } = await this.request({ action: 'issue', name, role, minutes, files });
+              close();
+              this.refresh();
+              const buttons = Object.keys(endpoints).filter(k => endpoints[k]).map(k =>
+                `<button class="btn btn-primary btn-sm" data-copy-grant="${k}">复制${k === 'local' ? '本机' : '公网'}地址</button>`).join('');
+              openModal({ title: '授权已创建', bodyHTML: '请现在复制给指定的 MCP 客户端。关闭后无法再次查看地址。' +
+                  (endpoints.public ? '' : ' 当前只有本机地址。'),
+                footHTML: buttons + '<button class="btn btn-secondary" data-close-modal>完成</button>',
+                onMount: modal => modal.querySelectorAll('[data-copy-grant]').forEach(b =>
+                  b.onclick = () => copyText(endpoints[b.dataset.copyGrant], '临时地址')) });
+            } catch (e) {
+              toast('error', e.message || '创建失败，请刷新授权列表核对');
+              this.refresh();
+            } finally { btn.disabled = false; }
+          };
+        }
+      });
+    }
+  };
+
+  function recoveryText(st) {
+    return (st?.watchdog?.recovery || []).map(r =>
+      `${r.component === 'server' ? '网关' : '隧道'}连续失败 ${r.attempt} 次，${r.retry_in ? '约 ' + r.retry_in + ' 秒后重试' : '即将重试'}`
+    ).join(' · ');
+  }
 
   function pickFields(cfg, fields) {
     const out = {};
@@ -4667,6 +5115,7 @@ void main() {
 
     resetDraft(rerender) {
       const cfg = state.config || {};
+      this.revision = cfg.revision;
       this.base = pickFields(cfg, SET_FIELDS);
       this.base.secret = '';
       this.base.tunnel_token = '';
@@ -4692,6 +5141,11 @@ void main() {
             </button>`).join('')}
           </nav>
           <div class="prefs-main">
+            <div class="row" style="flex-wrap:wrap;margin-bottom:20px;gap:8px">
+              <span id="configPhase" style="font-size:13px;color:var(--ink-2);flex:1 1 190px" role="status"></span>
+              <button class="btn btn-soft btn-sm" id="applyPending" hidden>重启并应用</button>
+              <button class="btn btn-ghost btn-sm" id="undoSettings" hidden>撤销上次设置</button>
+            </div>
             <div id="prefsPane" class="prefs-pane"></div>
           </div>
         </div>
@@ -4726,6 +5180,7 @@ void main() {
       void pane.offsetWidth;
       pane.classList.add('is-in');
       if (this.cat === 'system') this.renderUpdateResult();
+      if (this.cat === 'grants') Grants.refresh();
       this.markDirtyRows();
     },
 
@@ -4780,12 +5235,23 @@ void main() {
           <button class="btn btn-secondary btn-sm" data-action="copy-public-url" ${pub ? '' : 'disabled'}>${icon('copy')}<span>复制完整地址</span></button>
         </div>
         ${this.group('公网接入方式', [`<div class="prow is-block">${mode}</div>`, ...tunnelRows])}
-        ${this.group('访问密钥', keyRows, '更换密钥后旧地址立即失效，需要到各平台连接器里更新一次。')}
+        ${this.group('访问密钥', keyRows, '网关应用新密钥后旧的完整地址失效。临时授权请在「连接器授权」单独撤销。')}
         ${this.group('', [this.row('Clash 出口加速', '让隧道经本地 Clash / Mihomo 策略组转发，降低晚高峰抖动。节点切换在「服务与网络」页。', this.toggle('clash_enabled'), { field: 'clash_enabled' }),
           ...(d.clash_enabled ? [
             this.row('Clash API 地址', 'HTTP 或 unix:// 套接字', this.text('clash_api', { ph: 'http://127.0.0.1:9097', w: '260px' }), { field: 'clash_api' }),
             this.row('策略组名称', '留空自动匹配含 AgentDock 的组', this.text('clash_group', { ph: '自动识别', w: '260px' }), { field: 'clash_group' }),
           ] : [])])}`;
+    },
+
+    pane_grants() {
+      const managed = state.status?.backend === 'managed';
+      return `<div class="row between" style="gap:10px;flex-wrap:wrap;margin-bottom:16px">
+          <button class="btn btn-primary" data-grant-create ${managed ? '' : 'disabled'}>${icon('plus')}创建临时连接器</button>
+          <button class="btn btn-secondary" data-grant-refresh>刷新授权与反馈</button>
+        </div>
+        <div id="grantList" class="grant-list" aria-live="polite">正在读取授权…</div>
+        <div class="grant-meta">${managed ? '仅分享选中的副本。每个地址最多调用 1000 次，不能运行命令或改写原文件。' : '创建临时连接器需要使用桌面进程托管。'}
+        完整接入地址仍拥有原有权限，请仅交给可信客户端。撤销临时授权不会影响其他连接器。到期前请保存需要的反馈。</div>`;
     },
 
     pane_security() {
@@ -4794,10 +5260,10 @@ void main() {
       return `
         ${this.group('工作区', [
           this.row('默认工作区', 'AI 执行命令和解析相对路径时的起点', `<div class="pkey">${this.text('workspace', { ph: b.default_workspace || '' })}<button type="button" class="btn btn-secondary btn-sm" data-browse>${icon('folder')}<span>浏览</span></button></div>`, { field: 'workspace', stack: true }),
-          this.row('允许写入的目录', '写入、修改、删除都只能发生在这些目录里', `<div class="chips-box">${this.chipsListHTML(roots)}<input class="chips-input" data-chip-in placeholder="输入绝对路径后按回车" autocomplete="off" /></div>`, { field: 'roots', stack: true, badge: `<span class="prow-count">${roots.length}</span>` }),
+          this.row('允许写入的目录', '文件工具的写入范围，不限制读取，命令隔离需另行配置', `<div class="chips-box">${this.chipsListHTML(roots)}<input class="chips-input" data-chip-in placeholder="输入绝对路径后按回车" autocomplete="off" /></div>`, { field: 'roots', stack: true, badge: `<span class="prow-count">${roots.length}</span>` }),
         ])}
         ${this.group('删除与确认', [
-          this.row('删除保护', d.guard_mode === 'compat' ? '兼容模式：减少命令拦截，仍受写入目录约束。' : '严格模式：硬删除命令会被拦截并改为移入回收站，覆盖前自动快照。', this.segmented('guard_mode', [['strict', '严格'], ['compat', '兼容']]), { field: 'guard_mode' }),
+          this.row('删除保护', d.guard_mode === 'compat' ? '兼容模式：减少命令拦截，请谨慎使用。' : '严格模式：硬删除命令会被拦截并改为移入回收站，覆盖前自动快照。', this.segmented('guard_mode', [['strict', '严格'], ['compat', '兼容']]), { field: 'guard_mode' }),
           this.row('操作确认', '工具按能力分级，是否要求确认由客户端决定。', ''),
           ...(b.os === 'linux' ? [this.row('Bubblewrap 内核沙箱', '根目录只读挂载，只放行允许写入的目录', this.toggle('sandbox'), { field: 'sandbox' })] : []),
         ])}
@@ -4853,6 +5319,10 @@ void main() {
     bind(root) {
       root.addEventListener('click', (e) => {
         const t = e.target;
+        if (t.closest('[data-grant-create]')) { Grants.create(); return; }
+        if (t.closest('[data-grant-refresh]')) { Grants.refresh(); return; }
+        if (t.closest('#undoSettings')) { this.review({ undo: true }); return; }
+        if (t.closest('#applyPending')) { this.review({ restart_now: true }); return; }
         const tab = t.closest('[data-cat]'); if (tab) { this.setCat(tab.getAttribute('data-cat')); return; }
         const tg = t.closest('[data-tg]');
         if (tg) { const f = tg.getAttribute('data-tg'); this.draft[f] = !this.draft[f]; this.afterChange(f, f === 'clash_enabled'); return; }
@@ -4925,7 +5395,21 @@ void main() {
 
     needsRestart() { return this.dirtyKeys().some(k => RESTART_FIELDS.has(k)); },
 
+    updateStatus() {
+      const el = $('#configPhase');
+      if (!el) return;
+      const c = state.status?.configuration || {};
+      const phase = { pending: '待应用', applied: '网关已确认', unverified: '运行版本未确认', starting: '等待网关响应', stopped: '网关已停止' };
+      el.textContent = [c.saved && '设置 v' + c.saved, phase[c.phase], c.pending && c.running && '运行 v' + c.running,
+        c.desktop_pending && '控制台端口待重启应用', recoveryText(state.status)].filter(Boolean).join(' · ');
+      $('#applyPending').hidden = !c.pending || !!this.dirtyKeys().length;
+      $('#undoSettings').hidden = !state.config?.can_undo || !!this.dirtyKeys().length;
+      const createGrantBtn = $('[data-grant-create]');
+      if (createGrantBtn) createGrantBtn.disabled = state.status?.backend !== 'managed';
+    },
+
     refreshBar() {
+      this.updateStatus();
       const bar = $('#saveBar');
       if (!bar) return;
       const keys = this.dirtyKeys();
@@ -4973,27 +5457,62 @@ void main() {
       const err = this.validate(body);
       if (err) { toast('error', err); return; }
       if (restartNow) body.restart_now = true;
+      await this.review(body);
+    },
+
+    async review(body) {
+      if (this.reviewing) return;
+      const external = state.view !== 'settings';
+      if ((external || body.undo || Object.keys(body).length === 1 && body.restart_now) && this.dirtyKeys().length) {
+        toast('info', '请先保存或放弃设置页的草稿');
+        return;
+      }
+      this.reviewing = true;
+      const revision = external ? state.config.revision : this.revision;
       const bar = $('#saveBar');
-      bar && bar.classList.add('is-busy');
+      // Keep edits made during a slow restart from being discarded by resetDraft.
+      const settings = $('#view-settings');
+      settings.inert = true;
+      bar?.classList.add('is-busy');
       try {
-        const res = await api('/api/config', { method: 'POST', body });
-        state.config = res.config || state.config;
+        const p = await api('/api/config/preview', { method: 'POST', body: { ...body, revision } });
+        const show = v => esc(Array.isArray(v) ? v.join('、') : v === true ? '开启' : v === false ? '关闭' : String(v || '未设置'));
+        const when = { now: '保存后', desktop: '重启桌面后', gateway: '网关启动后' };
+        const rows = p.changes.map(c => `<div style="padding:9px 0;overflow-wrap:anywhere">
+          <b>${esc(FIELD_LABEL[c.field] || c.field)}</b> · ${when[c.when]}<br>
+          ${'before' in c ? show(c.before) + ' → ' + show(c.after) : '已更改 · 隐藏敏感内容'}</div>`).join('');
+        const pending = p.restart && p.pending.length
+          ? '<p>同时应用之前保存的更改 · ' + p.pending.map(k => esc(FIELD_LABEL[k] || k)).join('、') + '</p>' : '';
+        const note = p.restart ? '网关将重启，当前连接会短暂中断。' : '本次不重启服务。';
+        const hint = body.undo ? '撤销后不保留重做副本。' : p.reversible ? '下次保存或退出应用前可撤销。' : '此操作不可撤销。';
+        if (!await confirmDialog({
+          title: body.undo ? '预演撤销' : '核对设置变更',
+          html: (rows || '应用已保存的设置。') + pending + '<p>' + note + hint + '</p>',
+          confirmText: body.undo ? '确认撤销' : p.restart ? '应用并重启' : '确认保存'
+        })) return;
+        const res = await api('/api/config/apply', { method: 'POST', body: { plan: p.plan, revision } });
+        state.config = res.config;
         this.resetDraft(true);
-        const action = res.action || {};
-        if (action.ok === false) toast('info', `配置已保存，但服务未确认生效：${action.detail || '请检查服务状态'}`);
-        else toast('success', restartNow ? '已保存，服务正在重启' : '已保存');
+        if (res.warnings?.length) toast('info', '已保存 · ' + res.warnings.join(' · '));
+        else if (res.action?.ok === false) toast('info', '已保存，服务未确认生效，请检查诊断');
+        else toast('success', body.undo ? '已撤销上次设置' : '设置已保存');
         pollStatus(true);
-        if (restartNow) setTimeout(() => pollStatus(true), 2400);
+        if (p.restart) setTimeout(() => pollStatus(true), 2400);
+        return res;
       } catch (e) {
-        toast('error', `保存失败：${e.message || e}`);
+        toast('error', e.status ? e.message : '连接中断，请刷新核对保存结果');
       } finally {
-        bar && bar.classList.remove('is-busy');
+        this.reviewing = false;
+        settings.inert = false;
+        bar?.classList.remove('is-busy');
       }
     },
 
     async genSecret(btn) {
+      const draft = this.draft, previous = draft.secret;
       await runAction(btn, async () => {
         const r = await api('/api/secret/generate', { method: 'POST', body: { length: 28 } });
+        if (this.reviewing || draft !== this.draft || draft.secret !== previous) return;
         this.draft.secret = r.secret;
         const inp = $('#prefsPane [data-tx="secret"]'); if (inp) inp.value = r.secret;
         const box = $('#secStrengthBox'); if (box) box.innerHTML = this.strengthHTML(r.eval);
@@ -5002,8 +5521,10 @@ void main() {
     },
 
     async browse(btn) {
+      const draft = this.draft, previous = draft.workspace;
       await runAction(btn, async () => {
         const r = await api('/api/browse-folder', { method: 'POST', body: {} });
+        if (this.reviewing || draft !== this.draft || draft.workspace !== previous) return;
         if (!r.ok || !r.path) { toast('info', '没有选择目录，也可以直接粘贴路径'); return; }
         this.draft.workspace = r.path;
         if (!this.draft.roots.includes(r.path)) this.draft.roots.push(r.path);
@@ -5185,7 +5706,7 @@ void main() {
       });
       if (!ok) return;
       try {
-        const res = await api('/api/config', { method: 'POST', body: { reset_onboarding: true } });
+        const res = await api('/api/config', { method: 'POST', body: { reset_onboarding: true, revision: state.config.revision } });
         if (res.config) state.config = res.config;
         else state.config = { ...state.config, onboarding_completed: false };
         closeDrawer();
@@ -5203,10 +5724,10 @@ void main() {
   // ==========================================================================
 
   const WZ_STEPS = [
-    { n: 1, title: '运行环境体检', short: '环境体检', desc: '检查操作系统、端口与隧道组件' },
-    { n: 2, title: '访问密钥 Secret', short: '访问密钥', desc: '生成保护本机网关的高强度密钥' },
+    { n: 1, title: '检查本机环境', short: '环境体检', desc: '检查操作系统、端口与隧道组件' },
+    { n: 2, title: '设置访问密钥', short: '访问密钥', desc: '生成保护本机网关的高强度密钥' },
     { n: 3, title: '工作区与护栏', short: '工作区与护栏', desc: '划定 AI 可写入的目录边界' },
-    { n: 4, title: '公网隧道与启动', short: '公网隧道', desc: '选择公网接入方式并启动服务' },
+    { n: 4, title: '选择接入方式', short: '公网隧道', desc: '本机直连或使用公网隧道' },
   ];
 
   const Wizard = {
@@ -5218,6 +5739,7 @@ void main() {
       state.wizard.step = 1;
       state.wizard.submitting = false;
       state.wizard.data = {
+        revision: cfg.revision,
         port: cfg.port || 8322,
         secret_mode: cfg.secret_mode || 'random',
         secret: '',
@@ -5242,8 +5764,8 @@ void main() {
                 <div class="mono" style="font-size:10px;letter-spacing:0.12em;color:#8d98b3">DESKTOP · MCP BRIDGE</div>
               </div>
             </div>
-            <h2 class="wz-hero-title">让网页端 AI，<br/>安全抵达你的电脑。</h2>
-            <p class="wz-hero-sub">只需四步，连接 ChatGPT、Claude、Gemini 与 AWS Quick 到本机 MCP 网关。</p>
+            <h2 class="wz-hero-title">连接 AI 与你的工作区</h2>
+            <p class="wz-hero-sub">四步配置本机网关。先选择可写目录，再决定是否开放公网接入。</p>
             <div class="wz-vsteps" id="wzVSteps"></div>
             <div class="wz-trust">
               <div class="wz-trust-item">${icon('lock')}<span>控制台仅监听 127.0.0.1，防跨站与重绑定攻击</span></div>
@@ -5311,7 +5833,7 @@ void main() {
         </div>`).join('');
       $('#wzProgressFill').style.width = `${cur * 25}%`;
       $('#wzBackBtn').style.visibility = cur === 1 ? 'hidden' : 'visible';
-      $('#wzNextTxt').textContent = cur === 4 ? (state.config?.onboarding_completed ? '保存并完成' : '完成配置并启动') : '下一步';
+      $('#wzNextTxt').textContent = cur === 4 ? (state.config?.onboarding_completed ? '保存并完成' : '完成配置并启动') : '下一步 · ' + WZ_STEPS[cur].short;
     },
 
     renderStep() {
@@ -5328,8 +5850,13 @@ void main() {
         const portBusy = !!b.port_in_use && !(state.status && state.status.server && state.status.server.running);
         html = `
           <div class="wz-kicker">Step 01 · Environment Check</div>
-          <h2 class="wz-h2">先为运行环境做一次体检</h2>
-          <p class="wz-lead">AgentDock 会自动适配 Windows 与 Linux，托管本机 MCP Server 进程并连接 Cloudflare 隧道。</p>
+          <h2 class="wz-h2">${portBusy ? '请更换服务端口' : '检查本机连接条件'}</h2>
+          <p class="wz-lead">${portBusy ? '默认端口已被占用，请选择空闲端口。' : '本机直连只需可用的服务端口。'}${cfOk ? '隧道组件已安装，可在最后一步选择公网接入。' : '仅在需要公网接入时安装隧道组件。'}</p>
+          <div class="wz-map">
+            <div>AI 客户端<small>本机或云端</small></div>
+            <div>${brandMarkSVG('brand-mark')}</div>
+            <div>本机工作区<small>文件工具 · 工作回执</small></div>
+          </div>
           <div class="check-grid" style="margin-bottom:18px">
             <div class="check-card">
               <div class="check-icon ok">${icon('monitor')}</div>
@@ -5391,7 +5918,7 @@ void main() {
         html = `
           <div class="wz-kicker">Step 03 · Workspace & Guard</div>
           <h2 class="wz-h2">划定 AI 的工作边界</h2>
-          <p class="wz-lead">AI 可以读取文件排查问题，但所有写入与删除操作都会被严格限制在你允许的目录之内。</p>
+          <p class="wz-lead">建议只选择项目目录。写入白名单约束文件工具，不限制读取，也不能替代命令沙箱。</p>
           <div class="field" style="margin:0 0 18px">
             <label class="field-label">默认工作区（Workspace）</label>
             <div class="input-affix">
@@ -5416,7 +5943,7 @@ void main() {
               </button>
               <button type="button" class="choice-card ${d.guard_mode === 'compat' ? 'is-on' : ''}" data-wz-gmode="compat">
                 <div class="choice-card-head"><span class="choice-card-title">兼容模式 (compat)</span></div>
-                <div class="choice-card-desc">减少拦截以兼容特殊构建脚本，仍受写白名单目录约束。</div>
+                <div class="choice-card-desc">减少命令拦截以兼容特殊构建脚本，请谨慎使用。</div>
               </button>
             </div>
             <p class="muted">工具按能力分级，是否要求确认由客户端决定。</p>
@@ -5425,7 +5952,7 @@ void main() {
         const tm = d.tunnel_mode;
         html = `
           <div class="wz-kicker">Step 04 · Tunnel & Launch</div>
-          <h2 class="wz-h2">选择公网接入方式并启动</h2>
+          <h2 class="wz-h2">选择接入方式并启动</h2>
           <p class="wz-lead">网页端 AI 在云端运行，需要通过加密隧道访问你的本机 MCP 网关（仅选择「仅本机运行」除外）。</p>
           <div class="choice-grid" style="margin-bottom:16px">
             ${TUNNEL_MODES.map(m => `<button type="button" class="choice-card ${tm === m.id ? 'is-on' : ''}" data-wz-tmode="${m.id}">
@@ -5666,6 +6193,7 @@ void main() {
         return;
       }
       const body = {
+        revision: d.revision,
         onboarding_completed: true,
         secret_mode: d.secret_mode,
         secret: String(d.secret || '').trim(),
@@ -5770,6 +6298,10 @@ void main() {
       Wizard.open(forceWizard && state.config.onboarding_completed);
     } else {
       navigate(VIEW_META[hashView] ? hashView : 'overview');
+      const id = history.state?.receipt;
+      if (state.view === 'overview' && typeof id === 'string' && /^\d{8}-\d{6}-[a-f0-9]{6}$/.test(id)) {
+        Receipts.detail(id);
+      }
       pollStatus(true);
     }
 

@@ -424,6 +424,7 @@ def build_server_env(cfg: AgentDockConfig) -> dict[str, str]:
     env.update(agentdock_env_vars(cfg, include_sandbox=True))
     env.update({
         "AGENTDOCK_LOG_DIR": str(data_dir / "logs"),
+        "AGENTDOCK_GRANTS_DB": str(data_dir / "review-links.sqlite3"),
         "AGENTDOCK_BACKUP_DIR": str(data_dir / "backups"),
         "AGENTDOCK_MEMORY_DIR": str(data_dir / "memory"),
         "PYTHONUNBUFFERED": "1",

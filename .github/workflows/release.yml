@@ -30,7 +30,7 @@ jobs:
           pip install -e ".[dev]"
       - name: Run AgentDock Desktop unit tests
         run: |
-          python -m unittest discover -s tests -p "test_stage*.py" -v
+          python -m unittest discover -v
       - name: Run server guardrail & memory unit tests (Linux)
         if: matrix.os == 'ubuntu-latest'
         run: |
@@ -44,22 +44,23 @@ jobs:
         if: matrix.python-version == '3.12'
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
           pip wheel --no-deps --wheel-dir dist-wheel .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m venv --system-site-packages .wheel-venv
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $whl = (Get-ChildItem dist-wheel/*.whl | Select-Object -First 1).FullName
           if ($IsWindows) {
             .wheel-venv/Scripts/pip install --no-deps --force-reinstall $whl
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             $py = (Resolve-Path .wheel-venv/Scripts/python.exe).Path
           } else {
             .wheel-venv/bin/pip install --no-deps --force-reinstall $whl
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             $py = (Resolve-Path .wheel-venv/bin/python).Path
           }
-          Push-Location ([System.IO.Path]::GetTempPath())
-          try {
-            & $py -c "from agentdock_desktop.platform_compat import server_script_path; p = server_script_path(); print(p); assert p.is_file() and 'site-packages' in str(p), f'bad path: {p}'"
-          } finally {
-            Pop-Location
-          }
+          python packaging/verify_release.py --wheel-python $py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   package:
     needs: test
@@ -103,6 +104,12 @@ jobs:
             }
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Exercise packaged control, MCP, permissions, receipts and shims
+        shell: pwsh
+        run: |
+          $exe = if ($IsWindows) { "dist/AgentDock/AgentDock.exe" } else { "dist/AgentDock/AgentDock" }
+          python packaging/verify_release.py --frozen $exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Archive portable bundle & build installer (Windows)
         if: matrix.os == 'windows-latest'
         shell: pwsh
@@ -118,8 +125,13 @@ jobs:
             choco install innosetup -y --no-progress
             $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           }
-          $ver = ($env:TAG_NAME -replace '^v', '')
-          if (-not $ver) { $ver = "3.0.0-dev" }
+          if ($env:TAG_NAME -match '^v\d') {
+            $ver = ($env:TAG_NAME -replace '^v', '')
+          } else {
+            $ver = (python -c "import agentdock_desktop; print(agentdock_desktop.__version__)" 2>$null).Trim()
+            if (-not $ver) { $ver = "4.1.0" }
+            $ver = "$ver-dev"
+          }
           & $iscc "/DMyAppVersion=$ver" packaging/windows/agentdock.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Archive portable bundle & build AppImage (Linux)
@@ -152,9 +164,18 @@ jobs:
           EOF
           chmod +x AgentDock.AppDir/AppRun
           curl -fsSL -o appimagetool-x86_64.AppImage https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          curl -fsSL -o runtime-x86_64 https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64
+          # Refresh both pins only after validating the new release inputs.
+          echo 'e8c1169c4af66c3184d7ee110713d4be04befe671fa358e2c1591ee840553b03  appimagetool-x86_64.AppImage' | sha256sum -c -
+          echo '617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46  runtime-x86_64' | sha256sum -c -
           chmod +x appimagetool-x86_64.AppImage
-          ARCH=x86_64 ./appimagetool-x86_64.AppImage --appimage-extract-and-run AgentDock.AppDir AgentDock-x86_64.AppImage
+          ARCH=x86_64 ./appimagetool-x86_64.AppImage --appimage-extract-and-run --runtime-file="$PWD/runtime-x86_64" "$PWD/AgentDock.AppDir" "$PWD/AgentDock-x86_64.AppImage"
           chmod +x AgentDock-x86_64.AppImage
+          rm -rf squashfs-root
+          ./AgentDock-x86_64.AppImage --appimage-extract
+          python packaging/verify_release.py --frozen squashfs-root/usr/bin/AgentDock --launcher squashfs-root/AppRun
+          rm -rf squashfs-root
+          ./AgentDock-x86_64.AppImage --appimage-extract-and-run --help
       - name: Upload Windows Release Artifacts
         if: matrix.os == 'windows-latest'
         uses: actions/upload-artifact@v4
@@ -174,7 +195,7 @@ jobs:
 
   release:
     needs: package
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: write

@@ -61,6 +61,13 @@ def _make_mock_release_archive(asset_name: str, exe_name: str) -> bytes:
 
 
 class Stage5UpdaterTests(unittest.TestCase):
+    def setUp(self):
+        clean_proxy = {k: "" for k in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy")}
+        clean_proxy.update({"NO_PROXY": "127.0.0.1,localhost", "no_proxy": "127.0.0.1,localhost"})
+        patcher = mock.patch.dict(os.environ, clean_proxy)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_version_parsing_and_comparison(self):
         self.assertEqual(parse_version("3.0.0a3"), parse_version("v3.0.0-alpha.3"))
         self.assertEqual(compare_versions("v3.0.0-alpha.3", "3.0.0a3"), 0)

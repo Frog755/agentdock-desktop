@@ -9,6 +9,7 @@ import os
 import pathlib
 import re
 import secrets
+import sqlite3
 import sys
 import time
 from typing import Any, Optional
@@ -32,6 +33,15 @@ from .config import (
     save_config,
     resolve_runtime_backend,
 )
+if getattr(sys, "frozen", False):
+    import connector_grants
+elif (pathlib.Path(__file__).parent / "_server").is_dir():
+    from ._server import connector_grants
+else:
+    from scripts import connector_grants
+
+from .changes import DESKTOP, IMMEDIATE, SettingsChanges, differences
+from .receipts import Conflict, query_receipts
 from .docs_bundle import ensure_installed_docs
 from .platform_compat import (
     IS_LINUX,
@@ -120,7 +130,8 @@ class LocalhostSecurityMiddleware:
                 return await res(scope, receive, send)
 
             # Enforce per-session CSRF token for browser-originated mutating calls
-            if (origin or referer or sec_fetch_site) and self.csrf_token:
+            protected = scope.get("path") in {"/api/grants", "/api/config/preview", "/api/config/apply"}
+            if (protected or origin or referer or sec_fetch_site) and self.csrf_token:
                 supplied = headers.get("x-agentdock-csrf", "")
                 if not supplied.isascii() or not hmac.compare_digest(supplied, self.csrf_token):
                     res = JSONResponse({"ok": False, "error": "forbidden csrf token"}, status_code=403)
@@ -234,6 +245,7 @@ def create_control_app(
     """Build local Starlette control plane ASGI app backed by AgentDockSupervisor."""
     csrf_token = secrets.token_urlsafe(24)
     upd = updater or UpdateManager(supervisor)
+    changes = SettingsChanges(supervisor.saved_cfg, supervisor.desktop_port)
 
     async def index(_request: Request) -> Response:
         if not _UI_PATH.is_file():
@@ -247,9 +259,13 @@ def create_control_app(
     async def api_health(_request: Request) -> JSONResponse:
         return JSONResponse({"ok": True, "service": "agentdock-control"})
 
+    def public_config():
+        with supervisor.control_lock:
+            return changes.public()
+
     async def bootstrap(_request: Request) -> JSONResponse:
-        cfg = supervisor.saved_cfg
         status = await asyncio.to_thread(supervisor.probe_status, True, True)
+        config = await asyncio.to_thread(public_config)
         cf = find_cloudflared()
         inst = detect_install_mode()
         docs = ensure_installed_docs(force=False)
@@ -270,9 +286,9 @@ def create_control_app(
                 "runbook": str(docs["runbook"]),
             },
             "cloudflared": {"installed": cf is not None, "path": str(cf) if cf else ""},
-            "port_in_use": is_port_in_use(cfg.port),
+            "port_in_use": is_port_in_use(config["port"]),
             "autostart_enabled": is_autostart_enabled(),
-            "config": cfg.to_public_dict(include_secrets=False),
+            "config": config,
             "status": status,
         }, headers={"Cache-Control": "no-store"})
 
@@ -308,23 +324,50 @@ def create_control_app(
         body, err_res = await _read_json_dict(request)
         if err_res is not None or body is None:
             return err_res  # type: ignore[return-value]
-        body.setdefault("onboarding_completed", True)
-        return await asyncio.to_thread(persist, body)
+        operation = request.url.path.rsplit("/", 1)[-1]
+        return await asyncio.to_thread(persist, body, operation)
 
-    def persist(body: dict) -> JSONResponse:
+    def persist(body: dict, operation: str) -> JSONResponse:
         with supervisor.control_lock:
-            return save_and_apply(body)
+            try:
+                return save_and_apply(body, operation)
+            except OSError:
+                return JSONResponse({"ok": False, "error": "配置文件读写失败，请检查目录权限并刷新"}, status_code=500)
 
-    def save_and_apply(body: dict) -> JSONResponse:
-        if body.get("reset_onboarding"):
+    def runtime_state():
+        # Starting or stopping a gateway can change what an undo/restart would apply
+        # without changing the saved revision. Require a fresh confirmation then.
+        return supervisor.cfg, supervisor.wanted_running
+
+    def save_and_apply(body: dict, operation: str) -> JSONResponse:
+        cur = supervisor.saved_cfg
+        conflict = JSONResponse({"ok": False, "error": "配置已变化或预演已过期，请刷新后重新预演。外部修改请重启桌面应用后核对"}, status_code=409)
+        if (operation in ("preview", "apply") or "revision" in body) and not changes.matches(cur, body.get("revision")):
+            return conflict
+        if operation == "apply":
+            plan = changes.plans.pop(str(body.get("plan")), None)
+            if not plan or plan[0] <= time.monotonic() or plan[1] != runtime_state():
+                return conflict
+            return commit(*plan[2:])
+
+        if operation == "preview" and body.get("undo"):
+            if changes.previous is None:
+                return conflict
+            target, restart = changes.previous
+            # The gateway may have been started outside the settings page.
+            if set(differences(supervisor.cfg, cur)) <= DESKTOP | IMMEDIATE:
+                restart = restart or bool(set(differences(cur, target)) - DESKTOP - IMMEDIATE
+                                          and supervisor.wanted_running)
+            # Undo restores settings, never a managed service the user has since stopped.
+            if supervisor.backend() == "managed" and not supervisor.wanted_running:
+                restart = False
+            return preview(target, restart, True)
+        if body.get("reset_onboarding") and operation == "config":
             cfg = load_config()
             cfg.onboarding_completed = False
-            save_config(cfg)
-            supervisor.update_config(cfg)
-            return JSONResponse({"ok": True, "config": cfg.to_public_dict(include_secrets=False)})
+            return commit(cfg, False, True)
 
-        # Preserve existing secret/token if client sent empty placeholder when editing other settings
-        cur = supervisor.saved_cfg
+        body.setdefault("onboarding_completed", True)
         if not str(body.get("secret", "")).strip() and cur.secret:
             body["secret"] = cur.secret
         if not str(body.get("tunnel_token", "")).strip() and cur.tunnel_token and body.get("keep_tunnel_token", True):
@@ -334,16 +377,49 @@ def create_control_app(
         if err or updated is None:
             return JSONResponse({"ok": False, "error": err or "配置无效"}, status_code=400)
 
+        if error := changes.validation_error(updated):
+            return JSONResponse({"ok": False, "error": error}, status_code=400)
+        restart = bool(body.get("start_now") or body.get("restart_now"))
+        if operation == "preview":
+            return preview(updated, restart, False)
+        return commit(updated, restart, False, "autostart" in body)
+
+    def preview(target, restart, undo):
+        data = changes.preview(target, restart, undo, runtime_state())
+        # A restart also activates earlier saves. Disclose these even on another page.
+        edited = {r["field"] for r in data["changes"]}
+        data["pending"] = sorted(set(differences(supervisor.cfg, target)) - edited - DESKTOP - IMMEDIATE)
+        return JSONResponse(data, headers={"Cache-Control": "no-store"})
+
+    def commit(updated, restart, undo, force_autostart=False):
+        cur = supervisor.saved_cfg
+        keys = differences(cur, updated)
+        previous = (cur, restart) if keys and not undo and changes.reversible(updated) else None
         save_config(updated)
         supervisor.update_config(updated)
+        # Applying a pending save without further edits keeps its undo available.
+        if not keys and restart and not undo and changes.previous:
+            previous = (changes.previous[0], True)
+        changes.record(updated, previous)
+        warnings = []
         if resolve_runtime_backend(updated) == "systemd":
-            sync_legacy_env(updated)
+            try:
+                if not sync_legacy_env(updated):
+                    warnings.append("未找到 systemd 环境文件")
+                    restart = False
+            except OSError:
+                warnings.append("systemd 环境文件同步失败")
+                restart = False
 
-        if "autostart" in body:
-            set_autostart(updated.autostart)
+        if force_autostart or "autostart" in keys:
+            try:
+                if not set_autostart(updated.autostart)[0]:
+                    warnings.append("开机启动设置未同步")
+            except OSError:
+                warnings.append("开机启动设置未同步")
 
         action_res = None
-        if body.get("start_now") or body.get("restart_now"):
+        if restart:
             try:
                 action_res = supervisor.restart_all()
             except (OSError, RuntimeError) as exc:
@@ -351,9 +427,10 @@ def create_control_app(
 
         return JSONResponse({
             "ok": True,
-            "config": updated.to_public_dict(include_secrets=False),
+            "config": changes.public(),
+            "warnings": warnings,
             "action": supervisor._safe_snapshot(action_res),
-        })
+        }, headers={"Cache-Control": "no-store"})
 
     async def api_status(request: Request) -> JSONResponse:
         inc_pub = request.query_params.get("public", "1") != "0"
@@ -442,6 +519,58 @@ def create_control_app(
         items = await asyncio.to_thread(supervisor.get_logs, source, lines)
         return JSONResponse({"ok": True, "source": source, "lines": items})
 
+    async def api_receipts(request: Request) -> JSONResponse:
+        headers = {"Cache-Control": "no-store"}
+        supplied = request.headers.get("x-agentdock-csrf", "")
+        if not supplied.isascii() or not hmac.compare_digest(supplied, csrf_token):
+            return JSONResponse({"ok": False, "error": "请刷新控制台"}, 403, headers=headers)
+        body, err = await _read_json_dict(request)
+        if err:
+            return err
+        try:
+            result = await asyncio.to_thread(query_receipts, supervisor, body)
+            return JSONResponse({"ok": True, **supervisor._safe_snapshot(result)}, headers=headers)
+        except Conflict as exc:
+            status, msg = 409, str(exc)
+        except FileNotFoundError:
+            status, msg = 404, "回执或相关文件不存在，可能已经过期"
+        except (ValueError, KeyError, TypeError, RuntimeError):
+            status, msg = 400, "无效的请求或回执记录"
+        except OSError:
+            status, msg = 503, "无法完成操作，请核对回执及文件状态"
+        return JSONResponse({"ok": False, "error": msg}, status, headers=headers)
+
+    def grant_action(body):
+        db = get_data_dir() / "review-links.sqlite3"
+        op = body.get("action", "list")
+        if op == "issue":
+            with supervisor.control_lock:
+                if supervisor.backend() != "managed":
+                    raise ValueError("临时授权需要使用桌面进程托管")
+                token = connector_grants.issue(db, body.get("name"), body.get("role"),
+                                               body.get("minutes"), body.get("files"))
+                return {"endpoints": supervisor.review_endpoints(token)}
+        if op == "list":
+            return {"grants": connector_grants.manage(db)}
+        if op == "revoke" and re.fullmatch("[a-f0-9]{16}", str(body.get("id"))):
+            return {"grants": connector_grants.manage(db, str(body["id"]))}
+        raise ValueError("无效的授权操作")
+
+    async def api_grants(request: Request) -> JSONResponse:
+        headers = {"Cache-Control": "no-store"}
+        body, error = await _read_json_dict(request)
+        if error is not None:
+            return error
+        try:
+            data = await asyncio.to_thread(grant_action, body)
+            return JSONResponse({"ok": True, **data}, headers=headers)
+        except (OSError, sqlite3.Error):
+            return JSONResponse({"ok": False, "error": "授权存储暂不可用"}, 503, headers=headers)
+        except UnicodeError:
+            return JSONResponse({"ok": False, "error": "文件需要 UTF-8 编码"}, 400, headers=headers)
+        except ValueError as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, 400, headers=headers)
+
     async def api_reveal_endpoints(_request: Request) -> JSONResponse:
         return JSONResponse({"ok": True, **supervisor.reveal_endpoints()}, headers={"Cache-Control": "no-store"})
 
@@ -512,12 +641,16 @@ def create_control_app(
         Route("/api/secret/validate", api_secret_validate, methods=["POST"]),
         Route("/api/cloudflared/install", api_install_cloudflared, methods=["POST"]),
         Route("/api/onboarding/complete", api_save_config, methods=["POST"]),
+        Route("/api/config/preview", api_save_config, methods=["POST"]),
+        Route("/api/config/apply", api_save_config, methods=["POST"]),
         Route("/api/config", api_save_config, methods=["POST"]),
         Route("/api/status", api_status, methods=["GET"]),
         Route("/api/events", api_events, methods=["GET"]),
         Route("/api/action/{name}", api_action, methods=["POST"]),
         Route("/api/clash/switch", api_clash_switch, methods=["POST"]),
+        Route("/api/receipts", api_receipts, methods=["POST"]),
         Route("/api/logs", api_logs, methods=["GET"]),
+        Route("/api/grants", api_grants, methods=["POST"]),
         Route("/api/reveal-endpoints", api_reveal_endpoints, methods=["POST"]),
         Route("/api/browse-folder", api_browse_folder, methods=["POST"]),
         Route("/api/update/check", api_update_check, methods=["GET"]),

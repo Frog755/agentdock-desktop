@@ -68,6 +68,9 @@ AgentDock docs --sync
 - `GET  /api/bootstrap` — 完整引导信息（配置、运行状态、文档路径）
 - `GET  /api/status?public=1&clash=1&fresh=1` — 实时状态探测
 - `POST /api/config` — 提交部分 JSON 字段更新配置（可带 `"restart_now": true`）
+- `POST /api/config/preview` / `POST /api/config/apply` — 预演与应用一次性配置变更计划（需携带 `/api/bootstrap` 返回的 `X-AgentDock-CSRF` 与 `revision`）
+- `POST /api/receipts` — 查询工作回执列表、差异详情与整批撤回（需 `X-AgentDock-CSRF`）
+- `POST /api/grants` — 管理限时只读 / 可反馈临时连接器授权（需 `X-AgentDock-CSRF`，仅桌面托管模式支持创建）
 - `POST /api/clash/switch` — 切换 Clash 节点：`{"group": "...", "node": "..."}`
 - `POST /api/action/{start|stop|restart|restart-server|restart-tunnel}` — 启停控制
 

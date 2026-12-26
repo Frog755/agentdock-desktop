@@ -185,6 +185,7 @@ class ConfigGuardTests(_IsolatedDirsTest):
             ("AGENTDOCK_SANDBOX", "bwrap"),
             ("AGENTDOCK_DOMAIN", "d.example"),
             ("AGENTDOCK_LOG_DIR", str(pathlib.Path(data) / "logs")),
+            ("AGENTDOCK_GRANTS_DB", str(pathlib.Path(data) / "review-links.sqlite3")),
             ("AGENTDOCK_BACKUP_DIR", str(pathlib.Path(data) / "backups")),
             ("AGENTDOCK_MEMORY_DIR", str(pathlib.Path(data) / "memory")),
             ("PYTHONUNBUFFERED", "1"),

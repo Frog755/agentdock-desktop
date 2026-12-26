@@ -2,13 +2,13 @@
 
 > ⚠️ Token 预算警戒线：本文件必须保持在 500 Token 以内。严禁追加历史流水账，只记录当下实时现状。
 
-- **当前目标**　v4.0.2 已合并至 main 并推送发布；后续迭代待用户提出。
-- **发布状态**　已推送 `main` 与 `v4.0.2` tag（触发 GitHub Release 构建）；本机当前运行 v4.0.1 官方 AppImage（待 v4.0.2 Release 产物就绪后可升级）。
-- **验证结果**　`unittest` 112 项 + 服务端 5 套 CI 测试脚本全部通过。
+- **当前目标**　`v4.1.0` 发布候选已于独立分支 `publish/agentdock-410` 完成合入、审查修复与隔离验收，待人工审阅决定合并与推送发版。
+- **发布状态**　本地候选分支基于 `origin/main`（`9234abd` / `v4.0.2`），未推送、未打标签；本机运行实例未受影响。
+- **验证结果**　隔离环境下全量 `unittest`、Linux 5 套服务端脚本、内联 JS、`git diff --check`、wheel 非编辑安装与 Playwright 双视口烟测、Linux PyInstaller 冻结包验证均已执行（详见验收日志）。
 - **下一步**
-  - [ ] 在具备构建工具的环境验证打包 GUI 和 shim 分发
-  - [ ] 候选：server.py 非护栏区低风险收缩约 120 行；get_system_info 磁盘占用统计加缓存（约 150ms/次）
-  - [ ] CI 提示 Node 20 被弃用：actions/checkout@v4、setup-python@v5 后续需升级
+  - [ ] 人工审阅 `publish/agentdock-410` 提交并决定是否合入 `main`、推送与触发 `v4.1.0` Release
+  - [ ] 后续 CI 验证 Windows 安装包、Linux `libxcb-cursor0` 打包与 AppImage 封装
+  - [ ] 候选优化：升级 GitHub Actions Node 20 依赖（`actions/checkout` / `setup-python`）；跟踪 AppImage `continuous` 上游哈希或切固定版本 tag
 - **Blockers / Known Risks**:
-  - 回滚：用 ~/.local/bin/AgentDock-x86_64.AppImage.v3.2.4.bak 覆盖原路径后重启（v4.0.x 可从 Release 重新下载）
-  - 截图类任务：单浏览器、前台、nice -n 15、串行
+  - 回滚：用 `~/.local/bin/AgentDock-x86_64.AppImage.v3.2.4.bak` 覆盖原路径后重启（`v4.0.x` 可从 Release 重新下载）
+  - 宿主机缺 `libxcb-cursor0` 与 Windows 环境，完整 AppImage 与 Inno Setup 打包留待 GitHub Actions 验证
