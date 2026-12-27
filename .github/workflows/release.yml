@@ -116,6 +116,7 @@ jobs:
         env:
           TAG_NAME: ${{ github.ref_name }}
         run: |
+          $ErrorActionPreference = "Stop"
           Compress-Archive -Path dist/AgentDock/* -DestinationPath AgentDock-windows-x64.zip
           $iscc = Get-Command iscc -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -ErrorAction SilentlyContinue
           if (-not $iscc -and (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) {
@@ -123,12 +124,14 @@ jobs:
           }
           if (-not $iscc) {
             choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           }
           if ($env:TAG_NAME -match '^v\d') {
             $ver = ($env:TAG_NAME -replace '^v', '')
           } else {
-            $ver = (python -c "import agentdock_desktop; print(agentdock_desktop.__version__)" 2>$null).Trim()
+            $rawVer = (python -c "import agentdock_desktop; print(agentdock_desktop.__version__)" 2>$null)
+            $ver = if ($rawVer) { "$rawVer".Trim() } else { "" }
             if (-not $ver) { $ver = "4.1.0" }
             $ver = "$ver-dev"
           }
