@@ -111,7 +111,8 @@ def send_desktop_notification(title: str, message: str, tray_obj: Any = None) ->
             pass
 
 
-def _import_qt():
+def _import_qt(diagnose: bool = False):
+    errors: list[str] = []
     for mod in ("PySide6", "PyQt5"):
         try:
             if mod == "PySide6":
@@ -119,16 +120,22 @@ def _import_qt():
                 return mod, QtCore, QtGui, QtWidgets
             from PyQt5 import QtCore, QtGui, QtWidgets  # type: ignore
             return mod, QtCore, QtGui, QtWidgets
-        except ImportError:
+        except ImportError as exc:
+            if diagnose:
+                detail = " ".join(str(exc).split())
+                errors.append(f"{mod}: {type(exc).__name__}: {detail}")
             continue
+    if diagnose and errors:
+        print(f"QT_ERROR: {'; '.join(errors)}", file=sys.stderr, flush=True)
     return None, None, None, None
 
 
 def run_qt_probe() -> int:
     """Subprocess entrypoint (--probe-qt-tray) to test QApplication startup safely."""
     if IS_LINUX and not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        print("QT_ERROR: no DISPLAY or WAYLAND_DISPLAY", file=sys.stderr, flush=True)
         return 1
-    mod, _, _, QtWidgets = _import_qt()
+    mod, _, _, QtWidgets = _import_qt(diagnose=True)
     if mod is None or QtWidgets is None:
         return 1
     try:

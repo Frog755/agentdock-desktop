@@ -1,5 +1,19 @@
 # AgentDock Desktop 更新日志
 
+## v4.1.1
+
+### 🛠 Linux 打包与 Qt 托盘探针修复
+- **补齐 Linux 打包运行库并新增 Xvfb 真实 X11 探针烟测**（[.github/workflows/release.yml](.github/workflows/release.yml)）：在 Ubuntu 打包流程中保留 `libxcb-cursor0`，补装 `libxcb-xkb1`、`libxkbcommon-x11-0`、`libxcb-shape0`、`libxcb-icccm4`、`libxcb-keysyms1`、`libegl1`、`libgl1`、`libopengl0` 以及 `xvfb`、`xauth`；在既有控制面验收步骤之前新增基于 Xvfb 的真实 X11 探针（`env QT_QPA_PLATFORM=xcb ./dist/AgentDock/AgentDock --probe-qt-tray`），出错时输出探针日志与 `QT_DEBUG_PLUGINS=1` 诊断信息，并保留原有 `offscreen` Qt 自检与其他覆盖。此前 v4.1.0 已确认存在 Linux XCB 缺库与 `offscreen` 探针 `exit 1` 现象，但两者具体因果未经单独验证，本次同时补齐运行库并增强 X11 与诊断覆盖。
+- **增强 `--probe-qt-tray` 诊断输出**（[agentdock_desktop/tray.py](agentdock_desktop/tray.py)）：为 `_import_qt()` 增加可选诊断开关（`diagnose=True`）并由 `run_qt_probe()` 直接调用，在 `--probe-qt-tray` 失败时向标准错误打印无 `DISPLAY`/`WAYLAND_DISPLAY` 原因及具体 `ImportError` 细节，避免隐藏真实异常并便于定位缺失依赖，同时完整保留既有托盘降级行为与 `QApplication` 自检逻辑。
+
+### ✨ 包含 v4.1.0 核心新功能
+- **工作回执与整批安全撤回**：`write_file`、`edit_file`、`apply_patch` 落盘前后持久化记录工作回执、写前快照与文件身份摘要；控制台回执抽屉与 `/api/receipts` 支持按编号/项目/文件名/客户端检索、带行号与换行符标记（`CRLF`/`CR`）的差异预览及整批安全恢复。
+- **临时连接器授权（只读 / 可反馈）**：桌面托管模式下新增 `/api/grants` 与「系统设置 → 连接器授权」，支持创建限时（15 分钟 / 1 小时 / 24 小时）、与主 MCP 隔离的审阅连接器（1–20 份 UTF-8 文本副本，总计 ≤ 512 KiB，凭据仅存 SHA-256 摘要并自动日志脱敏）。
+- **控制台首屏改版与配置预演 / 会话内撤销**：新增 `/api/config/preview` 与 `/api/config/apply`，保存前展示变更项、生效时机与外部改动冲突检测，支持会话内安全撤销普通设置；首屏前置工作回执与「下一步」引导并优化移动端排版。
+- **跨平台打包与发布验收**：新增端到端验收脚本与双视口烟测，覆盖控制面、配置预演、真实 MCP 读写与批撤回、临时授权隔离与 Linux shim 分发；固定 Linux `appimagetool` / `type2-runtime` SHA-256 校验并加固 Windows Inno Setup 版本回退。
+
+---
+
 ## v4.1.0
 
 ### 🧾 工作回执与整批安全撤回

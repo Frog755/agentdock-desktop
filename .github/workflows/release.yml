@@ -83,11 +83,22 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -e ".[build]"
-      - name: Install Linux X11 Qt runtime libraries for bundling
+      - name: Install Linux X11 & Qt runtime libraries for bundling
         if: startsWith(matrix.os, 'ubuntu-')
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq libxcb-cursor0
+          sudo apt-get install -y -qq \
+            libxcb-cursor0 \
+            libxcb-xkb1 \
+            libxkbcommon-x11-0 \
+            libxcb-shape0 \
+            libxcb-icccm4 \
+            libxcb-keysyms1 \
+            libegl1 \
+            libgl1 \
+            libopengl0 \
+            xvfb \
+            xauth
       - name: Build desktop bundle with PyInstaller
         run: pyinstaller --noconfirm agentdock.spec
       - name: Smoke-test frozen executable startup
@@ -104,6 +115,34 @@ jobs:
             }
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Smoke-test frozen Qt X11 probe under Xvfb (Linux)
+        if: startsWith(matrix.os, 'ubuntu-')
+        shell: bash
+        run: |
+          set -u
+          xvfb_err="$(mktemp)"
+          probe_log="$(mktemp)"
+          trap 'rm -f "$xvfb_err" "$probe_log"' EXIT
+          set +e
+          xvfb-run -a -e "$xvfb_err" -s "-screen 0 1280x720x24" \
+            env QT_QPA_PLATFORM=xcb ./dist/AgentDock/AgentDock --probe-qt-tray >"$probe_log" 2>&1
+          rc=$?
+          set -e
+          if [ -s "$probe_log" ]; then
+            cat "$probe_log"
+          fi
+          if [ "$rc" -ne 0 ]; then
+            echo "::error::Linux X11 Qt tray probe failed (exit $rc)"
+            if [ -s "$xvfb_err" ]; then
+              echo "--- Xvfb stderr ---" >&2
+              cat "$xvfb_err" >&2
+            fi
+            echo "--- Re-running with QT_DEBUG_PLUGINS=1 ---" >&2
+            xvfb-run -a -e "$xvfb_err" -s "-screen 0 1280x720x24" \
+              env QT_DEBUG_PLUGINS=1 QT_QPA_PLATFORM=xcb ./dist/AgentDock/AgentDock --probe-qt-tray 2>&1 || true
+            exit "$rc"
+          fi
+          echo "PASS X11 Qt startup"
       - name: Exercise packaged control, MCP, permissions, receipts and shims
         shell: pwsh
         run: |
@@ -132,7 +171,7 @@ jobs:
           } else {
             $rawVer = (python -c "import agentdock_desktop; print(agentdock_desktop.__version__)" 2>$null)
             $ver = if ($rawVer) { "$rawVer".Trim() } else { "" }
-            if (-not $ver) { $ver = "4.1.0" }
+            if (-not $ver) { $ver = "4.1.1" }
             $ver = "$ver-dev"
           }
           & $iscc "/DMyAppVersion=$ver" packaging/windows/agentdock.iss
