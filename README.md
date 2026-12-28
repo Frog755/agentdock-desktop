@@ -2,70 +2,72 @@
 
 # AgentDock Desktop
 
-**跨平台本地 MCP 桌面控制中心 · 初次配置向导 · Cloudflare 公网隧道与看门狗**
+**Cross-platform local MCP desktop control center · 4-step setup wizard · Cloudflare Tunnel & watchdog**
+
+**English** | [简体中文](README.zh-CN.md)
 
 [![Release](https://img.shields.io/github/v/release/Frog755/agentdock-desktop?include_prereleases&style=flat-square&color=6366f1)](https://github.com/Frog755/agentdock-desktop/releases)
 [![Build & Test](https://img.shields.io/github/actions/workflow/status/Frog755/agentdock-desktop/release.yml?style=flat-square&label=CI%20%2F%20Build)](https://github.com/Frog755/agentdock-desktop/actions/workflows/release.yml)
-[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-38bdf8?style=flat-square)](#%E5%BF%AB%E9%80%9F%E5%BC%80%E5%A7%8B)
-[![Python](https://img.shields.io/badge/python-3.10%2B-1fa463?style=flat-square)](#%E4%BB%93%E5%BA%93%E7%BB%93%E6%9E%84%E4%B8%8E%E5%BC%80%E5%8F%91%E6%9E%84%E5%BB%BA)
+[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-38bdf8?style=flat-square)](#quick-start)
+[![Python](https://img.shields.io/badge/python-3.10%2B-1fa463?style=flat-square)](#repository-structure-and-development)
 [![License: MIT](https://img.shields.io/badge/license-MIT-black?style=flat-square)](LICENSE)
 
-让 **ChatGPT / Claude / Gemini / AWS Quick** 等网页端 AI，通过统一且安全受控的 **MCP（Model Context Protocol）** 网关直接操控你的 Windows / Linux 开发环境。
+Let web-based AI assistants like **ChatGPT, Claude, Gemini, and AWS Quick** operate your Windows or Linux development environment through a unified, guarded **MCP (Model Context Protocol)** gateway.
 
-[界面预览](#%E7%95%8C%E9%9D%A2%E9%A2%84%E8%A7%88) · [快速开始](#%E5%BF%AB%E9%80%9F%E5%BC%80%E5%A7%8B) · [AI 辅助部署](#ai-%E8%BE%85%E5%8A%A9%E9%83%A8%E7%BD%B2-agentdock-desktop-%E6%8F%90%E7%A4%BA%E8%AF%8D) · [安全机制](#%E6%A0%B8%E5%BF%83%E7%89%B9%E6%80%A7%E4%B8%8E%E5%AE%89%E5%85%A8%E6%8A%A4%E6%A0%8F) · [MCP 工具清单](#%E5%86%85%E7%BD%AE-mcp-%E5%B7%A5%E5%85%B7%E4%B8%80%E8%A7%8817-%E4%B8%AA)
+[Preview](#preview) · [Quick Start](#quick-start) · [AI-Assisted Deployment](#ai-assisted-deployment-prompt) · [Security Guardrails](#core-features-and-security-guardrails) · [MCP Tools](#built-in-mcp-tools-17)
 
 </div>
 
 ---
 
-## 架构总览
+## Architecture Overview
 
-AgentDock Desktop 采用 **「轻量系统托盘 + 本地 Web 控制面」** 架构：本地控制台严格绑定在 `127.0.0.1:18322` 并校验 `Host` 与 `Origin`，绝不暴露到公网；外部 AI 平台只通过带高强度 `SECRET` 路径隔离的 Cloudflare Tunnel 访问本机 MCP Server。
+AgentDock Desktop uses a **"lightweight system tray + local web control plane"** architecture. The local console is strictly bound to `127.0.0.1:18322` with `Host` and `Origin` validation and is never exposed to the public internet. External AI platforms reach the local MCP server only through a Cloudflare Tunnel isolated behind a high-entropy `SECRET` path.
 
 ```mermaid
 flowchart LR
-  subgraph Cloud["网页端 AI 平台（自定义连接器）"]
+  subgraph Cloud["Web AI Platforms (Custom Connectors)"]
     WebAI["ChatGPT · Claude · Gemini · AWS Quick"]
   end
 
-  subgraph Edge["公网加密隧道（可选 Clash 出口切换）"]
+  subgraph Edge["Encrypted Public Tunnel (Optional Clash Egress Switching)"]
     CF["Cloudflare Tunnel<br/>Quick / Named Token / config.yml"]
   end
 
-  subgraph Host["本机 AgentDock Desktop（Windows / Linux）"]
+  subgraph Host["Local AgentDock Desktop (Windows / Linux)"]
     MCP["FastMCP Server<br/>127.0.0.1:8322/&lt;SECRET&gt;/mcp"]
-    Guard["安全护栏 · 回收站 · 写白名单 · 快照回滚"]
-    Ctrl["本地控制中心（仅本机）<br/>http://127.0.0.1:18322<br/>支持 Web 一键在线更新"]
-    Tray["原生系统托盘（Qt / pystray）<br/>绿/黄/红状态灯 · 自愈看门狗"]
+    Guard["Security Guardrails · Trash · Write Allowlist · Snapshot Rollback"]
+    Ctrl["Local Control Center (localhost only)<br/>http://127.0.0.1:18322<br/>One-click Web Self-Update"]
+    Tray["Native System Tray (Qt / pystray)<br/>Green/Yellow/Red Status · Self-Healing Watchdog"]
   end
 
   WebAI -->|"HTTPS /<SECRET>/mcp"| CF --> MCP
   MCP --> Guard
   Tray <--> Ctrl
-  Ctrl -->|"进程托管 / systemd / 日志 / 节点切换"| MCP
-  Ctrl -->|"状态探活 / 重连"| CF
+  Ctrl -->|"Process Supervision / systemd / Logs / Node Switch"| MCP
+  Ctrl -->|"Health Probe / Reconnect"| CF
 ```
 
 ---
 
-## 界面预览
+## Preview
 
-> 控制台前端是单个 HTML 文件，字体与矢量图标都已内嵌，离线也能秒开。状态由 `/api/events` 服务器推送实时刷新；首次运行进入 4 步配置向导。以下截图均使用脱敏演示数据。
+> The control center UI is a single self-contained HTML file with embedded fonts and vector icons so it opens instantly even offline. Status updates stream in real time via Server-Sent Events (`/api/events`). On first launch, a 4-step setup wizard guides you through configuration. Screenshots below use redacted demo data (the desktop UI is currently in Simplified Chinese).
 
-### 1. 概览仪表盘与 4 步初次配置向导
+### 1. Overview Dashboard & 4-Step Setup Wizard
 
-| 总览（实时渲染的 Dock：AI 平台 / MCP 网关 / 公网隧道 / 安全护栏 · 工具调用动态） | 初次配置向导（环境体检 · Secret · 工作区与护栏 · 公网隧道） |
+| Overview (live Dock: AI platforms / MCP gateway / Tunnel / Guardrails · tool activity) | First-run Setup Wizard (environment check · Secret · workspace & guardrails · tunnel) |
 | :---: | :---: |
 | ![AgentDock Overview](docs/images/overview.png) | ![AgentDock Wizard](docs/images/wizard.png) |
 
-### 2. 平台接入、服务网络与分类设置
+### 2. Platform Connections, Services & Network, and Settings
 
-| 接入管理（公网地址脱敏显隐 · 已连接平台识别 · 4 大网页端 AI 连接器教程） | 服务与网络（MCP 服务 · 隧道边缘连接 · 自愈看门狗 · Clash 节点切换） |
+| Connect (redacted public URL toggle · detected platforms · connector guides for 4 web AIs) | Services & Network (MCP server · tunnel edge · self-healing watchdog · Clash node switch) |
 | :---: | :---: |
 | ![AgentDock Connect](docs/images/connect.png) | ![AgentDock Network](docs/images/network.png) |
 
 <details>
-<summary>展开查看：系统设置（连接与访问 / 安全与权限 / 应用与更新 / 高级与维护，底部统一保存）</summary>
+<summary>Expand: System Settings (Connection & Access / Security & Permissions / App & Updates / Advanced & Maintenance, unified save bar)</summary>
 
 ![AgentDock Settings](docs/images/settings.png)
 
@@ -73,47 +75,47 @@ flowchart LR
 
 ---
 
-## 网页端 AI 接入说明（自定义连接器）
+## Connecting Web AI Platforms (Custom Connectors)
 
-AgentDock 专为 **网页端 AI** 赋予本机文件、终端与记忆操作能力（本地 CLI / IDE 工具本身已具备本地文件访问能力，无需重复接入）：
+AgentDock is designed to give **web-based AI** assistants controlled access to local files, terminals, and memory. (Local CLI/IDE tools already have direct local access and do not need to go through AgentDock.)
 
-- **ChatGPT 网页端**：`Settings → Apps / Connectors → Advanced → Developer Mode` → `Create`，填入公网 MCP URL，Authentication 选 `No authentication`。
-- **Claude 网页端（claude.ai）**：`Settings → Connectors → Add custom connector`，填入公网 MCP URL，OAuth 留空保存。
-- **Gemini 网页端（gemini.google.com）**：确保已开启 **Gemini 应用活动记录（Keep Activity）** 与公网隧道 → `Settings → Connected Apps → Custom apps → Add a custom app`，填入公网 MCP URL（Streamable HTTP）并保存，对话中输入 `@AgentDock` 即可调用。
-- **AWS Quick 网页端**：`Integrations / Connectors` → 新建 `MCP` 自定义连接器，填入公网 MCP URL，鉴权选「无」。
+- **ChatGPT Web**: `Settings → Apps / Connectors → Advanced → Developer Mode` → `Create`, paste the public MCP URL, and set Authentication to `No authentication`.
+- **Claude Web (claude.ai)**: `Settings → Connectors → Add custom connector`, paste the public MCP URL, and leave OAuth fields empty.
+- **Gemini Web (gemini.google.com)**: Make sure **Keep Activity** and the public tunnel are enabled → `Settings → Connected Apps → Custom apps → Add a custom app`, paste the public MCP URL (Streamable HTTP) and save. Mention `@AgentDock` in chat to invoke it.
+- **AWS Quick Web**: `Integrations / Connectors` → create a new `MCP` custom connector, paste the public MCP URL, and choose no authentication.
 
 ---
 
-### 只邀请对方审阅文件
+### Share Read/Review-Only Copies of Files
 
-在桌面进程托管模式下，打开 **系统设置 → 连接器授权 → 创建临时连接器**。每个客户端单独创建一个链接。选择只读或可反馈，再选有效期和 UTF-8 文本。核对文件名后复制地址，关闭对话框后无法再次查看。公网客户端需要已就绪的隧道。
+In desktop managed mode, open **System Settings → Connector Grants (`连接器授权`) → Create Temporary Connector (`创建临时连接器`)**. Create a separate link for each client. Choose read-only or feedback-enabled mode, pick an expiration window, and select UTF-8 text files. Verify the filenames and copy the URL — it cannot be viewed again after closing the dialog. Public clients require an active tunnel.
 
-- 一份授权可分享 1–20 份文本副本，合计不超过 512 KiB。对方可列出和分页阅读副本，可反馈模式还可提交 20 条纯文本意见。每个链接最多调用 1000 次。请自行检查文件内容是否含有私密信息。
-- 分享后本机文件的后续变化不会同步。打开“刷新授权与反馈”查看调用次数、最近使用时间和意见。撤销后新请求失效，副本和反馈从授权库移除。过期后立即停止访问，下次创建或管理授权时清理过期记录。已读出的内容无法收回。
-- 链接本身就是访问凭据。完整地址仍能调用原有工具，适合可信客户端。临时链接独立于完整地址，轮换主密钥时请另行撤销不再需要的临时授权。
+- Each grant shares 1–20 text copies totaling no more than 512 KiB. Recipients can list and read copies with pagination; feedback mode also allows up to 20 plain-text comments. Each link allows up to 1,000 calls. Review file contents for secrets before sharing.
+- Subsequent local edits are not synced after sharing. Click **Refresh Grants & Feedback (`刷新授权与反馈`)** to inspect call counts, last-used timestamps, and comments. Revoking invalidates new requests and removes the copies and feedback from the grant store. Access stops immediately upon expiration; expired records are cleaned up the next time grants are created or managed. Content already read cannot be recalled.
+- The URL itself is the access credential. The full gateway URL retains access to all original tools and is intended for trusted clients. Temporary links are independent from the full URL; when rotating the master secret, revoke any unneeded temporary grants separately.
 
-### 修改设置与核对运行状态
+### Editing Settings and Checking Runtime State
 
-保存前可核对更改项、应用时机和将随重启一起生效的旧设置。仅保存后可在系统设置里选择“重启并应用”。同一次桌面会话内，下次保存前可以预演并撤销上一次普通设置变更。变更访问密钥、隧道令牌和首次配置不保留可撤销副本。配置版本只在本次桌面进程内有效。控制台端口需要重启桌面应用。
+Before saving, you can review pending changes, when each takes effect, and any older settings queued for the next restart. After a save-only update, choose **Restart & Apply (`重启并应用`)** in System Settings. Within the same desktop session, before saving again, you can preview and undo the previous standard setting change. Changes to the access secret, tunnel token, and initial setup do not retain undo snapshots. Configuration revisions are valid only for the current desktop process. Changing the console port requires restarting the desktop app.
 
-## 快速开始（统一推荐 `.exe` / `.AppImage` 安装）
+## Quick Start
 
-为了方便版本管理、桌面图标创建以及后续 **Web 控制台一键在线更新**，推荐在 Windows 与 Linux 上统一使用标准安装包 / 单文件镜像（无需配置 Python 环境）：
+For straightforward version management, desktop shortcuts, and **one-click online updates from the web console**, the standard installer / single-file image is recommended on both Windows and Linux (no Python environment required).
 
-前往 [Releases 页面](https://github.com/Frog755/agentdock-desktop/releases) 下载对应平台文件：
+Download the build for your platform from the [Releases page](https://github.com/Frog755/agentdock-desktop/releases):
 
-| 平台 | 推荐统一安装方式 | 说明 |
+| Platform | Recommended Package | Notes |
 |---|---|---|
-| **Windows (x64)** | **`AgentDock-Setup-x64.exe`** | 标准图形化安装向导（免管理员权限，无 UAC 弹窗），自动创建**桌面图标**、开始菜单快捷方式与卸载程序，支持 Web 一键在线热更新 |
-| **Linux (x86_64)** | **`AgentDock-x86_64.AppImage`** | 单文件即可运行：`chmod +x AgentDock-x86_64.AppImage && ./AgentDock-x86_64.AppImage`，首次启动自动注册应用菜单与桌面快捷方式，支持 Web 一键整包升级 |
+| **Windows (x64)** | **`AgentDock-Setup-x64.exe`** | Standard graphical installer (per-user, no admin/UAC required). Creates desktop & Start Menu shortcuts and an uninstaller, and supports one-click in-app updates from the web console. |
+| **Linux (x86_64)** | **`AgentDock-x86_64.AppImage`** | Single-file executable: `chmod +x AgentDock-x86_64.AppImage && ./AgentDock-x86_64.AppImage`. Registers desktop & application menu entries on first launch and supports one-click whole-package upgrades. |
 
-> **Windows 首次运行提示**：未签名安装包若触发 Windows SmartScreen 拦截，点击「更多信息 → 仍要运行」即可。
+> **Windows first-run tip**: If an unsigned installer triggers Windows SmartScreen, click **More info → Run anyway**.
 
 <details>
-<summary>其他方式：便携压缩包 / 源码开发运行</summary>
+<summary>Alternatives: portable archives / running from source</summary>
 
-* **便携压缩包**：Releases 页面同时提供 `AgentDock-windows-x64.zip` 与 `AgentDock-linux-x86_64.tar.gz`，解压后直接运行其中的 `AgentDock.exe` / `AgentDock` 即可（仅推荐无安装权限或自定义目录调试时使用）。
-* **源码运行（二次开发）**：
+* **Portable archives**: Releases also include `AgentDock-windows-x64.zip` and `AgentDock-linux-x86_64.tar.gz`. Extract and run `AgentDock.exe` / `AgentDock` directly (recommended only when you cannot install or need a custom directory for debugging).
+* **Run from source (development)**:
 
 ```bash
 git clone https://github.com/Frog755/agentdock-desktop.git
@@ -132,142 +134,142 @@ python -m venv .venv
 
 </details>
 
-#### 常用命令行参数
+#### Common CLI Flags
 
-| 参数 | 说明 |
+| Flag | Description |
 |---|---|
-| `--no-open` | 仅后台启动服务与系统托盘，不自动弹出浏览器窗口 |
-| `--no-tray` | 无头模式运行（仅启动 `127.0.0.1:18322` Web 控制台与托管进程） |
-| `--install-desktop` | 自动创建桌面与应用菜单快捷方式（Windows 与 Linux 通用） |
+| `--no-open` | Start the service and system tray in the background without opening a browser window |
+| `--no-tray` | Headless mode (starts only the `127.0.0.1:18322` web console and managed processes) |
+| `--install-desktop` | Create desktop and application menu shortcuts (Windows and Linux) |
 
 ---
 
-## AI 辅助部署 AgentDock Desktop 提示词
+## AI-Assisted Deployment Prompt
 
-如果你手头正在使用本地 AI 编程助手，可直接复制下面的提示词，让它自动从 GitHub Releases 下载官方 **`AgentDock-Setup-x64.exe`**（Windows）或 **`AgentDock-x86_64.AppImage`**（Linux）完成统一安装与启动：
+If you are using a local AI coding assistant, copy the prompt below so it automatically downloads, verifies, and launches the official **`AgentDock-Setup-x64.exe`** (Windows) or **`AgentDock-x86_64.AppImage`** (Linux) from GitHub Releases:
 
 ```text
-请帮我从 GitHub Releases 自动下载并部署最新版 AgentDock Desktop（统一使用官方安装包，不要拉源码跑 venv）：
-1. 检查当前操作系统（Windows x64 或 Linux x86_64）。
-2. 查询仓库 Frog755/agentdock-desktop 的最新 Release 并校验 SHA256SUMS.txt：
-   - Windows x64：下载 `AgentDock-Setup-x64.exe` 并静默安装（`/VERYSILENT /NORESTART` 或引导安装向导）
-   - Linux x86_64：下载 `AgentDock-x86_64.AppImage` 到 `~/.local/bin/AgentDock-x86_64.AppImage` 并 `chmod +x`
-3. 后台启动 AgentDock（Linux 可加 `--no-open`，首次启动会自动注册桌面快捷方式），等待本地控制面 `http://127.0.0.1:18322/api/health` 返回 `{"ok": true}`。
-4. 完成后向我汇报：安装路径、进程启动状态，并提示我打开 http://127.0.0.1:18322/（若尚未初始化可按 4 步向导完成配置）。
+Please download and deploy the latest official AgentDock Desktop release from GitHub Releases (use the official installer/AppImage, do not clone source into a venv):
+1. Detect the current OS (Windows x64 or Linux x86_64).
+2. Query the latest release of Frog755/agentdock-desktop and verify SHA256SUMS.txt:
+   - Windows x64: download `AgentDock-Setup-x64.exe` and install silently (`/VERYSILENT /NORESTART` or launch the setup wizard)
+   - Linux x86_64: download `AgentDock-x86_64.AppImage` to `~/.local/bin/AgentDock-x86_64.AppImage` and run `chmod +x`
+3. Start AgentDock in the background (you may pass `--no-open` on Linux; desktop shortcuts are registered on first run) and wait until `http://127.0.0.1:18322/api/health` returns `{"ok": true}`.
+4. Report the install path and process status, and remind me to open http://127.0.0.1:18322/ (if uninitialized, follow the 4-step setup wizard).
 ```
 
 <details>
-<summary>展开查看：开发者源码部署提示词</summary>
+<summary>Expand: developer source deployment prompt</summary>
 
 ```text
-请帮我在当前电脑拉取源码并启动 AgentDock Desktop 开发环境：
-1. 检查 git、python（要求 >=3.10）和当前操作系统（Windows 或 Linux）。
-2. 将仓库 https://github.com/Frog755/agentdock-desktop.git 克隆到工作目录（若已存在则 git pull 更新到最新 main）。
-3. 创建虚拟环境 .venv，安装依赖：pip install -e ".[dev]"。
-4. 运行单元测试验证环境：python -m unittest discover -v。
-5. 后台启动 `python -m agentdock_desktop --no-open`，确认 `http://127.0.0.1:18322/api/health` 返回 `{"ok": true}`。
+Please clone the source code and start an AgentDock Desktop development environment on this machine:
+1. Check git, python (>= 3.10), and the current OS (Windows or Linux).
+2. Clone https://github.com/Frog755/agentdock-desktop.git into the working directory (or run `git pull` on `main` if it already exists).
+3. Create a `.venv` virtual environment and install dependencies with `pip install -e ".[dev]"`.
+4. Run unit tests to verify the environment: `python -m unittest discover -v`.
+5. Start `python -m agentdock_desktop --no-open` in the background and confirm `http://127.0.0.1:18322/api/health` returns `{"ok": true}`.
 ```
 
 </details>
 
 ---
 
-## 核心特性与安全护栏
+## Core Features and Security Guardrails
 
-- **v4 链路稳定性与执行效率**（详见 [CHANGELOG](CHANGELOG.md)）
-  - **连接不再意外断开**：服务端空闲连接保持 120 秒，长于 cloudflared 默认 90 秒的源站连接复用时间，避免复用连接时 POST 请求随机返回 502。命名隧道的边缘连接持续 90 秒为 0 时，自动重启 cloudflared。
-  - **故障自愈且不打扰**：进程退出后按 0/10/20/40…300 秒指数退避重启；同一次故障只通知首次、进入退避与恢复三次。`/api/status` 新增 `conditions` 字段，逐项给出 Server、隧道、公网、Clash 的状态、原因和开始时间。
-  - **命令执行更快、反馈更准**：Linux 下通过 pidfd 事件等待命令结束，`process wait` 在任务退出时立即返回；长输出只保留一个准确的截断说明，标明省略了多少行、多少字节。
-  - **控制面更省**：控制台改为 SSE 推送状态；状态探测缓存调用日志，耗时约为原来的四分之一；本机探活不再写访问日志，日志里的密钥一律打码。
-- **开箱即用 4 步向导**
-  1. **环境体检**：自动识别 Windows / Linux、检测端口占用，支持在面板内**一键下载安装官方 `cloudflared`**。
-  2. **Secret 自由选择**：支持一键生成 **28 位高强度随机密钥**，也支持输入**自定义固定密钥**（带实时强度评估与风险提示），方便多平台长期复用固定 URL。
-  3. **工作区与审批策略**：可视化设定默认工作区与允许写入根目录（`AGENTDOCK_ROOTS`），工具按能力分级，是否要求确认由客户端决定。
-  4. **公网隧道与代理容灾**：同时支持零配置 `trycloudflare.com` 临时隧道、Cloudflare `Tunnel Token`、读取已有 `~/.cloudflared/config.yml` 以及仅本机模式；自动探测本地 Clash / Mihomo（HTTP API 或 Linux Unix Socket），支持在线切换出口节点。
-- **多层安全防护体系**
-  - **控制面隔离**：Web 控制中心固定监听 `127.0.0.1:18322`，经 `LocalhostSecurityMiddleware` 校验 `Host` 与 `Origin`，防 DNS Rebinding 与跨站请求，且不通过隧道暴露。
-  - **路径与删除护栏**：读操作灵活排查；所有写/改/删操作严格限制在 `AGENTDOCK_ROOTS` 白名单内（基于 `pathlib` 规范化层级判断）。`strict` 模式下拦截硬删除命令，强制改走 `recycle_delete` 移入系统回收站并保留写前快照与一键回滚。
-  - **可选内核沙箱（Linux）**：支持 `AGENTDOCK_SANDBOX=bwrap`（Bubblewrap）挂载根目录只读、仅允许白名单目录写入。
-  - **桌面托管与 Web 一键更新**：Linux 下可自动接管已有的 `systemd --user` 单元；Managed 模式在各平台上都由 Python 静默守护进程（Windows 使用 `CREATE_NO_WINDOW` + `pwsh` + `taskkill /T` + `HKCU\...\Run` 开机自启），进程异常退出时按退避策略自动拉起，并通过系统托盘提示。可在本地 Web 控制台直接检查 GitHub Releases、校验 `SHA256SUMS.txt`，一键完成在线升级和重启（预编译包、AppImage、Git 源码、pip 安装四种形态都支持）；`cloudflared` 一键安装同样会校验官方 SHA256。
+- **v4 Connection Stability & Efficiency** (see [CHANGELOG.md](CHANGELOG.md), in Chinese)
+  - **Fewer unexpected disconnects**: Server keep-alive idle timeout is set to 120 seconds, longer than `cloudflared`'s default 90-second origin connection reuse window, avoiding random 502 errors on reused POST connections. Named tunnels automatically restart `cloudflared` if edge connections stay at `0` for 90 seconds.
+  - **Quiet self-healing**: Crashed processes restart with exponential backoff (`0 / 10 / 20 / 40 … 300s`). Each outage triggers only three notifications: initial failure, entering backoff, and recovery. `/api/status` exposes a `conditions` field reporting state, reason, and start time for Server, Tunnel, Public endpoint, and Clash.
+  - **Faster commands & clearer output**: On Linux, `pidfd` waits for process exit so `process wait` returns immediately when a task finishes. Long outputs keep a single accurate truncation notice stating how many lines and bytes were omitted.
+  - **Lower control-plane overhead**: Console status updates use SSE push. Health probes cache tool call logs (~4× faster). Local health checks skip access logging, and secrets are always redacted from logs.
+- **4-Step Out-of-the-Box Setup Wizard**
+  1. **Environment check**: Detects Windows / Linux, checks port conflicts, and supports **one-click download and installation of official `cloudflared`** with SHA-256 verification.
+  2. **Flexible Secret setup**: Generate a **28-character high-entropy random secret** in one click, or enter a **custom fixed secret** (with live strength meter and risk warnings) to keep a stable URL across platforms.
+  3. **Workspace & approval policy**: Visually configure the default workspace and writable root allowlist (`AGENTDOCK_ROOTS`). Tools are categorized by capability; clients decide whether to prompt for confirmation.
+  4. **Public tunnel & proxy failover**: Supports zero-config `trycloudflare.com` quick tunnels, Cloudflare `Tunnel Token`, existing `~/.cloudflared/config.yml`, and localhost-only mode. Automatically detects local Clash / Mihomo (HTTP API or Linux Unix socket) for live egress node switching.
+- **Defense-in-Depth Security**
+  - **Control-plane isolation**: The web console listens strictly on `127.0.0.1:18322` behind `LocalhostSecurityMiddleware`, validating `Host` and `Origin` against DNS rebinding and CSRF. It is never exposed through the tunnel.
+  - **Path & delete guardrails**: Read operations stay flexible for troubleshooting, while all writes/edits/deletes are strictly restricted to `AGENTDOCK_ROOTS` using normalized `pathlib` hierarchy checks. In `strict` mode, hard-delete commands are blocked and redirected to `recycle_delete` (system trash) with pre-write snapshots and one-click batch rollback.
+  - **Optional kernel sandbox (Linux)**: Set `AGENTDOCK_SANDBOX=bwrap` (Bubblewrap) to mount root read-only and allow writes only inside allowlisted directories.
+  - **Desktop supervision & one-click web updates**: On Linux, existing `systemd --user` units can be adopted automatically. In Managed mode, Python supervises child processes silently on every platform (using `CREATE_NO_WINDOW`, `pwsh`, `taskkill /T`, and `HKCU\...\Run` autostart on Windows), auto-restarts on failure with backoff, and notifies via the system tray. Check GitHub Releases, verify `SHA256SUMS.txt`, and upgrade/restart directly from the web console (supports frozen bundles, AppImage, Git checkout, and pip installs). One-click `cloudflared` installation also verifies official SHA-256 checksums.
 
 ---
 
-## 内置 MCP 工具一览（17 个）
+## Built-in MCP Tools (17)
 
-| 分类 | 工具名 | 核心能力 |
+| Category | Tool | Capabilities |
 |---|---|---|
-| **命令与进程** | `run_command` | 跨平台执行命令（Linux Bash / Windows PowerShell），支持批量命令、超长自动转后台、执行槽并发控制与输出头尾截断 |
-| | `run_background` | 独立会话启动长任务并落盘后台日志，不阻塞主命令通道 |
-| | `process` | 后台进程管理：`list` / `tail` / `wait` / `kill`（跨 Restart 可追踪） |
-| | `ssh_x5` | 可选通过环境变量/凭据文件托管密码的受控 SSH 执行通道 |
-| **文件与代码** | `read_file` | 流式读取带行号，支持单/多文件批量、行范围分页、大文件大纲及 `.pdf` / `.docx` / `.xlsx` 原生解析 |
-| | `write_file` | 新建/覆盖/追加写入，写白名单校验 + 覆盖前自动快照 |
-| | `edit_file` | 精确字符串替换与多文件原子批量编辑，失败提示最相似片段 |
-| | `apply_patch` | 应用统一 diff 补丁，先校验后写入，拒绝目录逃逸与删除文件补丁 |
-| | `list_dir` | 目录列举，支持多目录与递归深度控制 |
-| | `search_files` | 按文件名正则快速检索，自动跳过 `.git` / `node_modules` / `.venv` |
-| | `grep_files` | 基于 ripgrep 的多模式内容搜索（缺 `rg` 时自动回退纯 Python） |
-| **安全与恢复** | `recycle_delete` | 唯一删除通道（移入系统回收站），并支持 `snapshots` 查看与 `rollback` 批次一键回滚 |
-| | `git_restore` | 恢复 Git 已跟踪文件前自动打包备份到 `.agentdock-backup/` |
-| **系统与记忆** | `get_system_info` | 一次性返回系统环境、工具版本、白名单、护栏模式与共享记忆索引 |
-| | `memory` | 跨平台共享本机记忆引擎（`index` / `get` / `search` / `inbox` / `upsert` / `consolidate` / `archive`），内置明文凭证拦截 |
-| | `view_image` | 查看图片（超限自动降采样），Linux 下支持直接采集剪贴板与屏幕截图 |
-| | `computer_use` | 受控桌面 GUI 自动化桥接（需显式配置开启） |
+| **Commands & Processes** | `run_command` | Cross-platform command execution (Linux Bash / Windows PowerShell) with batching, auto-backgrounding for long commands, concurrency slot control, and head/tail truncation |
+| | `run_background` | Launch long-running tasks in a detached session with persistent log files without blocking the main command slot |
+| | `process` | Background process management: `list` / `tail` / `wait` / `kill` (trackable across restarts) |
+| | `ssh_x5` | Controlled SSH execution channel with optional password management via environment variables or credential file |
+| **Files & Code** | `read_file` | Streaming reads with line numbers, single/multi-file batching, line-range pagination, large-file outlines, and native `.pdf` / `.docx` / `.xlsx` extraction |
+| | `write_file` | Create/overwrite/append with write-allowlist checks and automatic pre-overwrite snapshots |
+| | `edit_file` | Exact string replacement and atomic multi-file batch edits; suggests the closest matching snippet on failure |
+| | `apply_patch` | Apply unified diff patches (validate before writing; rejects path traversal and file-deletion patches) |
+| | `list_dir` | Directory listing with multi-directory support and recursion depth control |
+| | `search_files` | Fast regex filename search that automatically skips `.git`, `node_modules`, and `.venv` |
+| | `grep_files` | Multi-pattern content search powered by ripgrep (falls back to pure Python when `rg` is missing) |
+| **Safety & Recovery** | `recycle_delete` | Sole deletion path (moves to system trash), with `snapshots` inspection and one-click batch `rollback` |
+| | `git_restore` | Automatically backs up tracked files to `.agentdock-backup/` before restoring via Git |
+| **System & Memory** | `get_system_info` | Returns OS info, tool versions, allowlist roots, guardrail mode, and shared memory index in one call |
+| | `memory` | Cross-platform local shared memory engine (`index` / `get` / `search` / `inbox` / `upsert` / `consolidate` / `archive`) with plaintext secret blocking |
+| | `view_image` | Inspect images (auto-downsampled when oversized); supports direct clipboard and screenshot capture on Linux |
+| | `computer_use` | Controlled desktop GUI automation bridge (requires explicit opt-in configuration) |
 
 ---
 
-## 仓库结构与开发构建
+## Repository Structure and Development
 
 ```text
 agentdock-desktop/
 ├── agentdock_desktop/
-│   ├── __main__.py         # 模块入口（python -m agentdock_desktop）
-│   ├── app.py              # 单实例探测、控制面服务器与托盘生命周期编排
-│   ├── config.py           # 跨平台配置存储、Secret 强度评估与 cloudflared 配置发现
-│   ├── platform_compat.py  # Windows / Linux 进程树、Shell、自启与 cloudflared 下载适配
-│   ├── supervisor.py       # 进程托管调和循环（指数退避 · conditions · 边缘断连自愈）、公网探活与 Clash 联动
-│   ├── tray.py             # PySide6 / PyQt5 / pystray 系统托盘与智能浏览器窗口路由
-│   ├── updater.py          # 跨平台版本检查、SHA256 校验与一键自更新编排
-│   ├── web_api.py          # 本地控制面 Starlette API、/api/events SSE 推送与 Host/Origin 安全中间件
-│   └── ui/index.html       # 单文件 Web 控制台（向导 + 仪表盘 + WebGL Dock，字体与图标内嵌）
+│   ├── __main__.py         # Module entry point (python -m agentdock_desktop)
+│   ├── app.py              # Single-instance check, control-plane server & tray lifecycle
+│   ├── config.py           # Cross-platform config storage, secret strength check & cloudflared discovery
+│   ├── platform_compat.py  # Windows / Linux process trees, shell, autostart & cloudflared download
+│   ├── supervisor.py       # Reconciliation loop (backoff · conditions · edge reconnect), probes & Clash integration
+│   ├── tray.py             # PySide6 / PyQt5 / pystray system tray & smart browser routing
+│   ├── updater.py          # Cross-platform release check, SHA-256 verification & self-update orchestration
+│   ├── web_api.py          # Local Starlette API, /api/events SSE stream & Host/Origin security middleware
+│   └── ui/index.html       # Single-file web console (wizard + dashboard + WebGL Dock, embedded fonts/icons)
 ├── scripts/
-│   ├── server.py           # FastMCP 网关与 17 个核心工具实现
-│   ├── agent_rules.py      # MCP initialize 握手自动下发的规范契约
-│   ├── memory_store.py     # 跨平台本地共享记忆引擎
-│   └── trash_core.py       # 回收站删除目标校验与解析核心
-├── tests/                  # 阶段 1~9：配置/托管/Web/桌面/更新/CLI、MCP 行为基线（17 工具 158 例）、退避与重构保护
-│   └── golden/mcp/         # MCP 工具行为基线数据（UPDATE_GOLDEN=1 可重新录制）
-├── docs/images/            # README 演示界面截图（脱敏 demo 模式渲染）
-├── agentdock.spec          # PyInstaller 双端打包配置
+│   ├── server.py           # FastMCP gateway & implementation of all 17 core tools
+│   ├── agent_rules.py      # Agent rules contract delivered during MCP initialize handshake
+│   ├── memory_store.py     # Cross-platform local shared memory engine
+│   └── trash_core.py       # Trash deletion target validation and resolution core
+├── tests/                  # Stages 1–9: config/supervisor/web/desktop/updater/CLI, MCP golden tests (17 tools, 158 cases), backoff & refactor guards
+│   └── golden/mcp/         # MCP behavioral golden fixtures (re-record with UPDATE_GOLDEN=1)
+├── docs/images/            # README demo screenshots (rendered in redacted demo mode)
+├── agentdock.spec          # PyInstaller spec for Windows & Linux builds
 ├── pyproject.toml
 └── .github/workflows/release.yml
 ```
 
-### 运行测试与本地打包
+### Running Tests and Local Builds
 
 ```bash
-# 运行全部单元测试（含 MCP 行为基线；基线用例仅在 Linux 上运行）
+# Run all unit tests (including MCP golden tests; golden cases run on Linux only)
 pip install -e ".[dev]"
 python -m unittest discover -v
 
-# 服务端护栏与工具脚本测试（Linux）
+# Server guardrail & tool tests (Linux)
 python scripts/guard_test.py && python scripts/exit_and_batch_test.py && python scripts/read_budget_test.py
 
-# 使用 PyInstaller 本地打包（生成 dist/AgentDock/）
+# Build locally with PyInstaller (outputs dist/AgentDock/)
 pip install -e ".[build]"
 pyinstaller --noconfirm agentdock.spec
 
-# Linux 冻结程序。Windows 将可执行路径换为 dist/AgentDock/AgentDock.exe
+# Linux frozen binary (on Windows, replace path with dist/AgentDock/AgentDock.exe)
 python packaging/verify_release.py --frozen dist/AgentDock/AgentDock
 
-# 已非编辑安装 wheel 的独立 Python 环境
+# Isolated Python environment with a non-editable wheel installed
 python packaging/verify_release.py --wheel-python /path/to/venv/bin/python
 ```
 
-验收脚本在临时用户目录和随机回环端口中启动控制台与真实网关，关闭公网隧道。它检查程序自带的页面、配置预演与应用、受限读取、写入回执及撤销。Linux 还检查代理脚本分发和冻结程序的 Qt 离屏初始化。可附加 `--browser /path/to/python`，该解释器需已安装 Playwright 和 Chromium。Linux 发布流程校验 appimagetool 和运行时的 SHA-256，上游 continuous 资产变化时需要复核并更新两个摘要。
+The verification script launches the console and real gateway in a temporary user directory on random loopback ports with public tunneling disabled. It checks the bundled UI, settings preview & apply, scoped reads, write receipts, and undo. On Linux, it also verifies bundled agent scripts and offscreen Qt initialization for the frozen binary. You can optionally pass `--browser /path/to/python` pointing to an interpreter with Playwright and Chromium installed. The Linux release workflow verifies SHA-256 checksums for `appimagetool` and its runtime; if upstream continuous assets change, review and update both digests.
 
 ---
 
-## 开源许可
+## License
 
-本项目基于 [MIT License](LICENSE) 开源。
+This project is open source under the [MIT License](LICENSE).
