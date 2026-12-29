@@ -3892,7 +3892,7 @@ void main() {
       $('#ovGuardKv').innerHTML = `
         <div class="kv-row"><span class="kv-k">写白名单目录</span><span class="kv-v" title="${esc(roots.join('\n'))}">${roots.length} 个受信目录</span></div>
         <div class="kv-row"><span class="kv-k">删除与恢复</span><span class="kv-v">${strict ? '回收站保护 · 写前快照' : '兼容直删（谨慎）'}</span></div>
-        <div class="kv-row"><span class="kv-k">操作确认</span><span class="kv-v">由客户端决定</span></div>
+        <div class="kv-row"><span class="kv-k">操作权限</span><span class="kv-v">${typeof st.configuration?.no_confirm === 'boolean' ? permissionLabel(cfg.no_confirm) : '等待网关确认'}</span></div>
         <div class="kv-row"><span class="kv-k">Clash 出口</span><span class="kv-v" style="display:flex;align-items:center;gap:8px;justify-content:flex-end;min-width:0">
           <span class="mono" style="font-size:11.5px;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:400" title="${esc(curNode)}">${esc(curNode)}</span>
           <button class="btn btn-ghost btn-sm" style="height:24px;padding:0 7px" data-action="nav" data-view="network">切换</button>
@@ -4984,6 +4984,13 @@ void main() {
   // applies through one sticky save bar. Restart is only offered when a changed
   // field needs it.
   // ==========================================================================
+  const permissionLabel = direct => direct ? '全部允许（读写）' : '标准分级确认';
+  const permissionHint = '标准模式在连接支持时询问写入和命令权限。全部允许可直接调用，仅用于可信连接。写入目录与删除保护不变，网页端仍可要求确认。重启服务后请刷新连接器。';
+  function permissionControl(direct) {
+    return `<div class="seg pseg" role="radiogroup" aria-label="操作权限">${[false, true].map(v =>
+      `<button type="button" class="seg-btn ${direct === v ? 'is-on' : ''}" role="radio" aria-checked="${direct === v}" data-permission="${v}">${permissionLabel(v)}</button>`).join('')}</div>`;
+  }
+
   const SET_CATEGORIES = [
     { id: 'access', title: '连接与访问', sub: '网页端 AI 如何找到这台电脑', icon: 'link' },
     { id: 'grants', title: '连接器授权', sub: '限时共享文件与收取反馈', icon: 'key' },
@@ -4993,16 +5000,16 @@ void main() {
   ];
 
   const SET_FIELDS = ['tunnel_mode', 'tunnel_token', 'tunnel_name', 'public_domain', 'tunnel_protocol',
-    'secret', 'secret_mode', 'port', 'ctrl_port', 'workspace', 'roots', 'guard_mode', 'sandbox',
+    'secret', 'secret_mode', 'port', 'ctrl_port', 'workspace', 'roots', 'guard_mode', 'no_confirm', 'sandbox',
     'max_chars', 'stateless_http', 'clash_enabled', 'clash_api', 'clash_group', 'runtime_backend', 'autostart',
     'update_prerelease', 'github_mirror'];
   const RESTART_FIELDS = new Set(['tunnel_mode', 'tunnel_token', 'tunnel_name', 'public_domain', 'tunnel_protocol',
-    'secret', 'port', 'workspace', 'roots', 'guard_mode', 'sandbox', 'max_chars', 'stateless_http',
+    'secret', 'port', 'workspace', 'roots', 'guard_mode', 'no_confirm', 'sandbox', 'max_chars', 'stateless_http',
     'clash_enabled', 'clash_api', 'clash_group', 'runtime_backend']);
   const FIELD_LABEL = {
     tunnel_mode: '公网接入方式', tunnel_token: 'Tunnel Token', tunnel_name: '隧道名称', public_domain: '公网域名',
     tunnel_protocol: '传输协议', secret: '访问密钥', port: 'MCP 端口', ctrl_port: '控制台端口', workspace: '默认工作区',
-    roots: '允许写入的目录', guard_mode: '删除保护', sandbox: '内核沙箱', max_chars: '单次输出上限',
+    roots: '允许写入的目录', guard_mode: '删除保护', no_confirm: '操作权限', sandbox: '内核沙箱', max_chars: '单次输出上限',
     stateless_http: '无状态会话', clash_enabled: 'Clash 出口', clash_api: 'Clash API', clash_group: '策略组',
     runtime_backend: '托管方式', autostart: '开机启动', update_prerelease: '测试版更新', github_mirror: '下载镜像',
   };
@@ -5117,6 +5124,7 @@ void main() {
       const cfg = state.config || {};
       this.revision = cfg.revision;
       this.base = pickFields(cfg, SET_FIELDS);
+      this.base.no_confirm = !!cfg.no_confirm;
       this.base.secret = '';
       this.base.tunnel_token = '';
       this.base.sandbox = cfg.sandbox === 'bwrap';
@@ -5264,7 +5272,7 @@ void main() {
         ])}
         ${this.group('删除与确认', [
           this.row('删除保护', d.guard_mode === 'compat' ? '兼容模式：减少命令拦截，请谨慎使用。' : '严格模式：硬删除命令会被拦截并改为移入回收站，覆盖前自动快照。', this.segmented('guard_mode', [['strict', '严格'], ['compat', '兼容']]), { field: 'guard_mode' }),
-          this.row('操作确认', '工具按能力分级，是否要求确认由客户端决定。', ''),
+          this.row('操作权限', permissionHint, permissionControl(d.no_confirm), { field: 'no_confirm', stack: true }),
           ...(b.os === 'linux' ? [this.row('Bubblewrap 内核沙箱', '根目录只读挂载，只放行允许写入的目录', this.toggle('sandbox'), { field: 'sandbox' })] : []),
         ])}
         ${this.group('输出', [
@@ -5324,6 +5332,12 @@ void main() {
         if (t.closest('#undoSettings')) { this.review({ undo: true }); return; }
         if (t.closest('#applyPending')) { this.review({ restart_now: true }); return; }
         const tab = t.closest('[data-cat]'); if (tab) { this.setCat(tab.getAttribute('data-cat')); return; }
+        const mode = t.closest('[data-permission]');
+        if (mode) {
+          this.draft.no_confirm = mode.dataset.permission === 'true';
+          this.afterChange('no_confirm', 'soft');
+          return;
+        }
         const tg = t.closest('[data-tg]');
         if (tg) { const f = tg.getAttribute('data-tg'); this.draft[f] = !this.draft[f]; this.afterChange(f, f === 'clash_enabled'); return; }
         const sg = t.closest('[data-sg]');
@@ -5476,11 +5490,11 @@ void main() {
       bar?.classList.add('is-busy');
       try {
         const p = await api('/api/config/preview', { method: 'POST', body: { ...body, revision } });
-        const show = v => esc(Array.isArray(v) ? v.join('、') : v === true ? '开启' : v === false ? '关闭' : String(v || '未设置'));
+        const show = (key, v) => key === 'no_confirm' ? permissionLabel(v) : esc(Array.isArray(v) ? v.join('、') : v === true ? '开启' : v === false ? '关闭' : String(v || '未设置'));
         const when = { now: '保存后', desktop: '重启桌面后', gateway: '网关启动后' };
         const rows = p.changes.map(c => `<div style="padding:9px 0;overflow-wrap:anywhere">
           <b>${esc(FIELD_LABEL[c.field] || c.field)}</b> · ${when[c.when]}<br>
-          ${'before' in c ? show(c.before) + ' → ' + show(c.after) : '已更改 · 隐藏敏感内容'}</div>`).join('');
+          ${'before' in c ? show(c.field, c.before) + ' → ' + show(c.field, c.after) : '已更改 · 隐藏敏感内容'}</div>`).join('');
         const pending = p.restart && p.pending.length
           ? '<p>同时应用之前保存的更改 · ' + p.pending.map(k => esc(FIELD_LABEL[k] || k)).join('、') + '</p>' : '';
         const note = p.restart ? '网关将重启，当前连接会短暂中断。' : '本次不重启服务。';
@@ -5746,6 +5760,7 @@ void main() {
         workspace: cfg.workspace || boot.default_workspace || '',
         roots: Array.isArray(cfg.roots) && cfg.roots.length ? [...cfg.roots] : (cfg.workspace ? [cfg.workspace] : (boot.default_workspace ? [boot.default_workspace] : [])),
         guard_mode: cfg.guard_mode || 'strict',
+        no_confirm: !!cfg.no_confirm,
         tunnel_mode: cfg.tunnel_mode || 'quick',
         tunnel_token: '',
         public_domain: cfg.public_domain || '',
@@ -5946,7 +5961,11 @@ void main() {
                 <div class="choice-card-desc">减少命令拦截以兼容特殊构建脚本，请谨慎使用。</div>
               </button>
             </div>
-            <p class="muted">工具按能力分级，是否要求确认由客户端决定。</p>
+          </div>
+          <div class="field" style="margin:0">
+            <label class="field-label">操作权限</label>
+            <div id="wzPermission">${permissionControl(d.no_confirm)}</div>
+            <div class="field-hint">${permissionHint}</div>
           </div>`;
       } else {
         const tm = d.tunnel_mode;
@@ -5996,6 +6015,7 @@ void main() {
             <div class="summary-list">
               <div class="kv-row"><span class="kv-k">访问密钥</span><span class="kv-v mono">${d.secret ? '••••••••' : esc(cfg.secret_masked || '(沿用已有)')}</span></div>
               <div class="kv-row"><span class="kv-k">服务端口 / 工作区</span><span class="kv-v mono" style="font-size:12px">${esc(d.port)} · ${esc(d.workspace)}</span></div>
+              <div class="kv-row"><span class="kv-k">操作权限</span><span class="kv-v">${permissionLabel(d.no_confirm)}</span></div>
               <div class="kv-row"><span class="kv-k">护栏 / 隧道</span><span class="kv-v">${d.guard_mode === 'compat' ? '兼容模式' : '严格护栏'} · ${esc(TUNNEL_MODE_LABEL[tm] || tm)}</span></div>
             </div>
           </div>
@@ -6084,6 +6104,12 @@ void main() {
           $('#wzChipsList').innerHTML = this.chipsHTML();
         });
 
+        $('#wzPermission').addEventListener('click', e => {
+          const mode = e.target.closest('[data-permission]');
+          if (!mode) return;
+          state.wizard.data.no_confirm = mode.dataset.permission === 'true';
+          e.currentTarget.innerHTML = permissionControl(state.wizard.data.no_confirm);
+        });
         $$('[data-wz-gmode]').forEach(b => b.addEventListener('click', () => {
           state.wizard.data.guard_mode = b.getAttribute('data-wz-gmode');
           $$('[data-wz-gmode]').forEach(x => x.classList.toggle('is-on', x === b));
@@ -6201,6 +6227,7 @@ void main() {
         workspace: d.workspace.trim(),
         roots: d.roots,
         guard_mode: d.guard_mode,
+        no_confirm: d.no_confirm,
         tunnel_mode: d.tunnel_mode,
         tunnel_protocol: d.tunnel_protocol,
         public_domain: String(d.public_domain || '').trim(),

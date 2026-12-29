@@ -824,6 +824,57 @@ class Stage7McpGoldenTests(unittest.TestCase):
             self.assertNotIn(tokens[0], (self.tmp / "server.log").read_text(errors="replace"))
             asyncio.run(check(tokens[1], "comment"))
 
+    def test_permission_confirmation_on_http(self):
+        async def exercise(url, direct, legacy):
+            requests = []
+
+            async def confirm(message, *args):
+                requests.append(message)
+                return {"value": len(requests) > 1}
+
+            target = self.tmp / "ws" / f"permission-{direct}-{legacy}.txt"
+            args = {"path": str(target), "content": "ok"}
+            options = {"mode": "legacy"} if legacy else {}
+            async with Client(url, elicitation_handler=confirm, timeout=10, **options) as client:
+                mode = "全部允许（读写）" if direct else "标准分级确认"
+                self.assertIn(mode, getattr(client, "instructions", None) or client.initialize_result.instructions)
+                tools = {t.name: t.annotations for t in await client.list_tools()}
+                self.assertFalse(_field(tools["write_file"], "read_only_hint", "readOnlyHint"))
+                self.assertTrue(_field(tools["run_command"], "destructive_hint", "destructiveHint"))
+                await client.call_tool("list_dir", {})
+                self.assertFalse(requests)
+                if not direct:
+                    denied = await client.call_tool("write_file", args, raise_on_error=False)
+                    self.assertTrue(denied.is_error)
+                    self.assertIn("未获确认", denied.content[0].text)
+                    self.assertFalse(target.exists())
+                await client.call_tool("write_file", args)
+                self.assertEqual(target.read_text(), "ok")
+                self.assertEqual(len(requests), 0 if direct else 2)
+
+        for direct, legacy in ((False, False), (True, False), (False, True), (True, True)):
+            with self.subTest(direct=direct, legacy=legacy):
+                port, secret = _free_port(), secrets.token_urlsafe(24)
+                env = dict(server_env(self.tmp, port, secret), AGENTDOCK_STATELESS="0" if legacy else "1",
+                           AGENTDOCK_NO_CONFIRM="1" if direct else "0")
+                with subprocess.Popen([sys.executable, str(SERVER)], cwd=self.tmp / "ws", env=env,
+                                      stdout=self.log, stderr=subprocess.STDOUT) as proc:
+                    try:
+                        base = f"http://127.0.0.1:{port}"
+                        for _ in range(200):
+                            try:
+                                if _http(base + "/healthz")[0] == 200:
+                                    break
+                            except OSError:
+                                time.sleep(.1)
+                            self.assertIsNone(proc.poll(), self._log_tail())
+                        else:
+                            self.fail("permission test server did not start")
+                        self.assertIs(json.loads(_http(base + "/healthz")[1])["no_confirm"], direct)
+                        asyncio.run(exercise(f"{base}/{secret}/mcp", direct, legacy))
+                    finally:
+                        proc.terminate()
+
     def test_capabilities_and_private_http(self):
         checks = self.results["_checks"]
         self.assertEqual(checks["public"], {"ok": True, "service": "agentdock-mcp"})

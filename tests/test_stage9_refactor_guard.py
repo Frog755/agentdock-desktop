@@ -444,7 +444,7 @@ class ConfigPatchGuardTests(unittest.TestCase):
         expected = dataclasses.asdict(self.cfg)
         expected.update({
             "port": 9001, "max_chars": 1000, "ctrl_port": 65535, "guard_mode": "compat", "tunnel_mode": "quick",
-            "tunnel_protocol": "auto", "secret_mode": "custom", "runtime_backend": "weird", "no_confirm": True,
+            "tunnel_protocol": "auto", "secret_mode": "custom", "runtime_backend": "weird", "no_confirm": False,
             "stateless_http": False, "clash_api": "http://127.0.0.1:9097", "sandbox": "0", "github_mirror": "",
             "roots": ["/a", "/b"],
         })

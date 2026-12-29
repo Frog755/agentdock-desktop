@@ -15,9 +15,17 @@ def check_viewport(page, url, width):
     limit = page.locator('[data-tx="max_chars"]')
     before = limit.input_value()
     saved = page.request.get(url + "/api/bootstrap").json()["config"]
+    direct = page.locator('#prefsPane [data-permission="true"]')
+    standard = page.locator('#prefsPane [data-permission="false"]')
+    expect(standard).to_have_attribute("aria-checked", "true")
+    direct.click()
+    expect(direct).to_have_attribute("aria-checked", "true")
+    if page.evaluate("document.documentElement.scrollWidth > innerWidth"):
+        raise RuntimeError(f"permission selector overflow at {width}")
     limit.fill("17123")
     page.locator('[data-sb="save"]').click()
     expect(page.get_by_role("dialog")).to_contain_text("17123")
+    expect(page.get_by_role("dialog")).to_contain_text("标准分级确认 → 全部允许（读写）")
     expect(page.locator("#view-settings")).to_have_js_property("inert", True)
     page.locator('[data-c="no"]').click()
     expect(page.locator("#view-settings")).to_have_js_property("inert", False)
@@ -29,16 +37,24 @@ def check_viewport(page, url, width):
     page.locator('[data-sb="save"]').click()
     page.locator('[data-c="yes"]').click()
     expect(page.locator("#configPhase")).to_contain_text("待应用")
+    def running_mode():
+        return page.request.get(url + "/api/status?public=0&clash=0").json()["status"]["configuration"]["no_confirm"]
+
+    if running_mode() is not False or not page.request.get(url + "/api/bootstrap").json()["config"]["no_confirm"]:
+        raise RuntimeError("permission mode was not saved separately from the running mode")
     if width > 700:
         page.locator("#applyPending").click()
         expect(page.get_by_role("dialog")).to_contain_text("单次输出上限")
         page.locator('[data-c="yes"]').click()
         expect(page.locator("#configPhase")).to_contain_text("网关已确认", timeout=18000)
+        if not running_mode():
+            raise RuntimeError("gateway did not switch to direct mode")
     page.locator("#undoSettings").click()
     page.locator('[data-c="yes"]').click()
     expect(limit).to_have_value(before, timeout=18000)
     restored = page.request.get(url + "/api/bootstrap").json()["config"]
-    if restored["max_chars"] != saved["max_chars"] or restored["can_undo"]:
+    expect(standard).to_have_attribute("aria-checked", "true")
+    if running_mode() is not False or restored["no_confirm"] or restored["max_chars"] != saved["max_chars"] or restored["can_undo"]:
         raise RuntimeError("undo did not restore the saved setting or was replayable")
     expect(page.locator("#configPhase")).to_contain_text("网关已确认")
     page.locator('[data-cat="grants"]').click()

@@ -111,3 +111,10 @@
   3. 审查修复多处隐患：`v29_features_test.py` 回执编号正则、`ui/index.html` 总览页 `st.configuration?.pending` 判定与授权按钮状态同步、`server.py` `recycle_delete` 写锁与 `_snapshot` 规范路径、`work_receipts.py` 0600 锁与显式解锁、`receipts.py` 孤儿 `.after` 检查/异常恢复目录清理与锁内回读、`connector_grants.py` 软链接库拦截/非 HTTP 作用域透传、`web_api.py` 配置提交 `no-store`、`supervisor.py` 启动等待 12s、`verify_release.py` 及测试本机回环绕过代理与 Windows 临时目录隔离、`.github/workflows/release.yml` PowerShell 退出码校验/Windows 非 tag 版本/Release 仅限 tag push 触发。
 - **影响/结果**　隔离环境下完成全量 `unittest`、Linux 5 套服务端脚本、`git diff --check`、内联 JS 语法、wheel 非编辑安装与 Playwright 双视口验收、Linux PyInstaller 冻结包验证，并提交至本地 `publish/agentdock-410`（未推送、未打标签）。
 - **关联文件**　`agentdock_desktop/`、`scripts/`、`packaging/`、`tests/`、`.github/workflows/release.yml`、`agentdock.spec`、`CHANGELOG.md`、`README.md`
+
+## [2026-12-29 19:40] 恢复操作权限选择
+
+- **背景/动机**　v4.0.2 为保留真实 MCP 能力标注移除了免确认入口，旧 no_confirm 仍保存但网关不再使用。
+- **核心操作**　恢复设置、向导、预演和运行状态。主连接在发现时传达所选规则，标准模式按协议能力请求确认，全部允许模式直接调用。
+- **影响/结果**　166 项测试及 5 套 Linux 脚本通过，wheel 和 Linux 冻结包完成双视口浏览器验收。未改变客户端强制审批、写入范围、删除保护和临时授权。
+- **关联文件**　agentdock_desktop/ui/index.html、web_api.py、supervisor.py、scripts/server.py、tests/、packaging/browser_smoke.py。

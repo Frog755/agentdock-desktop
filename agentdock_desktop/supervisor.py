@@ -1266,6 +1266,7 @@ class AgentDockSupervisor:
                 "desktop_pending": self.desktop_port != self.saved_cfg.ctrl_port,
                 "roots": self.cfg.roots,
                 "guard_mode": self.cfg.guard_mode,
+                "no_confirm": local_data.get("no_confirm") if local_ok else None,
                 "sandbox": self.cfg.sandbox,
             },
             "overall": overall,

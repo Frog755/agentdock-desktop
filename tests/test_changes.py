@@ -34,6 +34,22 @@ class ChangesTests(unittest.TestCase):
     def post(self, op="preview", **data):
         return self.client.post("/api/config/" + op, json={"revision": self.rev, **data})
 
+    def test_permission_preview_apply_undo(self):
+        for invalid in (None, [], {}, "invalid", 2):
+            self.assertEqual(self.post(no_confirm=invalid).status_code, 400)
+        self.assertEqual(self.post(no_confirm="false").json()["changes"], [])
+        plan = self.post(no_confirm=True).json()
+        self.assertEqual(plan["changes"], [
+            {"field": "no_confirm", "when": "gateway", "before": False, "after": True}])
+        self.assertFalse(self.cfg.no_confirm)
+        saved = self.post("apply", plan=plan["plan"]).json()["config"]
+        self.assertIs(saved["no_confirm"], True)
+        self.assertEqual(load_config(), dataclasses.replace(self.cfg, no_confirm=True))
+        self.rev = saved["revision"]
+        undo = self.post(undo=True).json()
+        self.assertIs(self.post("apply", plan=undo["plan"]).json()["config"]["no_confirm"], False)
+        self.assertEqual(load_config(), self.cfg)
+
     def test_preview_apply_undo(self):
         p = self.post(port=9100, ctrl_port=19000).json()
         self.assertEqual([c["when"] for c in p["changes"]], ["gateway", "desktop"])

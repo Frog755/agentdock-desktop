@@ -180,6 +180,12 @@ def _apply_config_patch(cfg: AgentDockConfig, body: dict[str, Any]) -> tuple[Opt
     elif body.get("onboarding_completed", cfg.onboarding_completed):
         return None, "完成配置前必须设置 Secret"
 
+    no_confirm = body.get("no_confirm", cfg.no_confirm)
+    if isinstance(no_confirm, str):
+        no_confirm = {"true": True, "false": False, "1": True, "0": False}.get(no_confirm.strip().lower())
+    if not isinstance(no_confirm, bool):
+        return None, "操作权限 no_confirm 必须为布尔值"
+
     roots_raw = body.get("roots", cfg.roots)
     if isinstance(roots_raw, str):
         roots = [r.strip() for r in roots_raw.replace("\n", os.pathsep).split(os.pathsep) if r.strip()]
@@ -214,7 +220,7 @@ def _apply_config_patch(cfg: AgentDockConfig, body: dict[str, Any]) -> tuple[Opt
         workspace=workspace,
         roots=roots,
         guard_mode=guard_mode,
-        no_confirm=bool(body.get("no_confirm", cfg.no_confirm)),
+        no_confirm=no_confirm,
         stateless_http=bool(body.get("stateless_http", cfg.stateless_http)),
         max_chars=max_chars,
         sandbox=str(body.get("sandbox", cfg.sandbox)).strip(),

@@ -2964,7 +2964,64 @@ def _bash(
 
 # instructions 随 MCP initialize 握手一起下发：客户端一连上就拿到本机作业规范，
 # 无需用户在每条对话里重复粘贴。规则正文见 scripts/agent_rules.py。
-mcp = FastMCP(name="AgentDock", instructions=render_rules())
+NO_CONFIRM = os.environ.get("AGENTDOCK_NO_CONFIRM", "").strip().lower() in ("1", "true", "yes", "on")
+PERMISSION = "全部允许（读写）" if NO_CONFIRM else "标准分级确认"
+_permission_rule = (
+    "操作权限：全部允许（读写）。用户已允许在当前任务范围内直接读写和执行命令，无需模型逐项询问。仍须遵守客户端审批和本机护栏。"
+    if NO_CONFIRM else
+    "操作权限：标准分级确认。读取可直接调用，写入和执行命令按客户端策略确认，未获授权的变更请先询问用户。"
+)
+mcp = FastMCP(name="AgentDock", instructions=_permission_rule + "\n\n" + render_rules())
+
+
+# Only the full connector participates. The separate review endpoints retain
+# their own tool sets. Hosts without form support decide from tool annotations.
+if not NO_CONFIRM:
+    from fastmcp.exceptions import ToolError
+    from fastmcp.server.middleware import Middleware
+    from mcp import types as mt
+
+    class ConfirmChanges(Middleware):
+        async def on_call_tool(self, context, call_next):
+            ctx = context.fastmcp_context
+            modern = (getattr(ctx.session, "protocol_version", None) or "") >= "2026-07-28"
+            if not modern and STATELESS_HTTP:
+                return await call_next(context)
+            caps = getattr(ctx.session, "client_capabilities", None)
+            if caps is None and ctx.session.client_params:
+                caps = ctx.session.client_params.capabilities
+            forms = getattr(caps, "elicitation", None)
+            if forms is None or (getattr(forms, "url", None) and not getattr(forms, "form", None)):
+                return await call_next(context)
+
+            call = context.message
+            tool = await ctx.fastmcp.get_tool(call.name)
+            if not tool or tool.annotations == _ANN_READ:
+                return await call_next(context)
+            prompt = f"AgentDock 请求执行 {tool.name}，此操作可能更改本机。允许本次调用？"
+            if modern:
+                # SEP-2322: return a form and verify that the reply is for this
+                # exact call. FastMCP seals request_state on the wire.
+                from fastmcp.tools import InputRequiredToolResult
+                payload = json.dumps([tool.name, call.arguments], sort_keys=True).encode()
+                state = hashlib.sha256(payload).hexdigest()
+                if ctx.input_responses is None:
+                    schema = {"type": "object", "required": ["value"],
+                              "properties": {"value": {"type": "boolean", "title": "允许本次操作"}}}
+                    form = mt.ElicitRequestFormParams(message=prompt, requested_schema=schema)
+                    return InputRequiredToolResult(mt.InputRequiredResult(
+                        input_requests={"confirm": mt.ElicitRequest(params=form)}, request_state=state))
+                reply = ctx.input_responses.get("confirm")
+                approved = (ctx.request_state == state and isinstance(reply, mt.ElicitResult)
+                            and reply.action == "accept" and (reply.content or {}).get("value") is True)
+            else:
+                reply = await ctx.elicit(prompt, bool)
+                approved = reply.action == "accept" and reply.data is True
+            if not approved:
+                raise ToolError("操作未获确认，未执行")
+            return await call_next(context)
+
+    mcp.add_middleware(ConfirmChanges())
 
 
 # ── 命令执行 ──────────────────────────────────────────────────────────
@@ -3407,7 +3464,7 @@ def _run_one_command(command: str, timeout: int, cwd: str, stdin: str, detach_af
             _release_exec()
 
 
-# 客户端按真实能力决定是否确认，旧 NO_CONFIRM 配置不改变协议注解。
+# 两种确认策略都向客户端如实报告工具能力。
 _ANN_READ = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False)
 _ANN_EXEC = ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=True)
 _ANN_WRITE = ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=False)
@@ -5954,6 +6011,7 @@ def get_system_info(session: str = "default") -> str:
             f"用户: {os.environ.get('USER') or os.environ.get('USERNAME') or (os.getuid() if hasattr(os, 'getuid') else 'user')} | 服务 Python {platform.python_version()}",
             f"默认工作区: {DEFAULT_WORKSPACE}",
             f"写白名单 AGENTDOCK_ROOTS: {os.pathsep.join(str(r) for r in ALLOWED_ROOTS) or '(不限)'}",
+            f"操作权限: {PERMISSION}",
             f"护栏模式 GUARD_MODE: {GUARD_MODE}"
             + ("（硬删除全拦，删除走 recycle_delete；丢弃 git 改动走 git_restore）" if GUARD_MODE == "strict"
                else "（⚠ compat：roots 内简单 rm 放行、git reset --hard 先备份后放行，其余照拦）"),
@@ -6860,7 +6918,7 @@ def _health_wrap(app):
             data = {"ok": True, "service": "agentdock-mcp"}
             if path == "/healthz":
                 data.update(pid=os.getpid(), uptime_sec=round(time.monotonic() - _START_MONO, 1),
-                            instance=os.environ.get("AGENTDOCK_INSTANCE", ""))
+                            instance=os.environ.get("AGENTDOCK_INSTANCE", ""), no_confirm=NO_CONFIRM)
             body = json.dumps(data).encode("utf-8")
             await send({
                 "type": "http.response.start",
@@ -7082,7 +7140,7 @@ if __name__ == "__main__":
     threading.Thread(target=_retention_daemon, daemon=True).start()
     _apply_tool_switches()
     print(f"[AgentDock] HTTP 会话模式: {'stateless' if STATELESS_HTTP else 'stateful'}"
-          f" | 工具注解: 按能力分级"
+          f" | 操作权限: {PERMISSION} | 工具注解: 按能力分级"
           f" | 环境预设: {', '.join(sorted(ENV_PRESETS)) or '(无)'}"
           f" | X5 凭证: {'已配置' if (os.environ.get('AGENTDOCK_X5_PASSWORD') or X5_PASSWORD_FILE.is_file()) else '未配置'}", flush=True)
     # P4：SSE 心跳。中间代理会掐掉长时间无数据的连接，每 15 秒发一行注释帧保活。
