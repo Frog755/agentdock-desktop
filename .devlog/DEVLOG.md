@@ -118,3 +118,10 @@
 - **核心操作**　恢复设置、向导、预演和运行状态。主连接在发现时传达所选规则，标准模式按协议能力请求确认，全部允许模式直接调用。
 - **影响/结果**　166 项测试及 5 套 Linux 脚本通过，wheel 和 Linux 冻结包完成双视口浏览器验收。未改变客户端强制审批、写入范围、删除保护和临时授权。
 - **关联文件**　agentdock_desktop/ui/index.html、web_api.py、supervisor.py、scripts/server.py、tests/、packaging/browser_smoke.py。
+
+## [2026-12-29] v4.1.2 版本准备
+
+- **背景/动机**　交付操作权限恢复补丁。
+- **核心操作**　同步桌面端、网关、Python 包、Windows 安装包和协议测试的版本，补充升级说明。
+- **影响/结果**　沿用现有跨平台发布流程与旧版配置，客户端确认策略独立。
+- **关联文件**　CHANGELOG.md、pyproject.toml、agentdock_desktop/__init__.py、scripts/server.py、packaging/windows/agentdock.iss、tests/golden/mcp/get_system_info.json。
