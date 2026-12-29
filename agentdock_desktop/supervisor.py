@@ -25,6 +25,7 @@ import urllib.request
 from datetime import datetime
 from typing import Any, Callable, Optional
 
+from .tunnel_routes import edge_args
 from .changes import DESKTOP, IMMEDIATE, differences
 from .config import (
     AgentDockConfig,
@@ -570,6 +571,8 @@ class AgentDockSupervisor:
         metrics_port = _find_free_port(20241)
         self._metrics_port = metrics_port
         common = ["--metrics", f"127.0.0.1:{metrics_port}", "--no-autoupdate", "--grace-period", "3s"]
+        if IS_LINUX and protocol == "http2" and mode in ("named_config", "named_token"):
+            common.extend(edge_args(get_config_dir() / "tunnel-routes.json"))
         if mode == "named_token":
             return [
                 str(cf_bin), "tunnel", *common,
@@ -602,7 +605,10 @@ class AgentDockSupervisor:
 
             self._live_quick_url = ""
             proto = "http2" if self.cfg.tunnel_protocol in ("auto", "http2") else "quic"
-            argv = self._build_tunnel_argv(cf, proto)
+            try:
+                argv = self._build_tunnel_argv(cf, proto)
+            except (OSError, ValueError, KeyError, TypeError):
+                return False, "隧道转发配置 tunnel-routes.json 无效或不可读"
             env = os.environ.copy()
             for name in ("TUNNEL_TOKEN", "AGENTDOCK_SECRET", "AGENTDOCK_TUNNEL_TOKEN", "AGENTDOCK_INSTANCE",
                          "AGENTDOCK_X5_PASSWORD", "AGENTDOCK_SSH_PASSWORD"):

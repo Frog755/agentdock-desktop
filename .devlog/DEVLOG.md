@@ -125,3 +125,9 @@
 - **核心操作**　同步桌面端、网关、Python 包、Windows 安装包和协议测试的版本，补充升级说明。
 - **影响/结果**　沿用现有跨平台发布流程与旧版配置，客户端确认策略独立。
 - **关联文件**　CHANGELOG.md、pyproject.toml、agentdock_desktop/__init__.py、scripts/server.py、packaging/windows/agentdock.iss、tests/golden/mcp/get_system_info.json。
+
+## v4.1.3 · 可选独立隧道转发
+- 背景与动机。全局端口规则会将其他服务一起改道，单入口也会造成相关掉线。
+- 核心操作。仅在 Linux 托管命名 HTTP/2 模式读取本机开关。独立进程按入口、失败和延迟分配四条转发，保留原生 TLS 和注册。
+- 影响与结果。默认参数保持原样。隔离运行桌面和服务端测试，新增白名单、分散、退避和恢复测试。
+- 关联文件。tunnel_routes.py、supervisor.py、test_tunnel_routes.py、CLASH_AND_TRAFFIC.md。

@@ -53,3 +53,13 @@ dns:
 - **桌面端后台探活节流（v3.2.3+ 内置）**：
   - 托盘与状态轮询默认使用 `HEAD` 请求（零响应体）并带 TTL 缓存（托盘 120s 缓存、页面轮询 30s 缓存），不再每秒/每 4 秒高频打公网域名。
   - Linux `systemd` 哨兵优先执行零外网流量的本地 `/healthz` 与 `/ready` 检查，稳态下仅每隔约 2 分钟做一次公网轻量探活。
+
+## Linux 托管命名隧道的可选独立转发
+
+v4.1.3 起，使用 HTTP/2 的 Linux 桌面托管命名隧道可显式设置独立转发。未设置时沿用原路径。需要支持多次 `--edge` 和 `--no-prechecks` 的 cloudflared、Mihomo、Python 3.10+ 和 PyYAML。先在隔离环境用单独的凭据确认注册成功。不要修改共享的 7844 规则。
+
+1. 将源码中的 `agentdock_desktop/tunnel_routes.py` 放在用户私有目录。创建私有 JSON 文件，字段包括 `first_port`（连续四个回环 TCP 端口的首端口）、`proxy_port`（另一段连续端口，每个候选一个）、`nodes`（2 到 12 个明确含 0.1倍 的 Hysteria2 节点全名）、`profile`（可信本地 YAML，需含内联 proxies 及 IP 类型的 server）、`status`（私有可写目录内的状态 JSON 路径）、`interface`（物理网卡名）、`mihomo` 和 `cloudflared`（可信可执行文件）。文件路径都用绝对路径。订阅密码由转发器从本机读取并通过管道传给子进程。
+2. 通过 systemd 用户服务运行 `python3 /path/to/tunnel_routes.py /path/to/routes.json`，设置 Restart=always、RestartSec=5、UMask=0077。确认状态中至少两个不同服务器的 ms 为正且 failures 为零后，在 AgentDock 配置目录创建 `tunnel-routes.json`，仅写入与服务一致的首端口，例如 `{"first_port":24000}`。重启托管隧道使设置生效。切换时已有请求可能中断。更换网卡、节点或订阅凭据后同步配置并重启转发服务。
+3. 用 cloudflared 的 /ready 核对 readyConnections，用状态文件的 links 核对出口。主 Clash 面板显示系统选择器。转发器只按白名单连接，全部失败时等待恢复。若要回退，将桌面配置中的 tunnel-routes.json 改名备份，重启托管隧道，确认恢复后再停用独立服务。
+
+探测在 TLS 校验后读取 HTTP/2 SETTINGS。每轮后常规等待 30 秒，单次失败或全不可用时等待 10 秒，连续失败两次暂停新分配并退避。连续失败至少三次且另有健康节点时，每轮最多替换一条异常连接。新连接优先分散到不同服务器并参考平滑延迟。四条连接集中在同一入口达两分钟且另一入口连续三次探测成功时，逐次恢复分散，保留其余连接。实际可用性仍需结合注册和业务请求判断。探测、保活和重连本身消耗流量。
