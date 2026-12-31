@@ -28,13 +28,31 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -e ".[dev]"
-      - name: Run AgentDock Desktop unit tests
+      - name: Ensure Linux D-Bus & browser E2E runtime
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq dbus poppler-utils
+          if ! command -v google-chrome >/dev/null 2>&1 && ! command -v chromium >/dev/null 2>&1 && ! command -v chromium-browser >/dev/null 2>&1; then
+            python -m playwright install --with-deps chromium
+          fi
+      - name: Ensure Windows browser E2E runtime
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          $found = python -c "from agentdock_desktop import platform_compat; print(platform_compat.find_chromium_app_browser() or '')"
+          if (-not $found.Trim()) {
+            python -m playwright install chromium
+          } else {
+            Write-Host "Using system browser for E2E: $found"
+          }
+      - name: Run AgentDock Desktop unit & browser E2E tests
+        env:
+          AGENTDOCK_REQUIRE_BROWSER_E2E: "1"
         run: |
           python -m unittest discover -v
       - name: Run server guardrail & memory unit tests (Linux)
         if: matrix.os == 'ubuntu-latest'
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils
           python scripts/guard_test.py
           python scripts/exit_and_batch_test.py
           python scripts/read_budget_test.py
@@ -83,66 +101,21 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -e ".[build]"
-      - name: Install Linux X11 & Qt runtime libraries for bundling
-        if: startsWith(matrix.os, 'ubuntu-')
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq \
-            libxcb-cursor0 \
-            libxcb-xkb1 \
-            libxkbcommon-x11-0 \
-            libxcb-shape0 \
-            libxcb-icccm4 \
-            libxcb-keysyms1 \
-            libegl1 \
-            libgl1 \
-            libopengl0 \
-            xvfb \
-            xauth
       - name: Build desktop bundle with PyInstaller
         run: pyinstaller --noconfirm agentdock.spec
-      - name: Smoke-test frozen executable startup
+      - name: Smoke-test frozen executable startup & native tray backend
         shell: pwsh
         run: |
           if ($IsWindows) {
             & dist/AgentDock/AgentDock.exe --help
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            & dist/AgentDock/AgentDock.exe --probe-tray-backend
           } else {
             ./dist/AgentDock/AgentDock --help
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            if (-not (Test-Path "dist/AgentDock/_internal/libxcb-cursor.so.0")) {
-              Write-Error "Missing bundled libxcb-cursor.so.0 in dist/AgentDock/_internal"
-              exit 1
-            }
+            dbus-run-session -- env DISPLAY=:0 ./dist/AgentDock/AgentDock --probe-tray-backend
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Smoke-test frozen Qt X11 probe under Xvfb (Linux)
-        if: startsWith(matrix.os, 'ubuntu-')
-        shell: bash
-        run: |
-          set -u
-          xvfb_err="$(mktemp)"
-          probe_log="$(mktemp)"
-          trap 'rm -f "$xvfb_err" "$probe_log"' EXIT
-          set +e
-          xvfb-run -a -e "$xvfb_err" -s "-screen 0 1280x720x24" \
-            env QT_QPA_PLATFORM=xcb ./dist/AgentDock/AgentDock --probe-qt-tray >"$probe_log" 2>&1
-          rc=$?
-          set -e
-          if [ -s "$probe_log" ]; then
-            cat "$probe_log"
-          fi
-          if [ "$rc" -ne 0 ]; then
-            echo "::error::Linux X11 Qt tray probe failed (exit $rc)"
-            if [ -s "$xvfb_err" ]; then
-              echo "--- Xvfb stderr ---" >&2
-              cat "$xvfb_err" >&2
-            fi
-            echo "--- Re-running with QT_DEBUG_PLUGINS=1 ---" >&2
-            xvfb-run -a -e "$xvfb_err" -s "-screen 0 1280x720x24" \
-              env QT_DEBUG_PLUGINS=1 QT_QPA_PLATFORM=xcb ./dist/AgentDock/AgentDock --probe-qt-tray 2>&1 || true
-            exit "$rc"
-          fi
-          echo "PASS X11 Qt startup"
       - name: Exercise packaged control, MCP, permissions, receipts and shims
         shell: pwsh
         run: |
@@ -176,6 +149,12 @@ jobs:
           }
           & $iscc "/DMyAppVersion=$ver" packaging/windows/agentdock.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $dirBytes = (Get-ChildItem dist/AgentDock -Recurse -File | Measure-Object -Property Length -Sum).Sum
+          Write-Host ("dist/AgentDock size: {0:N2} MB" -f ($dirBytes / 1MB))
+          Get-Item AgentDock-windows-x64.zip, AgentDock-Setup-x64.exe | ForEach-Object {
+            $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
+            Write-Host ("{0}  {1}  ({2:N2} MB)" -f $h, $_.Name, ($_.Length / 1MB))
+          }
       - name: Archive portable bundle & build AppImage (Linux)
         if: startsWith(matrix.os, 'ubuntu-')
         shell: bash
@@ -218,6 +197,8 @@ jobs:
           python packaging/verify_release.py --frozen squashfs-root/usr/bin/AgentDock --launcher squashfs-root/AppRun
           rm -rf squashfs-root
           ./AgentDock-x86_64.AppImage --appimage-extract-and-run --help
+          du -sh dist/AgentDock AgentDock-linux-x86_64.tar.gz AgentDock-x86_64.AppImage
+          sha256sum AgentDock-linux-x86_64.tar.gz AgentDock-x86_64.AppImage
       - name: Upload Windows Release Artifacts
         if: matrix.os == 'windows-latest'
         uses: actions/upload-artifact@v4

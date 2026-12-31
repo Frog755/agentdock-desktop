@@ -102,13 +102,9 @@ def verify(args, root):
         scripts = interpreter.parent / "_internal" / "scripts"
     if sys.platform.startswith("linux"):
         check_shims(scripts, interpreter, ws, env)
-        if args.frozen:
-            check((scripts.parent / "libxcb-cursor.so.0").exists(), "Qt xcb cursor library missing")
-            plugins = scripts.parent / "PySide6" / "Qt" / "plugins" / "platforms"
-            check((plugins / "libqxcb.so").is_file(), "X11 platform plugin missing")
-            qt = dict(env, QT_QPA_PLATFORM="offscreen", DISPLAY=":0")
-            subprocess.run(cmd + ["--probe-qt-tray"], cwd=ws, env=qt, check=True, timeout=30)
-            print("PASS offscreen Qt startup")
+    if args.frozen:
+        subprocess.run(cmd + ["--probe-tray-backend"], cwd=ws, env=env, check=True, timeout=30)
+        print("PASS native tray backend probe")
     ctrl, gateway = port(), port()
     while gateway == ctrl:
         gateway = port()

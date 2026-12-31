@@ -606,38 +606,34 @@ class TrayGuardTests(unittest.TestCase):
             item.action()
             self.assertEqual(seen.get(timeout=5), (action, True, True))
 
-    def test_qt_menu(self):
-        qt_app = mock.MagicMock()
-        qt_app.exec.return_value = 0
-        widgets = types.SimpleNamespace(QApplication=mock.MagicMock(), QSystemTrayIcon=mock.MagicMock(), QMenu=_FakeQMenu)
-        widgets.QApplication.instance.return_value = qt_app
-        widgets.QSystemTrayIcon.isSystemTrayAvailable.return_value = True
-        core = types.SimpleNamespace(Qt=mock.MagicMock(), QObject=object, Signal=lambda *a: mock.MagicMock())
-        ctl, seen = self._controller()
-        _FakeQMenu.instances.clear()
-        with mock.patch.object(tray, "_import_qt", return_value=("PySide6", core, mock.MagicMock(), widgets)):
-            self.assertEqual(ctl._run_qt(), 0)
-        entries = _FakeQMenu.instances[0].entries
-        self.assertEqual([e.label if e else "-" for e in entries], [
+    def test_sni_menu_layout(self):
+        from agentdock_desktop import tray_linux_sni
+
+        items = tray_linux_sni.build_menu_items("AgentDock: 初始化中...", self.RESTARTS)
+        labels = [
+            "-" if props.get("type") == ("s", "separator") else props["label"][1]
+            for _mid, props in items
+        ]
+        self.assertEqual(labels, [
             "AgentDock: 初始化中...", "-", "打开控制台面板", "复制公网 MCP 地址", "-",
             "一键重启隧道", "重启 MCP Server", "全部重启", "-", "退出托盘",
         ])
-        for entry, (label, action) in zip(entries[5:8], self.RESTARTS):
-            self.assertEqual(len(entry.slots), 1)
-            entry.slots[0]()
-            self.assertEqual(seen.get(timeout=5), (action, True, True))
 
     def test_run_blocking_backend_selection(self):
         ctl, _ = self._controller()
         with mock.patch.object(tray, "select_tray_backend", return_value=("none", "x")) as sel:
             self.assertEqual(ctl.run_blocking(), 0)
-            sel.assert_called_once_with(probe_qt=True)
+            sel.assert_called_once_with()
         with mock.patch.object(tray, "select_tray_backend", return_value=("pystray", "")), \
              mock.patch.object(tray.TrayController, "_run_pystray", return_value=7):
             self.assertEqual(ctl.run_blocking(), 7)
         with mock.patch.object(tray, "select_tray_backend") as sel, \
-             mock.patch.object(tray.TrayController, "_run_qt", return_value=5):
-            self.assertEqual(ctl.run_blocking("qt"), 5)
+             mock.patch.object(tray.TrayController, "_run_sni", return_value=5):
+            self.assertEqual(ctl.run_blocking("sni"), 5)
+            sel.assert_not_called()
+        with mock.patch.object(tray, "select_tray_backend") as sel, \
+             mock.patch.object(tray.TrayController, "_run_win32", return_value=9):
+            self.assertEqual(ctl.run_blocking("win32"), 9)
             sel.assert_not_called()
 
 
