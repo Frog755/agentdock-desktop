@@ -107,11 +107,13 @@ def main() -> int:
 
         import server as S
 
-        # 0) 工具总数维持 17（含 computer_use 与跨平台共享记忆 memory）
+        # 0) 工具总数维持 18（含 computer_use、跨平台共享记忆 memory 与只读诊断 code_diagnostics）
         tools = asyncio.run(S.mcp.list_tools())
         names = {t.name for t in tools}
-        assert len(tools) == 17 and "memory" in names, f"工具数应为 17 且含 memory，实际 {len(tools)}: {[t.name for t in tools]}"
-        print(f"[PASS] 工具总数保持 {len(tools)}（含 memory）")
+        assert len(tools) == 18 and {"memory", "code_diagnostics"} <= names, (
+            f"工具数应为 18 且含 memory/code_diagnostics，实际 {len(tools)}: {[t.name for t in tools]}"
+        )
+        print(f"[PASS] 工具总数保持 {len(tools)}（含 memory 与 code_diagnostics）")
 
         # 1) 写前快照批次索引 + 一键回滚
         f1 = tmp / "a.txt"

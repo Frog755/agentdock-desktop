@@ -660,6 +660,11 @@ class AgentDockSupervisor:
                             )
         except Exception:
             pass
+        finally:
+            try:
+                stream.close()
+            except Exception:
+                pass
         # Output EOF means the process is exiting: wake the reconcile loop instead of waiting for its next tick.
         try:
             proc.wait(timeout=5.0)
@@ -833,8 +838,6 @@ class AgentDockSupervisor:
                         self._conn_meta.clear()
                     else:
                         self._applied_generation = 0
-            if proc.stdout is not None:
-                proc.stdout.close()
 
     def _systemctl(self, *args: str, timeout: float = 15.0) -> tuple[int, str]:
         try:

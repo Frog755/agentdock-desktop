@@ -318,7 +318,7 @@ class P0JobObjectTests(unittest.TestCase):
                         # Start a real breakaway background task through MCP run_background
                         async def start_bg() -> int:
                             async with Client(f"http://127.0.0.1:{gw_port}/{secret}/mcp", timeout=20) as c:
-                                res = await c.call_tool("run_background", {"command": "Start-Sleep -Seconds 60"})
+                                res = await c.call_tool("run_background", {"command": "Start-Sleep -Seconds 90"})
                                 txt = res.content[0].text
                                 m = re.search(r"PID\s+(\d+)", txt)
                                 self.assertIsNotNone(m, txt)
@@ -328,8 +328,11 @@ class P0JobObjectTests(unittest.TestCase):
                         self.assertTrue(_win_pid_alive(bg_pid), f"bg_pid={bg_pid} should be alive")
 
                         # 1. Restart server: old server dies, new server starts, breakaway bg task & tunnel survive
+                        t_rst0 = time.monotonic()
                         r_srv = sup.restart_server()
+                        rst_elapsed = time.monotonic() - t_rst0
                         self.assertTrue(r_srv["ok"], r_srv)
+                        self.assertLess(rst_elapsed, 30.0, f"restart_server blocked on inherited handle ({rst_elapsed:.1f}s)")
                         srv_pid_2 = sup._server_proc.pid
                         self.assertNotEqual(srv_pid_2, srv_pid_1)
                         self.assertTrue(_wait_win_pid_dead(srv_pid_1, 8.0), "old server PID must be dead")
@@ -1096,11 +1099,12 @@ class LiveMcpP0P1IntegrationTests(unittest.TestCase):
                         self.assertIn("已失效或不存在", bad_write.content[0].text)
                         self.assertFalse((ws / "corrupt_check.txt").exists())
 
-                        # 3. Subprocess env audit (cross-platform via stdin, zero shell quoting issues)
+                        # 3. Subprocess env audit (cross-platform via stdin; PowerShell requires '&' for quoted exe)
+                        py_cmd = f'& "{sys.executable}" -' if platform_compat.IS_WINDOWS else f'"{sys.executable}" -'
                         r_cmd = await c.call_tool(
                             "run_command",
                             {
-                                "command": f'"{sys.executable}" -',
+                                "command": py_cmd,
                                 "stdin": 'import os; print(os.environ.get("AGENTDOCK_SECRET", "STRIPPED"), os.environ.get("AGENTDOCK_INSTANCE", "STRIPPED"))',
                             },
                         )

@@ -3868,7 +3868,7 @@ def run_background(
                         stdin=subprocess.DEVNULL,
                         stdout=fh,
                         stderr=subprocess.STDOUT,
-                        close_fds=not _IS_WINDOWS,
+                        close_fds=True,
                         env=env_map,
                         **_popen_session_kwargs(breakaway=True),
                     )
@@ -3881,7 +3881,7 @@ def run_background(
                         stdin=subprocess.DEVNULL,
                         stdout=fh,
                         stderr=subprocess.STDOUT,
-                        close_fds=False,
+                        close_fds=True,
                         env=env_map,
                         **_popen_session_kwargs(breakaway=False),
                     )
