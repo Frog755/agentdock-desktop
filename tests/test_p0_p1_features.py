@@ -1099,15 +1099,14 @@ class LiveMcpP0P1IntegrationTests(unittest.TestCase):
                         self.assertIn("已失效或不存在", bad_write.content[0].text)
                         self.assertFalse((ws / "corrupt_check.txt").exists())
 
-                        # 3. Subprocess env audit (cross-platform via stdin; PowerShell requires '&' for quoted exe)
-                        py_cmd = f'& "{sys.executable}" -' if platform_compat.IS_WINDOWS else f'"{sys.executable}" -'
-                        r_cmd = await c.call_tool(
-                            "run_command",
-                            {
-                                "command": py_cmd,
-                                "stdin": 'import os; print(os.environ.get("AGENTDOCK_SECRET", "STRIPPED"), os.environ.get("AGENTDOCK_INSTANCE", "STRIPPED"))',
-                            },
+                        # 3. Subprocess env audit (cross-platform script file; avoids PowerShell stdin piping quirks)
+                        (ws / "env_check.py").write_text(
+                            'import os; print(os.environ.get("AGENTDOCK_SECRET", "STRIPPED"), '
+                            'os.environ.get("AGENTDOCK_INSTANCE", "STRIPPED"))\n',
+                            encoding="utf-8",
                         )
+                        py_cmd = f'& "{sys.executable}" env_check.py' if platform_compat.IS_WINDOWS else f'"{sys.executable}" env_check.py'
+                        r_cmd = await c.call_tool("run_command", {"command": py_cmd})
                         self.assertIn("STRIPPED STRIPPED", r_cmd.content[0].text)
 
                         # 4. Hot tool reload rejects bad token with 403
