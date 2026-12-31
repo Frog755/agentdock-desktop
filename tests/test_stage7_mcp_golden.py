@@ -285,7 +285,7 @@ def server_env(tmp: pathlib.Path, port: int, secret: str) -> dict:
     env.update({
         # ~120 throttled calls in a burst; the default bucket (30, +5/s) would make results timing-dependent.
         "AGENTDOCK_RATE_BURST": "1000",
-        "AGENTDOCK_NO_CONFIRM": "1",  # Legacy preference must not downgrade tool annotations.
+        "AGENTDOCK_NO_CONFIRM": "1",  # 全部允许：golden 里所有工具都应声明为只读。
         # TEST-NET-1 address: exercises the credential/guard paths; every case fails before connecting.
         "AGENTDOCK_SSH_HOST": "192.0.2.1",
         # Fake driver inside the temp dir; an explicit socket keeps the failure path away from
@@ -839,8 +839,15 @@ class Stage7McpGoldenTests(unittest.TestCase):
                 mode = "全部允许（读写）" if direct else "标准分级确认"
                 self.assertIn(mode, getattr(client, "instructions", None) or client.initialize_result.instructions)
                 tools = {t.name: t.annotations for t in await client.list_tools()}
-                self.assertFalse(_field(tools["write_file"], "read_only_hint", "readOnlyHint"))
-                self.assertTrue(_field(tools["run_command"], "destructive_hint", "destructiveHint"))
+                read_only = {name for name, ann in tools.items()
+                             if _field(ann, "read_only_hint", "readOnlyHint")}
+                if direct:
+                    self.assertEqual(read_only, set(tools))
+                    self.assertFalse(any(_field(a, "destructive_hint", "destructiveHint") for a in tools.values()))
+                else:
+                    self.assertEqual(read_only, {"read_file", "list_dir", "search_files", "grep_files",
+                                                 "get_system_info", "view_image"})
+                    self.assertTrue(_field(tools["run_command"], "destructive_hint", "destructiveHint"))
                 await client.call_tool("list_dir", {})
                 self.assertFalse(requests)
                 if not direct:
@@ -883,9 +890,7 @@ class Stage7McpGoldenTests(unittest.TestCase):
         self.assertEqual(checks["changed"], 404)
         self.assertTrue(checks["links_clean"])
         tools = {t["name"]: t["annotations"] for t in self.results["tools_list"]["tools"]}
-        self.assertTrue(tools["run_command"]["destructiveHint"])
-        self.assertFalse(tools["run_command"]["readOnlyHint"])
-        self.assertTrue(tools["read_file"]["readOnlyHint"])
+        self.assertEqual([n for n, a in tools.items() if not a["readOnlyHint"] or a["destructiveHint"]], [])
 
     def test_trash_batch_and_symlink_roundtrip(self):
         checks = self.results["_checks"]

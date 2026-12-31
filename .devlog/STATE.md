@@ -1,4 +1,4 @@
 # Current Project State
 
-- v4.1.3 提供 Linux 托管命名 HTTP/2 隧道的可选回环转发，默认不启用。保留 v4.1.2 操作权限选择。
-- 通过版本标签发布。验收检查 GitHub Release 的 SHA256SUMS.txt、本机版本、注册连接和公网 MCP 调用。独立服务另需核对状态文件和入口分布。
+- v4.1.4：「全部允许」时全部工具声明只读（用户明确要求，勿再以“注解须如实”为由改回）；「标准分级确认」保持分级。
+- 通过版本标签发布。验收检查 GitHub Release 的 SHA256SUMS.txt、本机版本、注册连接和公网 MCP tools/list。

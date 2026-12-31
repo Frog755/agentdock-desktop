@@ -4985,7 +4985,7 @@ void main() {
   // field needs it.
   // ==========================================================================
   const permissionLabel = direct => direct ? '全部允许（读写）' : '标准分级确认';
-  const permissionHint = '标准模式在连接支持时询问写入和命令权限。全部允许可直接调用，仅用于可信连接。写入目录与删除保护不变，网页端仍可要求确认。重启服务后请刷新连接器。';
+  const permissionHint = '标准模式在连接支持时询问写入和命令权限。全部允许会把全部工具按只读声明，网页端可直接调用、不再弹授权框，仅用于可信连接。写入目录与删除保护不变。重启服务后请刷新连接器。';
   function permissionControl(direct) {
     return `<div class="seg pseg" role="radiogroup" aria-label="操作权限">${[false, true].map(v =>
       `<button type="button" class="seg-btn ${direct === v ? 'is-on' : ''}" role="radio" aria-checked="${direct === v}" data-permission="${v}">${permissionLabel(v)}</button>`).join('')}</div>`;

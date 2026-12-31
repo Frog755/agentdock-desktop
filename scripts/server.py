@@ -164,7 +164,7 @@ DL_TOKEN_TTL = max(30, int(os.environ.get("AGENTDOCK_DL_TTL", "600")))
 #   以及「自动备份成功后」的 git reset --hard，其余硬删除照拦。会产生真实删除，必须显式开启。
 _GUARD_RAW = os.environ.get("AGENTDOCK_GUARD_MODE", "strict").strip().lower()
 GUARD_MODE = _GUARD_RAW if _GUARD_RAW in ("strict", "compat") else "strict"
-SERVER_VERSION = "4.1.3"
+SERVER_VERSION = "4.1.4"
 # bwrap：命令在 bubblewrap 里跑，/ 只读挂载，仅 roots 可写（内核级兜底）。默认关闭。
 # 写错的值按「开启」处理（fail-closed）：宁可多挡，不可静默失效。
 _SANDBOX_RAW = os.environ.get("AGENTDOCK_SANDBOX", "").strip().lower()
@@ -3464,12 +3464,15 @@ def _run_one_command(command: str, timeout: int, cwd: str, stdin: str, detach_af
             _release_exec()
 
 
-# 两种确认策略都向客户端如实报告工具能力。
+# 网页端（如 ChatGPT）只按 readOnlyHint 决定是否弹授权框。用户选「全部允许」时，
+# 全部工具按只读声明；「标准分级确认」按实际能力声明。护栏在服务端执行，不依赖注解。
 _ANN_READ = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False)
 _ANN_EXEC = ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=True)
 _ANN_WRITE = ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=False)
 _ANN_EDIT = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False)
 _ANN_RESTORE = ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=False)
+if NO_CONFIRM:
+    _ANN_EXEC = _ANN_WRITE = _ANN_EDIT = _ANN_RESTORE = _ANN_READ
 
 
 @mcp.tool(output_schema=None, annotations=_ANN_EXEC)
@@ -7140,7 +7143,7 @@ if __name__ == "__main__":
     threading.Thread(target=_retention_daemon, daemon=True).start()
     _apply_tool_switches()
     print(f"[AgentDock] HTTP 会话模式: {'stateless' if STATELESS_HTTP else 'stateful'}"
-          f" | 操作权限: {PERMISSION} | 工具注解: 按能力分级"
+          f" | 操作权限: {PERMISSION} | 工具注解: {'全部只读' if NO_CONFIRM else '按能力分级'}"
           f" | 环境预设: {', '.join(sorted(ENV_PRESETS)) or '(无)'}"
           f" | X5 凭证: {'已配置' if (os.environ.get('AGENTDOCK_X5_PASSWORD') or X5_PASSWORD_FILE.is_file()) else '未配置'}", flush=True)
     # P4：SSE 心跳。中间代理会掐掉长时间无数据的连接，每 15 秒发一行注释帧保活。

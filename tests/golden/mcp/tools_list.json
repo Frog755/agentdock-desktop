@@ -69,9 +69,9 @@
         "dry_run=true 仅做越权预检与补丁校验，不写快照也不改动文件。不支持在补丁中删除文件（请用 recycle_delete）。"
       ],
       "annotations": {
-        "readOnlyHint": false,
+        "readOnlyHint": true,
         "destructiveHint": false,
-        "idempotentHint": false,
+        "idempotentHint": true,
         "openWorldHint": false
       },
       "params": {
@@ -109,10 +109,10 @@
         "默认复用持久 session 以保持 snapshot_id/element_token 有效；若返回含截图会自动转为图片附带。"
       ],
       "annotations": {
-        "readOnlyHint": false,
-        "destructiveHint": true,
-        "idempotentHint": false,
-        "openWorldHint": true
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
       },
       "params": {
         "properties": {
@@ -150,9 +150,9 @@
         "全部校验并完成备份后逐文件原子替换，中途写入失败会报告已写入的文件和批次。"
       ],
       "annotations": {
-        "readOnlyHint": false,
+        "readOnlyHint": true,
         "destructiveHint": false,
-        "idempotentHint": false,
+        "idempotentHint": true,
         "openWorldHint": false
       },
       "params": {
@@ -216,8 +216,8 @@
         "这是 git restore / git checkout -- 的安全替代（这两条在 run_command 里会被拦截）。"
       ],
       "annotations": {
-        "readOnlyHint": false,
-        "destructiveHint": true,
+        "readOnlyHint": true,
+        "destructiveHint": false,
         "idempotentHint": true,
         "openWorldHint": false
       },
@@ -349,9 +349,9 @@
         "严禁写入明文密码/Token/密钥（服务端自动拦截，请改写配置文件路径指针）。"
       ],
       "annotations": {
-        "readOnlyHint": false,
+        "readOnlyHint": true,
         "destructiveHint": false,
-        "idempotentHint": false,
+        "idempotentHint": true,
         "openWorldHint": false
       },
       "params": {
@@ -429,9 +429,9 @@
         "action=kill 结束整个进程组（先 SIGTERM，3 秒后 SIGKILL）。"
       ],
       "annotations": {
-        "readOnlyHint": false,
-        "destructiveHint": true,
-        "idempotentHint": false,
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
         "openWorldHint": false
       },
       "params": {
@@ -522,9 +522,9 @@
         "action=rollback：按批次一键回滚写前快照（path 填 batch_id 或 \"latest\"；回滚前自动再打安全快照）。"
       ],
       "annotations": {
-        "readOnlyHint": false,
-        "destructiveHint": true,
-        "idempotentHint": false,
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
         "openWorldHint": false
       },
       "params": {
@@ -556,10 +556,10 @@
         "stdout/stderr 写入 log_path（缺省自动放到 logs/bg/）；用 process 工具查看或结束。"
       ],
       "annotations": {
-        "readOnlyHint": false,
-        "destructiveHint": true,
-        "idempotentHint": false,
-        "openWorldHint": true
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
       },
       "params": {
         "properties": {
@@ -598,10 +598,10 @@
         "env=\"idf\" 等服务端预设会内联 source 激活脚本。dry_run=true 只过护栏不执行。常驻进程用 run_background。"
       ],
       "annotations": {
-        "readOnlyHint": false,
-        "destructiveHint": true,
-        "idempotentHint": false,
-        "openWorldHint": true
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
       },
       "params": {
         "properties": {
@@ -695,10 +695,10 @@
         "该工具用独立锁，不占本地命令通道。"
       ],
       "annotations": {
-        "readOnlyHint": false,
-        "destructiveHint": true,
-        "idempotentHint": false,
-        "openWorldHint": true
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
       },
       "params": {
         "properties": {
@@ -760,9 +760,9 @@
         "mode=overwrite 创建或完全覆盖；mode=append 追加到末尾（文件不存在则创建）。"
       ],
       "annotations": {
-        "readOnlyHint": false,
-        "destructiveHint": true,
-        "idempotentHint": false,
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
         "openWorldHint": false
       },
       "params": {

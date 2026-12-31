@@ -131,3 +131,10 @@
 - 核心操作。仅在 Linux 托管命名 HTTP/2 模式读取本机开关。独立进程按入口、失败和延迟分配四条转发，保留原生 TLS 和注册。
 - 影响与结果。默认参数保持原样。隔离运行桌面和服务端测试，新增白名单、分散、退避和恢复测试。
 - 关联文件。tunnel_routes.py、supervisor.py、test_tunnel_routes.py、CLASH_AND_TRAFFIC.md。
+
+## [2026-12-31 16:30] v4.1.4 · 全部允许模式按只读声明工具
+
+- 背景与动机。v4.0.2（50224a8）起 no_confirm 不再改变工具注解，v4.1.2 只恢复了设置项和服务端确认开关。ChatGPT 按 readOnlyHint 决定是否弹授权框，网页端仍被反复打断。
+- 核心操作。NO_CONFIRM 时五类注解统一为只读；标准模式不变。同步测试、golden、界面提示和文档。
+- 影响与结果。本机 170 项测试和 5 套脚本通过。升级后网页端需刷新工具列表。
+- 关联文件。scripts/server.py、tests/test_stage7_mcp_golden.py。
