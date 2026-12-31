@@ -1610,7 +1610,7 @@ body.has-savebar .page-wrap { padding-bottom: 140px; }
             <div style="flex:1;min-width:0;color:var(--ink-2);line-height:1.65">${opts.html || esc(opts.message || '')}</div>
           </div>`,
         footHTML: `
-          <button class="btn btn-secondary" data-c="no">取消</button>
+          <button class="btn btn-secondary" data-c="no">${esc(opts.cancelText || '取消')}</button>
           <button class="btn ${danger ? 'btn-danger' : 'btn-primary'}" data-c="yes">${esc(opts.confirmText || '确认')}</button>`,
         onClose: () => { if (!decided) { decided = true; resolve(false); } },
         onMount: (el, close) => {
@@ -1770,6 +1770,7 @@ body.has-savebar .page-wrap { padding-bottom: 140px; }
         { k: 'MCP URL (Streamable HTTP)', v: '__PUBLIC_URL__', isUrl: true },
         { k: '鉴权方式', v: '无 / None' },
         { k: '唤起口令', v: '@AgentDock', copy: true },
+        { k: '自动重连与断点接力指令（建议保存为 Gemini 个人规则）', v: '当需要操作本机文件、终端、代码或项目而 @AgentDock 未挂载时，先创建 1-2 分钟后的一次性定时任务，提示词以 @AgentDock 开头并附带完整任务，不要退回云端沙箱；长任务接近单轮步数上限时，先在当前工作区写 .agentdock-checkpoint.md（含 hop: 当前轮/3、已完成与精确下一步），再以 @AgentDock 预约一次性续跑（最多 3 轮，同一阻塞报错 2 次即停），完成后删除检查点文件。', copy: true },
       ],
       steps: [
         { t: '开启 Gemini 应用活动记录', html: '进入 Gemini 设置，确认 <strong>Keep Activity（应用活动记录）</strong> 处于开启状态——未开启时 Google 不会加载自定义应用。' },
@@ -4999,17 +5000,31 @@ void main() {
     { id: 'advanced', title: '高级与维护', sub: '端口、协议、诊断与重置', icon: 'sliders' },
   ];
 
+  const BUILTIN_TOOLS = [
+    'run_command', 'run_background', 'process', 'ssh_x5', 'code_diagnostics',
+    'read_file', 'write_file', 'edit_file', 'apply_patch', 'list_dir', 'search_files', 'grep_files',
+    'recycle_delete', 'git_restore', 'get_system_info', 'memory', 'view_image', 'computer_use',
+  ];
   const SET_FIELDS = ['tunnel_mode', 'tunnel_token', 'tunnel_name', 'public_domain', 'tunnel_protocol',
     'secret', 'secret_mode', 'port', 'ctrl_port', 'workspace', 'roots', 'guard_mode', 'no_confirm', 'sandbox',
+    'sensitive_read_guard', 'sensitive_read_allow', 'privacy_mask_enabled', 'privacy_mask_personal',
+    'privacy_mask_unmask_inbound', 'privacy_mask_words', 'privacy_mask_allow', 'tools_disable',
     'max_chars', 'stateless_http', 'clash_enabled', 'clash_api', 'clash_group', 'runtime_backend', 'autostart',
     'update_prerelease', 'github_mirror'];
   const RESTART_FIELDS = new Set(['tunnel_mode', 'tunnel_token', 'tunnel_name', 'public_domain', 'tunnel_protocol',
-    'secret', 'port', 'workspace', 'roots', 'guard_mode', 'no_confirm', 'sandbox', 'max_chars', 'stateless_http',
-    'clash_enabled', 'clash_api', 'clash_group', 'runtime_backend']);
+    'secret', 'port', 'workspace', 'roots', 'guard_mode', 'no_confirm', 'sandbox',
+    'sensitive_read_guard', 'sensitive_read_allow', 'privacy_mask_enabled', 'privacy_mask_personal',
+    'privacy_mask_unmask_inbound', 'privacy_mask_words', 'privacy_mask_allow', 'tools_disable',
+    'max_chars', 'stateless_http', 'clash_enabled', 'clash_api', 'clash_group', 'runtime_backend']);
   const FIELD_LABEL = {
     tunnel_mode: '公网接入方式', tunnel_token: 'Tunnel Token', tunnel_name: '隧道名称', public_domain: '公网域名',
     tunnel_protocol: '传输协议', secret: '访问密钥', port: 'MCP 端口', ctrl_port: '控制台端口', workspace: '默认工作区',
-    roots: '允许写入的目录', guard_mode: '删除保护', no_confirm: '操作权限', sandbox: '内核沙箱', max_chars: '单次输出上限',
+    roots: '允许写入的目录', guard_mode: '删除保护', no_confirm: '操作权限', sandbox: '内核沙箱',
+    sensitive_read_guard: '读侧敏感路径保护', sensitive_read_allow: '敏感读取例外',
+    privacy_mask_enabled: '文本双向隐私脱敏', privacy_mask_personal: '个人隐私 PII 脱敏',
+    privacy_mask_unmask_inbound: '入站占位符自动还原', privacy_mask_words: '自定义脱敏词',
+    privacy_mask_allow: '脱敏白名单', tools_disable: '禁用 MCP 工具',
+    max_chars: '单次输出上限',
     stateless_http: '无状态会话', clash_enabled: 'Clash 出口', clash_api: 'Clash API', clash_group: '策略组',
     runtime_backend: '托管方式', autostart: '开机启动', update_prerelease: '测试版更新', github_mirror: '下载镜像',
   };
@@ -5125,6 +5140,14 @@ void main() {
       this.revision = cfg.revision;
       this.base = pickFields(cfg, SET_FIELDS);
       this.base.no_confirm = !!cfg.no_confirm;
+      this.base.sensitive_read_guard = cfg.sensitive_read_guard !== false;
+      this.base.sensitive_read_allow = Array.isArray(cfg.sensitive_read_allow) ? cfg.sensitive_read_allow.slice() : [];
+      this.base.privacy_mask_enabled = !!cfg.privacy_mask_enabled;
+      this.base.privacy_mask_personal = !!cfg.privacy_mask_personal;
+      this.base.privacy_mask_unmask_inbound = cfg.privacy_mask_unmask_inbound !== false;
+      this.base.privacy_mask_words = Array.isArray(cfg.privacy_mask_words) ? cfg.privacy_mask_words.slice() : [];
+      this.base.privacy_mask_allow = Array.isArray(cfg.privacy_mask_allow) ? cfg.privacy_mask_allow.slice() : [];
+      this.base.tools_disable = Array.isArray(cfg.tools_disable) ? cfg.tools_disable.slice() : [];
       this.base.secret = '';
       this.base.tunnel_token = '';
       this.base.sandbox = cfg.sandbox === 'bwrap';
@@ -5189,6 +5212,7 @@ void main() {
       pane.classList.add('is-in');
       if (this.cat === 'system') this.renderUpdateResult();
       if (this.cat === 'grants') Grants.refresh();
+      if (this.cat === 'security') this.refreshMaskStats();
       this.markDirtyRows();
     },
 
@@ -5275,6 +5299,23 @@ void main() {
           this.row('操作权限', permissionHint, permissionControl(d.no_confirm), { field: 'no_confirm', stack: true }),
           ...(b.os === 'linux' ? [this.row('Bubblewrap 内核沙箱', '根目录只读挂载，只放行允许写入的目录', this.toggle('sandbox'), { field: 'sandbox' })] : []),
         ])}
+        ${this.group('隐私与防泄露', [
+          this.row('读侧敏感路径保护', '默认拦截读取 .env、~/.ssh、~/.gnupg、私钥文件与浏览器凭据目录（放行 .env.example）', this.toggle('sensitive_read_guard'), { field: 'sensitive_read_guard' }),
+          ...(d.sensitive_read_guard ? [
+            this.row('敏感读取例外', '允许放行的路径前缀或通配模式（如 /path/to/.env 或 *.env.local），回车添加', `<div class="chips-box">${this.chipsListHTML(d.sensitive_read_allow || [], 'sensitive_read_allow')}<input class="chips-input" data-chip-in="sensitive_read_allow" placeholder="输入路径或通配符后按回车" autocomplete="off" /></div>`, { field: 'sensitive_read_allow', stack: true, badge: `<span class="prow-count">${(d.sensitive_read_allow || []).length}</span>` }),
+          ] : []),
+          this.row('文本双向隐私脱敏', '出站将 API Key / 私钥 / JWT / URL 密码替换为确定性占位符，仅在进程内存中映射', this.toggle('privacy_mask_enabled'), { field: 'privacy_mask_enabled' }),
+          ...(d.privacy_mask_enabled ? [
+            this.row('个人隐私 PII 脱敏', '额外脱敏手机号、18 位身份证号、银行卡号与邮箱地址', this.toggle('privacy_mask_personal'), { field: 'privacy_mask_personal' }),
+            this.row('入站占位符自动还原', '写入文件或执行命令时，自动把占位符还原为本机真实值（失效占位符将中止写入防损坏）', this.toggle('privacy_mask_unmask_inbound'), { field: 'privacy_mask_unmask_inbound' }),
+            this.row('自定义脱敏词', '需要强制替换为占位符的内部代号、域名或关键词，回车添加', `<div class="chips-box">${this.chipsListHTML(d.privacy_mask_words || [], 'privacy_mask_words')}<input class="chips-input" data-chip-in="privacy_mask_words" placeholder="输入敏感词后按回车" autocomplete="off" /></div>`, { field: 'privacy_mask_words', stack: true, badge: `<span class="prow-count">${(d.privacy_mask_words || []).length}</span>` }),
+            this.row('脱敏白名单', '免脱敏的测试用假密钥或固定字面值，回车添加', `<div class="chips-box">${this.chipsListHTML(d.privacy_mask_allow || [], 'privacy_mask_allow')}<input class="chips-input" data-chip-in="privacy_mask_allow" placeholder="输入免脱敏原文后按回车" autocomplete="off" /></div>`, { field: 'privacy_mask_allow', stack: true, badge: `<span class="prow-count">${(d.privacy_mask_allow || []).length}</span>` }),
+          ] : []),
+          this.row('脱敏命中统计', '当前网关进程内存中的脱敏命中计数（绝不记录原文）', `<div class="row" style="gap:8px;align-items:center;flex-wrap:wrap"><span id="maskStatsBox" class="mono" style="font-size:12px;color:var(--ink-2)">加载中…</span><button type="button" class="btn btn-ghost btn-sm" data-refresh-mask-stats>刷新</button></div>`, { stack: true }),
+        ])}
+        ${this.group('MCP 工具开关', [
+          this.row('启用 / 禁用内置工具', d.stateless_http ? '当前为无状态会话，保存并重启后生效；关闭无状态会话后可零重启热切换并通知客户端。' : '当前为有状态会话，仅变更工具开关时可直接热切换并向活跃客户端推送更新通知。', `<div class="row" style="gap:6px;flex-wrap:wrap">${BUILTIN_TOOLS.map(name => { const off = (d.tools_disable || []).includes(name); return `<button type="button" class="btn btn-sm ${off ? 'btn-ghost' : 'btn-secondary'}" data-tool-toggle="${name}" aria-pressed="${!off}" style="${off ? 'opacity:.55;text-decoration:line-through' : ''}">${esc(name)}</button>`; }).join('')}</div>`, { field: 'tools_disable', stack: true, badge: `<span class="prow-count">${BUILTIN_TOOLS.length - (d.tools_disable || []).length}/${BUILTIN_TOOLS.length}</span>` }),
+        ])}
         ${this.group('输出', [
           this.row('单次输出上限', '超出部分自动截断，范围 1,000–200,000 字符', this.text('max_chars', { int: true, w: '120px' }), { field: 'max_chars' }),
         ])}`;
@@ -5339,13 +5380,29 @@ void main() {
           return;
         }
         const tg = t.closest('[data-tg]');
-        if (tg) { const f = tg.getAttribute('data-tg'); this.draft[f] = !this.draft[f]; this.afterChange(f, f === 'clash_enabled'); return; }
+        if (tg) { const f = tg.getAttribute('data-tg'); this.draft[f] = !this.draft[f]; this.afterChange(f, f === 'clash_enabled' || f === 'privacy_mask_enabled' || f === 'sensitive_read_guard'); return; }
         const sg = t.closest('[data-sg]');
         if (sg) { const f = sg.getAttribute('data-sg'); this.draft[f] = sg.getAttribute('data-v'); this.afterChange(f, f === 'guard_mode' ? 'soft' : false); return; }
         const ch = t.closest('[data-ch]');
         if (ch) { const f = ch.getAttribute('data-ch'); this.draft[f] = ch.getAttribute('data-v'); this.afterChange(f, true); return; }
+        const tt = t.closest('[data-tool-toggle]');
+        if (tt) {
+          const name = tt.getAttribute('data-tool-toggle');
+          const cur = Array.isArray(this.draft.tools_disable) ? this.draft.tools_disable.slice() : [];
+          const i = cur.indexOf(name);
+          if (i >= 0) cur.splice(i, 1); else cur.push(name);
+          this.draft.tools_disable = cur;
+          this.afterChange('tools_disable', 'soft');
+          return;
+        }
+        if (t.closest('[data-refresh-mask-stats]')) { this.refreshMaskStats(); return; }
         const rm = t.closest('[data-chip-remove]');
-        if (rm) { this.draft.roots.splice(Number(rm.getAttribute('data-chip-remove')), 1); this.afterChange('roots', true); return; }
+        if (rm) {
+          const f = rm.getAttribute('data-chip-field') || 'roots';
+          if (Array.isArray(this.draft[f])) this.draft[f].splice(Number(rm.getAttribute('data-chip-remove')), 1);
+          this.afterChange(f, true);
+          return;
+        }
         if (t.closest('[data-gen-secret]')) { this.genSecret(t.closest('[data-gen-secret]')); return; }
         if (t.closest('[data-browse]')) { this.browse(t.closest('[data-browse]')); return; }
         const sb = t.closest('[data-sb]');
@@ -5369,11 +5426,14 @@ void main() {
         const inp = e.target.closest('[data-chip-in]');
         if (!inp || (e.key !== 'Enter' && e.key !== ',')) return;
         e.preventDefault();
+        const f = inp.getAttribute('data-chip-in') || 'roots';
         const v = inp.value.trim().replace(/,$/, '');
-        if (v && !this.draft.roots.includes(v)) this.draft.roots.push(v);
+        if (!Array.isArray(this.draft[f])) this.draft[f] = [];
+        if (v && !this.draft[f].includes(v)) this.draft[f].push(v);
         inp.value = '';
-        this.afterChange('roots', true);
-        const again = $('#prefsPane [data-chip-in]'); if (again) again.focus();
+        this.afterChange(f, true);
+        const sel = f === 'roots' ? '#prefsPane [data-chip-in=""]' : `#prefsPane [data-chip-in="${f}"]`;
+        const again = $(sel) || $('#prefsPane [data-chip-in]'); if (again) again.focus();
       });
       if (!this._keyBound) {
         this._keyBound = true;
@@ -5488,31 +5548,53 @@ void main() {
       const settings = $('#view-settings');
       settings.inert = true;
       bar?.classList.add('is-busy');
+      let followUpRestart = false;
+      let appliedResult;
       try {
         const p = await api('/api/config/preview', { method: 'POST', body: { ...body, revision } });
         const show = (key, v) => key === 'no_confirm' ? permissionLabel(v) : esc(Array.isArray(v) ? v.join('、') : v === true ? '开启' : v === false ? '关闭' : String(v || '未设置'));
-        const when = { now: '保存后', desktop: '重启桌面后', gateway: '网关启动后' };
+        const when = { now: '保存后', desktop: '重启桌面后', gateway: '网关启动后', hot_reload: '热切换（无需重启）' };
         const rows = p.changes.map(c => `<div style="padding:9px 0;overflow-wrap:anywhere">
-          <b>${esc(FIELD_LABEL[c.field] || c.field)}</b> · ${when[c.when]}<br>
+          <b>${esc(FIELD_LABEL[c.field] || c.field)}</b> · ${when[c.when] || when.gateway}<br>
           ${'before' in c ? show(c.field, c.before) + ' → ' + show(c.field, c.after) : '已更改 · 隐藏敏感内容'}</div>`).join('');
         const pending = p.restart && p.pending.length
           ? '<p>同时应用之前保存的更改 · ' + p.pending.map(k => esc(FIELD_LABEL[k] || k)).join('、') + '</p>' : '';
-        const note = p.restart ? '网关将重启，当前连接会短暂中断。' : '本次不重启服务。';
+        const note = p.hot_reload
+          ? '将热切换工具开关（无需重启网关，活跃连接不中断）。'
+          : p.restart ? '网关将重启，当前连接会短暂中断。' : '本次不重启服务。';
         const hint = body.undo ? '撤销后不保留重做副本。' : p.reversible ? '下次保存或退出应用前可撤销。' : '此操作不可撤销。';
         if (!await confirmDialog({
           title: body.undo ? '预演撤销' : '核对设置变更',
           html: (rows || '应用已保存的设置。') + pending + '<p>' + note + hint + '</p>',
-          confirmText: body.undo ? '确认撤销' : p.restart ? '应用并重启' : '确认保存'
+          confirmText: body.undo ? '确认撤销' : p.hot_reload ? '确认热切换' : p.restart ? '应用并重启' : '确认保存'
         })) return;
         const res = await api('/api/config/apply', { method: 'POST', body: { plan: p.plan, revision } });
+        appliedResult = res;
         state.config = res.config;
         this.resetDraft(true);
-        if (res.warnings?.length) toast('info', '已保存 · ' + res.warnings.join(' · '));
-        else if (res.action?.ok === false) toast('info', '已保存，服务未确认生效，请检查诊断');
-        else toast('success', body.undo ? '已撤销上次设置' : '设置已保存');
-        pollStatus(true);
-        if (p.restart) setTimeout(() => pollStatus(true), 2400);
-        return res;
+        if (res.action?.hot_reload_failed) {
+          const reason = res.action.detail || '热切换超时或失败';
+          toast('error', `热切换失败（${reason}），配置已保存为待生效`);
+          pollStatus(true);
+          followUpRestart = await confirmDialog({
+            title: body.undo ? '撤销热切换失败' : '工具开关热切换失败',
+            html: `<p>配置已保存，但热切换未能生效：<b>${esc(reason)}</b>。</p>`
+              + '<p>当前更改处于<b>待生效</b>状态，网关未被自动重启（活跃连接与隧道地址未中断）。如需立即生效，可继续进入完整重启预演并核对影响。</p>',
+            confirmText: '预演完整重启',
+            cancelText: '保持待生效',
+          });
+        } else {
+          if (res.warnings?.length) toast('info', '已保存 · ' + res.warnings.join(' · '));
+          else if (res.action?.ok === false) toast('info', '已保存，服务未确认生效，请检查诊断');
+          else if (res.action?.hot_reloaded) {
+            const n = Number(res.action.notified_sessions || 0);
+            toast('success', n > 0
+              ? `工具开关已热切换 · 已推送变更通知至 ${n} 个活跃 SSE 会话`
+              : '工具开关已热切换（当前无活跃 SSE 订阅会话，新连接将直接使用更新后的工具列表）');
+          } else toast('success', body.undo ? '已撤销上次设置' : '设置已保存');
+          pollStatus(true);
+          if (p.restart) setTimeout(() => pollStatus(true), 2400);
+        }
       } catch (e) {
         toast('error', e.status ? e.message : '连接中断，请刷新核对保存结果');
       } finally {
@@ -5520,6 +5602,8 @@ void main() {
         settings.inert = false;
         bar?.classList.remove('is-busy');
       }
+      if (followUpRestart) return await this.review({ restart_now: true });
+      return appliedResult;
     },
 
     async genSecret(btn) {
@@ -5572,8 +5656,23 @@ void main() {
         <div style="margin-top:6px;font-size:11.5px;color:var(--ink-2)">${label} · ${str.length} 字符（保存时后端会做严格校验）</div>`;
     },
 
-    chipsListHTML(arr) {
-      return arr.map((r, i) => `<span class="chip-item" title="${esc(r)}"><span>${esc(r)}</span><button type="button" class="chip-x" data-chip-remove="${i}" aria-label="移除">${icon('x', 'ico-sm')}</button></span>`).join('');
+    chipsListHTML(arr, field = 'roots') {
+      return arr.map((r, i) => `<span class="chip-item" title="${esc(r)}"><span>${esc(r)}</span><button type="button" class="chip-x" data-chip-remove="${i}" data-chip-field="${esc(field)}" aria-label="移除">${icon('x', 'ico-sm')}</button></span>`).join('');
+    },
+
+    async refreshMaskStats() {
+      const box = $('#maskStatsBox');
+      if (!box) return;
+      try {
+        const s = await api('/api/masking-stats');
+        if (!box.isConnected) return;
+        const kinds = Object.entries(s.by_kind || {}).map(([k, v]) => `${k}×${v}`).join(' · ');
+        box.textContent = s.ok
+          ? `${s.enabled ? '已启用' : '未启用'} · 命中 ${s.total_hits || 0} 次 · 还原 ${s.total_unmasks || 0} 次 · 内存缓存 ${s.vault_entries || 0} 条${kinds ? ' · ' + kinds : ''}`
+          : `${s.enabled ? '已配置启用（网关未运行）' : '未启用'}`;
+      } catch (_e) {
+        if (box.isConnected) box.textContent = '暂无法读取脱敏统计';
+      }
     },
 
     renderUpdateResult() {

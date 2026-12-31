@@ -72,7 +72,7 @@ KEEP_TMP = os.environ.get("KEEP_GOLDEN_TMP", "") == "1"
 TOOLS = (
     "run_command", "run_background", "process", "ssh_x5", "read_file", "write_file", "edit_file",
     "apply_patch", "list_dir", "search_files", "grep_files", "recycle_delete", "git_restore",
-    "get_system_info", "memory", "view_image", "computer_use",
+    "code_diagnostics", "get_system_info", "memory", "view_image", "computer_use",
 )
 
 # 2×3 RGB PNG and 1×1 GIF, embedded as constants so the bytes never depend on the zlib build.
@@ -600,6 +600,12 @@ async def run_scenario(url: str, tmp: pathlib.Path, norm: Normalizer, port: int,
         await S("computer_use", "bad_args_json", action="click", args="{bad")
         await S("computer_use", "args_not_object", action="click", args="[1, 2]")
 
+        # ── code_diagnostics ─────────────────────────────────────────────────
+        empty_diag = ws / "diag_empty"
+        empty_diag.mkdir(exist_ok=True)
+        await S("code_diagnostics", "empty_dir_auto", path="diag_empty")
+        await S("code_diagnostics", "invalid_linter", path="diag_empty", linters="nonexistent_linter")
+
         await S("get_system_info", "final_state")
 
         # ── plain HTTP endpoints ─────────────────────────────────────────────
@@ -848,6 +854,7 @@ class Stage7McpGoldenTests(unittest.TestCase):
                     self.assertEqual(read_only, {"read_file", "list_dir", "search_files", "grep_files",
                                                  "get_system_info", "view_image"})
                     self.assertTrue(_field(tools["run_command"], "destructive_hint", "destructiveHint"))
+                    self.assertTrue(_field(tools["code_diagnostics"], "destructive_hint", "destructiveHint"))
                 await client.call_tool("list_dir", {})
                 self.assertFalse(requests)
                 if not direct:
@@ -1070,6 +1077,9 @@ class Stage7McpGoldenTests(unittest.TestCase):
 
     def test_git_restore(self):
         self._check_tool("git_restore")
+
+    def test_code_diagnostics(self):
+        self._check_tool("code_diagnostics")
 
     def test_get_system_info(self):
         self._check_tool("get_system_info")

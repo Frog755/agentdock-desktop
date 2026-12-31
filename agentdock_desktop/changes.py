@@ -46,23 +46,27 @@ class SettingsChanges:
     def matches(self, cfg, revision):
         return cfg == self.current and self.revision == revision and self.stamp == disk_stamp()
 
-    def preview(self, target, restart, undo, runtime):
+    def preview(self, target, restart, undo, runtime, *, hot_reload: bool = False):
         now = time.monotonic()
         self.plans = {k: p for k, p in self.plans.items() if p[0] > now}
         if len(self.plans) >= 8:
             self.plans.pop(next(iter(self.plans)))
         token = secrets.token_urlsafe(24)
-        self.plans[token] = (now + 180, runtime, target, restart, undo)
+        effective_restart = False if hot_reload else bool(restart)
+        self.plans[token] = (now + 180, runtime, target, effective_restart, undo, bool(hot_reload))
         diff = []
         for key in differences(self.current, target):
-            when = "desktop" if key in DESKTOP else "now" if key in IMMEDIATE else "gateway"
+            if hot_reload and key == "tools_disable":
+                when = "hot_reload"
+            else:
+                when = "desktop" if key in DESKTOP else "now" if key in IMMEDIATE else "gateway"
             row = {"field": key, "when": when}
             if key not in PRIVATE and not (key == "public_domain" and self.current.public_domain
                                            and not public_base_url(self.current.public_domain)):
                 row.update(before=getattr(self.current, key), after=getattr(target, key))
             diff.append(row)
-        return {"ok": True, "plan": token, "changes": diff, "restart": restart,
-                "reversible": not undo and (self.reversible(target) if diff else bool(self.previous and restart))}
+        return {"ok": True, "plan": token, "changes": diff, "restart": effective_restart, "hot_reload": bool(hot_reload),
+                "reversible": not undo and (self.reversible(target) if diff else bool(self.previous and effective_restart))}
 
     def validation_error(self, cfg):
         if cfg.public_domain and not public_base_url(cfg.public_domain):

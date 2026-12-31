@@ -23,6 +23,7 @@ import datetime as dt
 import difflib
 import fnmatch
 import hashlib
+import hmac
 import io
 import json
 import mimetypes
@@ -50,6 +51,7 @@ for _stream_name in ("stdout", "stderr"):
 import tempfile
 import threading
 import time
+import weakref
 import xml.etree.ElementTree as ET
 import zipfile
 from urllib.parse import quote, unquote
@@ -60,7 +62,10 @@ from fastmcp.utilities.types import Image
 from mcp.types import TextContent, ToolAnnotations
 
 from agent_rules import render_rules
+import code_diag as _DIAG
 import memory_store as _MEM
+import privacy_mask as _PMASK
+import sensitive_paths as _SENS
 import trash_core as _TC
 import work_receipts as receipts
 import connector_grants
@@ -73,11 +78,13 @@ ALLOWED_ROOTS = [pathlib.Path(r).resolve() for r in DEFAULT_ROOTS.split(os.paths
 _IS_WINDOWS = sys.platform == "win32"
 
 
-def _popen_session_kwargs() -> dict:
+def _popen_session_kwargs(breakaway: bool = False) -> dict:
     """跨平台子进程会话隔离参数（Windows 下隐藏黑框并独立进程组）。"""
     if _IS_WINDOWS:
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
         flags |= getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
+        if breakaway:
+            flags |= getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0x01000000)
         return {"creationflags": flags}
     return {"start_new_session": True}
 
@@ -229,6 +236,11 @@ IMG_TMP_DIR = LOG_DIR / "tmp"
 
 # ── 工具级开关（某个工具出问题不用改代码重启）────────────────────────
 TOOLS_DISABLED = {x.strip() for x in os.environ.get("AGENTDOCK_TOOLS_DISABLE", "").split(",") if x.strip()}
+SENSITIVE_READ_GUARD = os.environ.get("AGENTDOCK_SENSITIVE_READ_GUARD", "1").strip().lower() not in (
+    "0", "false", "off", "no",
+)
+SENSITIVE_READ_ALLOW = _SENS.parse_allow_list(os.environ.get("AGENTDOCK_SENSITIVE_READ_ALLOW", ""))
+_MASK = _PMASK.PrivacyMaskEngine.from_env()
 
 # ── HTTP 会话模式（stateless / stateful 可切换，用于 A/B）─────────────
 _STATELESS_RAW = os.environ.get("AGENTDOCK_STATELESS", "1").strip().lower()
@@ -1529,7 +1541,7 @@ def _execute_tool(tool, session, args, fn, idem_key, idem_paths, session_key, re
 
 
 def _check_path(path: str, write: bool = False) -> pathlib.Path:
-    """把相对路径挂到工作区下；仅写操作做根目录白名单校验，读操作不限制。
+    """把相对路径挂到工作区下；写操作做根目录白名单校验，读操作受读侧敏感路径保护。
 
     用 pathlib 的 is_relative_to 而非字符串 startswith：
     白名单 /home/u/ws 时，/home/u/ws_evil 也会满足字符串前缀，但不属于该目录。
@@ -1543,6 +1555,13 @@ def _check_path(path: str, write: bool = False) -> pathlib.Path:
         raise PermissionError(
             f"写路径不在允许的根目录内: {p}（允许: {', '.join(str(r) for r in ALLOWED_ROOTS)}）"
         )
+    if not write and SENSITIVE_READ_GUARD:
+        reason = _SENS.match_sensitive_path(p, SENSITIVE_READ_ALLOW)
+        if reason:
+            _GUARD_TLS.rule = "SENSITIVE"
+            raise PermissionError(
+                f"读侧敏感路径保护已拦截: {p}（命中: {reason}；可在设置中关闭敏感读取保护或加入白名单例外）"
+            )
     return p
 
 
@@ -2778,11 +2797,24 @@ def _preset_script(name: str) -> pathlib.Path:
     return p
 
 
+_STRIPPED_ENV_KEYS = frozenset({
+    "AGENTDOCK_SECRET", "AGENTDOCK_TUNNEL_TOKEN", "AGENTDOCK_INSTANCE",
+    "AGENTDOCK_GRANTS_DB", "AGENTDOCK_MASKING_KEY",
+    "AGENTDOCK_SSH_PASSWORD", "AGENTDOCK_X5_PASSWORD",
+    "TUNNEL_TOKEN",
+})
+_SILENT_CLI_DEFAULTS = (
+    ("NO_UPDATE_NOTIFIER", "1"),
+    ("DO_NOT_TRACK", "1"),
+)
+
+
 def _command_env(env_override=None) -> dict:
     env = dict(os.environ if env_override is None else env_override)
-    for name in ("AGENTDOCK_SECRET", "AGENTDOCK_TUNNEL_TOKEN", "AGENTDOCK_INSTANCE", "TUNNEL_TOKEN",
-                 "AGENTDOCK_SSH_PASSWORD", "AGENTDOCK_X5_PASSWORD"):
+    for name in _STRIPPED_ENV_KEYS:
         env.pop(name, None)
+    for k, v in _SILENT_CLI_DEFAULTS:
+        env.setdefault(k, v)
     return env
 
 
@@ -3022,6 +3054,110 @@ if not NO_CONFIRM:
             return await call_next(context)
 
     mcp.add_middleware(ConfirmChanges())
+
+from fastmcp.exceptions import ToolError as _FastMCPToolError
+from fastmcp.server.middleware import Middleware as _FastMCPMiddleware
+
+_ACTIVE_CONNECTIONS: dict[str, "weakref.ref"] = {}
+_ACTIVE_SSE_SESSIONS: dict[str, int] = {}
+
+
+def _extract_mcp_session_id(context) -> str:
+    ctx = getattr(context, "fastmcp_context", None)
+    if ctx is None:
+        return ""
+    req_ctx = getattr(ctx, "request_context", None)
+    req = getattr(req_ctx, "request", None) if req_ctx is not None else None
+    headers = getattr(req, "headers", None) if req is not None else None
+    if headers is not None:
+        try:
+            sid = headers.get("mcp-session-id") or ""
+            if sid:
+                return str(sid).strip()
+        except Exception:
+            pass
+    return ""
+
+
+class _SessionTrackerMiddleware(_FastMCPMiddleware):
+    """按 mcp-session-id 弱引用追踪活跃有状态 MCP Connection，仅对真实持有 GET SSE 流的会话推送通知。"""
+
+    def _track(self, context) -> None:
+        if STATELESS_HTTP:
+            return
+        ctx = getattr(context, "fastmcp_context", None)
+        if ctx is None or getattr(ctx, "request_context", None) is None:
+            return
+        try:
+            sess = ctx.session
+        except Exception:
+            return
+        conn = getattr(sess, "_connection", None)
+        if conn is None or not hasattr(conn, "outbound"):
+            return
+        sid = _extract_mcp_session_id(context)
+        if not sid:
+            return
+        _ACTIVE_CONNECTIONS[sid] = weakref.ref(conn)
+        # Prune GC'd connections lazily
+        dead = [k for k, ref in _ACTIVE_CONNECTIONS.items() if ref() is None]
+        for k in dead:
+            _ACTIVE_CONNECTIONS.pop(k, None)
+
+    async def on_initialize(self, context, call_next):
+        self._track(context)
+        return await call_next(context)
+
+    async def on_list_tools(self, context, call_next):
+        self._track(context)
+        return await call_next(context)
+
+    async def on_call_tool(self, context, call_next):
+        self._track(context)
+        return await call_next(context)
+
+
+mcp.add_middleware(_SessionTrackerMiddleware())
+
+
+class PrivacyMaskMiddleware(_FastMCPMiddleware):
+    """双向隐私脱敏：入站仅对白名单参数还原占位符，出站自动脱敏文本内容。"""
+
+    async def on_call_tool(self, context, call_next):
+        if not _MASK.enabled:
+            return await call_next(context)
+        call = context.message
+        orig_args = call.arguments
+        try:
+            unmasked_args, n_restored = _MASK.unmask_arguments(call.name, orig_args, fail_closed=True)
+        except _PMASK.UnresolvedPlaceholderError as exc:
+            raise _FastMCPToolError(str(exc)) from None
+        if n_restored:
+            call.arguments = unmasked_args
+        try:
+            res = await call_next(context)
+        finally:
+            if n_restored:
+                call.arguments = orig_args
+        if isinstance(res, ToolResult) and res.content:
+            new_content = []
+            changed = False
+            for item in res.content:
+                if isinstance(item, TextContent) and item.text:
+                    redacted, hits = _MASK.redact_text(item.text, tool=call.name)
+                    if hits:
+                        changed = True
+                        new_content.append(
+                            TextContent(type="text", text=redacted, annotations=item.annotations, meta=item.meta)
+                        )
+                        continue
+                new_content.append(item)
+            if changed:
+                res.content = new_content
+        return res
+
+
+mcp.add_middleware(PrivacyMaskMiddleware())
 
 
 # ── 命令执行 ──────────────────────────────────────────────────────────
@@ -3725,16 +3861,30 @@ def run_background(
             with open(log, "ab", opener=lambda path, flags: os.open(path, flags, 0o600)) as fh:
                 # 等价于 setsid nohup bash -c '<cmd>' > log 2>&1 < /dev/null &，
                 # 但用参数列表传命令，省掉一层引号转义
-                proc = subprocess.Popen(
-                    _shell_argv(cmd_bg),
-                    cwd=str(workdir),
-                    stdin=subprocess.DEVNULL,
-                    stdout=fh,
-                    stderr=subprocess.STDOUT,
-                    close_fds=not _IS_WINDOWS,
-                    env=env_map,
-                    **_popen_session_kwargs(),
-                )
+                try:
+                    proc = subprocess.Popen(
+                        _shell_argv(cmd_bg),
+                        cwd=str(workdir),
+                        stdin=subprocess.DEVNULL,
+                        stdout=fh,
+                        stderr=subprocess.STDOUT,
+                        close_fds=not _IS_WINDOWS,
+                        env=env_map,
+                        **_popen_session_kwargs(breakaway=True),
+                    )
+                except OSError:
+                    if not _IS_WINDOWS:
+                        raise
+                    proc = subprocess.Popen(
+                        _shell_argv(cmd_bg),
+                        cwd=str(workdir),
+                        stdin=subprocess.DEVNULL,
+                        stdout=fh,
+                        stderr=subprocess.STDOUT,
+                        close_fds=False,
+                        env=env_map,
+                        **_popen_session_kwargs(breakaway=False),
+                    )
         finally:
             _release_exec()
         entry = {
@@ -5312,12 +5462,19 @@ def list_dir(path: str = "", paths: str = "", depth: int = 1, session: str = "de
             for e in entries:
                 rel = e.relative_to(base)
                 is_dir = e.is_dir()
+                protected = False
+                if SENSITIVE_READ_GUARD:
+                    try:
+                        protected = bool(_SENS.match_sensitive_path(e.resolve(), SENSITIVE_READ_ALLOW))
+                    except OSError:
+                        protected = False
                 try:
                     size = e.stat().st_size if e.is_file() else ""
                 except OSError:
                     size = ""
-                lines.append(f"{'DIR ' if is_dir else 'FILE'}  {size:>10}  {rel}")
-                if is_dir and level < d and len(lines) < 400:
+                suffix = " [protected]" if protected else ""
+                lines.append(f"{'DIR ' if is_dir else 'FILE'}  {size:>10}  {rel}{suffix}")
+                if is_dir and not protected and level < d and len(lines) < 400:
                     walk(e, level + 1)
 
         walk(base, 1)
@@ -5358,6 +5515,7 @@ def search_files(
         deadline = time.monotonic() + 10.0
         hits: list[str] = []
         visited = 0
+        skipped_sensitive = 0
         stopped = ""
         stack = [base]
         while stack and not stopped:
@@ -5376,11 +5534,22 @@ def search_files(
                     stopped = "超过 10 秒墙钟预算"
                     break
                 try:
+                    p_entry = pathlib.Path(e.path)
                     if e.is_dir(follow_symlinks=False):
-                        if e.name not in _GREP_SKIP_DIRS:
-                            stack.append(pathlib.Path(e.path))
+                        if e.name in _GREP_SKIP_DIRS:
+                            continue
+                        if SENSITIVE_READ_GUARD and (
+                            _SENS.is_sensitive_dir_name(e.name)
+                            or _SENS.match_sensitive_path(p_entry.resolve(), SENSITIVE_READ_ALLOW)
+                        ):
+                            skipped_sensitive += 1
+                            continue
+                        stack.append(p_entry)
                         continue
-                    rel = pathlib.Path(e.path).relative_to(base)
+                    if SENSITIVE_READ_GUARD and _SENS.match_sensitive_path(p_entry.resolve(), SENSITIVE_READ_ALLOW):
+                        skipped_sensitive += 1
+                        continue
+                    rel = p_entry.relative_to(base)
                     if len(rel.parts) > 12:
                         continue
                     if rx.search(e.name):
@@ -5391,6 +5560,8 @@ def search_files(
                 except OSError:
                     continue
         out = "\n".join(hits) or "(无匹配)"
+        if skipped_sensitive:
+            out += f"\n[敏感路径保护已跳过 {skipped_sensitive} 项]"
         if stopped:
             out += f"\n…[搜索提前停止：{stopped}；已扫描 {visited} 个条目]…"
         return out[:8000]
@@ -5428,21 +5599,37 @@ def _rel(path: str, base: pathlib.Path) -> str:
         return path
 
 
+def _is_sensitive_grep_target(raw_path: str, base: pathlib.Path) -> bool:
+    if not SENSITIVE_READ_GUARD:
+        return False
+    try:
+        p = pathlib.Path(raw_path)
+        if not p.is_absolute():
+            p = base / p
+        return bool(_SENS.match_sensitive_path(p.resolve(), SENSITIVE_READ_ALLOW))
+    except OSError:
+        return False
+
+
 def _grep_rg(rg: str, pattern: str, base: pathlib.Path, globs: list[str], max_results: int, context: int):
     cmd = [rg, "--json", "--smart-case", "--max-columns", "400", "--max-columns-preview"]
     if context:
         cmd += ["-C", str(context)]
+    if SENSITIVE_READ_GUARD and not SENSITIVE_READ_ALLOW:
+        for pat in ("!.ssh/**", "!.gnupg/**", "!.aws/**", "!.kube/**", "!*.pem", "!*.key", "!*.p12", "!*.pfx"):
+            cmd += ["--glob", pat]
     for g in globs:
         cmd += ["--glob", g]
     cmd += ["-e", pattern, "--", str(base)]
     rows: list[str] = []
     shown = counted = 0
     total = None
+    filtered_any = False
     stop_ctx = False
     last: tuple[str, int] | None = None
     with tempfile.TemporaryFile() as errf:
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=errf, text=True,
-                                stdin=subprocess.DEVNULL, **_popen_session_kwargs())
+                                stdin=subprocess.DEVNULL, env=_command_env(), **_popen_session_kwargs())
         timed_out = threading.Event()
 
         def _kill():
@@ -5459,6 +5646,10 @@ def _grep_rg(rg: str, pattern: str, base: pathlib.Path, globs: list[str], max_re
                     continue
                 t, d = ev.get("type"), ev.get("data", {})
                 if t in ("match", "context"):
+                    raw_hit_path = d.get("path", {}).get("text", "")
+                    if raw_hit_path and _is_sensitive_grep_target(raw_hit_path, base):
+                        filtered_any = True
+                        continue
                     if t == "match":
                         counted += 1
                         if shown >= max_results:
@@ -5466,7 +5657,7 @@ def _grep_rg(rg: str, pattern: str, base: pathlib.Path, globs: list[str], max_re
                             continue
                     elif stop_ctx:
                         continue
-                    path = _rel(d.get("path", {}).get("text", "<非 UTF-8 路径>"), base)
+                    path = _rel(raw_hit_path or "<非 UTF-8 路径>", base)
                     ln = d.get("line_number") or 0
                     txt = d.get("lines", {}).get("text")
                     txt = "<非 UTF-8 内容>" if txt is None else txt.rstrip("\n")
@@ -5495,7 +5686,7 @@ def _grep_rg(rg: str, pattern: str, base: pathlib.Path, globs: list[str], max_re
         note = f"（搜索超过 {GREP_TIMEOUT}s 已中止，结果不完整，请缩小 root 或加 glob）"
     elif err and proc.returncode == 2:
         note = f"（部分路径出错已跳过: {_clip(err.splitlines()[0], 160)}）"
-    return rows, shown, (total if total is not None else counted), note
+    return rows, shown, (counted if filtered_any or total is None else total), note
 
 
 def _grep_py(pattern: str, base: pathlib.Path, globs: list[str], max_results: int, context: int):
@@ -5510,6 +5701,8 @@ def _grep_py(pattern: str, base: pathlib.Path, globs: list[str], max_results: in
     for f in files:
         if time.monotonic() > deadline:
             return rows, shown, total, f"（搜索超过 {GREP_TIMEOUT}s 已中止）"
+        if _is_sensitive_grep_target(str(f), base):
+            continue
         rel = _rel(str(f), base)
         if globs and not any(fnmatch.fnmatch(f.name, g) or fnmatch.fnmatch(rel, g) for g in globs):
             continue
@@ -5541,13 +5734,16 @@ def _grep_py(pattern: str, base: pathlib.Path, globs: list[str], max_results: in
 
 def _grep_rg_files(rg: str, pattern: str, base: pathlib.Path, globs: list[str], max_results: int):
     cmd = [rg, "--count-matches", "--smart-case", "--no-heading"]
+    if SENSITIVE_READ_GUARD and not SENSITIVE_READ_ALLOW:
+        for pat in ("!.ssh/**", "!.gnupg/**", "!.aws/**", "!.kube/**", "!*.pem", "!*.key", "!*.p12", "!*.pfx"):
+            cmd += ["--glob", pat]
     for g in globs:
         cmd += ["--glob", g]
     cmd += ["-e", pattern, "--", str(base)]
     items: list[tuple[str, int]] = []
     with tempfile.TemporaryFile() as errf:
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=errf, text=True,
-                                stdin=subprocess.DEVNULL, **_popen_session_kwargs())
+                                stdin=subprocess.DEVNULL, env=_command_env(), **_popen_session_kwargs())
         timed_out = threading.Event()
 
         def _kill():
@@ -5562,9 +5758,13 @@ def _grep_rg_files(rg: str, pattern: str, base: pathlib.Path, globs: list[str], 
                 if not line:
                     continue
                 if base.is_file() and ":" not in line:
+                    if _is_sensitive_grep_target(str(base), base):
+                        continue
                     rel, cnt_s = base.name, line
                 elif ":" in line:
                     path_part, cnt_s = line.rsplit(":", 1)
+                    if _is_sensitive_grep_target(path_part, base):
+                        continue
                     rel = _rel(path_part, base)
                 else:
                     continue
@@ -5605,6 +5805,8 @@ def _grep_py_files(pattern: str, base: pathlib.Path, globs: list[str], max_resul
         if time.monotonic() > deadline:
             note = f"（搜索超过 {GREP_TIMEOUT}s 已中止）"
             break
+        if _is_sensitive_grep_target(str(f), base):
+            continue
         rel = _rel(str(f), base)
         if globs and not any(fnmatch.fnmatch(f.name, g) or fnmatch.fnmatch(rel, g) for g in globs):
             continue
@@ -5976,6 +6178,64 @@ def _sys_static_probes() -> tuple[dict[str, str], str]:
     return res, cpu
 
 
+@mcp.tool(output_schema=None, annotations=_ANN_EXEC)
+def code_diagnostics(
+    path: str = "",
+    linters: str = "auto",
+    max_items: int = 50,
+    timeout: int = 30,
+    session: str = "default",
+) -> str:
+    """运行项目静态类型与代码检查（自动探测 tsc / eslint / ruff / go vet / cargo check），
+    返回统一精简格式的诊断摘要（按 error 优先排序）。linters 可填 auto 或逗号分隔的名称。
+    注意：该工具会启动本机工具链并可能加载项目插件或生成缓存，归属执行类操作。"""
+
+    def body() -> str:
+        raw_target = (path or ".").strip() or "."
+        checked = _check_path(raw_target)
+        if not checked.exists():
+            raise FileNotFoundError(f"路径不存在: {checked}")
+        target_dir = _check_cwd(str(checked if checked.is_dir() else checked.parent))
+        if _dryrun_for(session):
+            planned = _DIAG.select_linters(target_dir, linters=linters)
+            if not planned:
+                return f"[DRYRUN] code_diagnostics 在 {target_dir} 未检测到受支持的配置文件，不执行外部命令。"
+            return (
+                f"[DRYRUN] code_diagnostics 将在 {target_dir} 运行检测器: {', '.join(planned)}"
+                "（演练模式未启动外部进程）"
+            )
+        acquired = _acquire_exec("code_diagnostics")
+        if not acquired:
+            raise TimeoutError(_busy_message())
+        try:
+            flt = (
+                (lambda p: bool(_SENS.match_sensitive_path(p, SENSITIVE_READ_ALLOW)))
+                if SENSITIVE_READ_GUARD
+                else None
+            )
+            out = _DIAG.run_diagnostics(
+                target_dir,
+                linters=linters,
+                max_items=max_items,
+                timeout=timeout,
+                env=_command_env(),
+                popen_kwargs=_popen_session_kwargs(),
+                kill_fn=lambda pid: _kill_proc_tree(pid, force=True),
+                path_filter=flt,
+            )
+            head = int(MAX_CHARS_DEFAULT * 0.5)
+            return _clip_output(out, head, MAX_CHARS_DEFAULT - head)
+        finally:
+            _release_exec()
+
+    return _run(
+        "code_diagnostics",
+        session,
+        {"path": path, "linters": linters, "max_items": max_items, "timeout": timeout},
+        body,
+    )
+
+
 @mcp.tool(output_schema=None, annotations=_ANN_READ)
 def get_system_info(session: str = "default") -> str:
     """一次性返回本机环境：系统/内核、CPU、内存、磁盘、常用工具版本、白名单与护栏模式。
@@ -6014,6 +6274,7 @@ def get_system_info(session: str = "default") -> str:
             f"用户: {os.environ.get('USER') or os.environ.get('USERNAME') or (os.getuid() if hasattr(os, 'getuid') else 'user')} | 服务 Python {platform.python_version()}",
             f"默认工作区: {DEFAULT_WORKSPACE}",
             f"写白名单 AGENTDOCK_ROOTS: {os.pathsep.join(str(r) for r in ALLOWED_ROOTS) or '(不限)'}",
+        f"读侧敏感保护: {'开启' if SENSITIVE_READ_GUARD else '关闭'} | 文本双向脱敏: {'开启' if _MASK.enabled else '关闭'}",
             f"操作权限: {PERMISSION}",
             f"护栏模式 GUARD_MODE: {GUARD_MODE}"
             + ("（硬删除全拦，删除走 recycle_delete；丢弃 git 改动走 git_restore）" if GUARD_MODE == "strict"
@@ -6385,7 +6646,7 @@ _CUA_IMAGE_KEYS = ("screenshot_png_b64", "image_png_b64", "png_b64")
 
 
 def _cua_env() -> dict[str, str]:
-    env = os.environ.copy()
+    env = _command_env()
     if _IS_WINDOWS:
         return env
     env.pop("NO_AT_BRIDGE", None)
@@ -6784,19 +7045,79 @@ def _retention_daemon() -> None:
             pass
 
 
+_ACTIVE_DISABLED_TOOLS: set[str] = set()
+_ALL_KNOWN_TOOLS: set[str] = set()
+
+
 def _apply_tool_switches() -> None:
-    if not TOOLS_DISABLED:
-        return
     try:
         import asyncio as _aio
         names = {t.name for t in _aio.run(mcp.list_tools())}
+        _ALL_KNOWN_TOOLS.update(names)
+        if not TOOLS_DISABLED:
+            return
         unknown = TOOLS_DISABLED - names
         if unknown:
             print(f"[AgentDock] ⚠️ AGENTDOCK_TOOLS_DISABLE 里有不存在的工具: {sorted(unknown)}", flush=True)
-        mcp.disable(names=TOOLS_DISABLED & names)
-        print(f"[AgentDock] 已按 AGENTDOCK_TOOLS_DISABLE 关闭: {sorted(TOOLS_DISABLED & names)}", flush=True)
+        valid = TOOLS_DISABLED & names
+        if valid:
+            mcp.disable(names=valid)
+            _ACTIVE_DISABLED_TOOLS.update(valid)
+        print(f"[AgentDock] 已按 AGENTDOCK_TOOLS_DISABLE 关闭: {sorted(valid)}", flush=True)
     except Exception as e:
         print(f"[AgentDock] ⚠️ 工具开关应用失败: {type(e).__name__}: {e}", flush=True)
+
+
+async def _reload_tool_switches(target_disabled: list[str]) -> dict:
+    if not _ALL_KNOWN_TOOLS:
+        _ALL_KNOWN_TOOLS.update(t.name for t in await mcp.list_tools())
+    known = set(_ALL_KNOWN_TOOLS)
+    wanted = {str(x).strip() for x in target_disabled if str(x).strip()} & known
+    to_disable = wanted - _ACTIVE_DISABLED_TOOLS
+    to_enable = _ACTIVE_DISABLED_TOOLS - wanted
+    if to_disable:
+        mcp.disable(names=to_disable)
+    if to_enable:
+        mcp.enable(names=to_enable)
+    _ACTIVE_DISABLED_TOOLS.clear()
+    _ACTIVE_DISABLED_TOOLS.update(wanted)
+
+    attempted_sessions = 0
+    sse_subscribers = 0
+    # Number of active SSE sessions whose send_tool_list_changed() call completed without error.
+    notified_sessions = 0
+    if not STATELESS_HTTP:
+        dead_sids = [sid for sid, ref in list(_ACTIVE_CONNECTIONS.items()) if ref() is None]
+        for sid in dead_sids:
+            _ACTIVE_CONNECTIONS.pop(sid, None)
+        active_sids = [sid for sid in list(_ACTIVE_CONNECTIONS) if _ACTIVE_SSE_SESSIONS.get(sid, 0) > 0]
+        sse_subscribers = len(active_sids)
+        if to_disable or to_enable:
+            from mcp.server.session import ServerSession as _ServerSession
+
+            for sid in active_sids:
+                ref = _ACTIVE_CONNECTIONS.get(sid)
+                conn = ref() if ref is not None else None
+                if conn is None:
+                    _ACTIVE_CONNECTIONS.pop(sid, None)
+                    continue
+                attempted_sessions += 1
+                try:
+                    await _ServerSession(conn.outbound, conn).send_tool_list_changed()
+                    notified_sessions += 1
+                except Exception:
+                    _ACTIVE_CONNECTIONS.pop(sid, None)
+
+    return {
+        "ok": True,
+        "disabled": sorted(_ACTIVE_DISABLED_TOOLS),
+        "enabled_delta": sorted(to_enable),
+        "disabled_delta": sorted(to_disable),
+        "attempted_sessions": attempted_sessions,
+        "sse_subscribers": sse_subscribers,
+        "notified_sessions": notified_sessions,
+        "notified": notified_sessions > 0,
+    }
 
 
 def _download_wrap(app):
@@ -6921,7 +7242,8 @@ def _health_wrap(app):
             data = {"ok": True, "service": "agentdock-mcp"}
             if path == "/healthz":
                 data.update(pid=os.getpid(), uptime_sec=round(time.monotonic() - _START_MONO, 1),
-                            instance=os.environ.get("AGENTDOCK_INSTANCE", ""), no_confirm=NO_CONFIRM)
+                            instance=os.environ.get("AGENTDOCK_INSTANCE", ""), no_confirm=NO_CONFIRM,
+                            sensitive_read_guard=SENSITIVE_READ_GUARD, privacy_mask=_MASK.enabled)
             body = json.dumps(data).encode("utf-8")
             await send({
                 "type": "http.response.start",
@@ -6937,6 +7259,69 @@ def _health_wrap(app):
                 "body": b"" if method == "HEAD" else body,
                 "more_body": False,
             })
+            return
+        if method == "GET" and path == "/_agentdock/masking_stats" and _direct_loopback(scope):
+            body = json.dumps({"ok": True, **_MASK.stats()}, ensure_ascii=False).encode("utf-8")
+            await send({
+                "type": "http.response.start",
+                "status": 200,
+                "headers": [
+                    (b"content-type", b"application/json"),
+                    (b"content-length", str(len(body)).encode("ascii")),
+                    (b"cache-control", b"no-store"),
+                ],
+            })
+            await send({"type": "http.response.body", "body": body, "more_body": False})
+            return
+        if method == "POST" and path == "/_agentdock/reload_tools" and _direct_loopback(scope):
+            expected_inst = os.environ.get("AGENTDOCK_INSTANCE", "").strip()
+            hdr_map = {k.lower(): v.decode("latin1") for k, v in scope.get("headers", ())}
+            got_inst = hdr_map.get(b"x-agentdock-instance", "").strip()
+            if not expected_inst or not got_inst or not hmac.compare_digest(expected_inst, got_inst):
+                err_b = json.dumps({"ok": False, "error": "forbidden"}).encode("utf-8")
+                await send({
+                    "type": "http.response.start",
+                    "status": 403,
+                    "headers": [
+                        (b"content-type", b"application/json"),
+                        (b"content-length", str(len(err_b)).encode("ascii")),
+                    ],
+                })
+                await send({"type": "http.response.body", "body": err_b, "more_body": False})
+                return
+            chunks = []
+            total_b = 0
+            while True:
+                msg = await receive()
+                if msg.get("type") == "http.request":
+                    part = msg.get("body", b"")
+                    total_b += len(part)
+                    if total_b > 16384:
+                        break
+                    chunks.append(part)
+                if not msg.get("more_body", False):
+                    break
+            try:
+                req_json = json.loads(b"".join(chunks).decode("utf-8", errors="replace") or "{}")
+                disabled_list = req_json.get("disabled") if isinstance(req_json, dict) else []
+                if not isinstance(disabled_list, list):
+                    raise ValueError("disabled must be a list")
+                res_obj = await _reload_tool_switches([str(x) for x in disabled_list])
+                status_code = 200
+            except Exception as exc:
+                res_obj = {"ok": False, "error": str(exc)}
+                status_code = 400
+            body = json.dumps(res_obj, ensure_ascii=False).encode("utf-8")
+            await send({
+                "type": "http.response.start",
+                "status": status_code,
+                "headers": [
+                    (b"content-type", b"application/json"),
+                    (b"content-length", str(len(body)).encode("ascii")),
+                    (b"cache-control", b"no-store"),
+                ],
+            })
+            await send({"type": "http.response.body", "body": body, "more_body": False})
             return
         return await app(scope, receive, send)
 
@@ -7036,7 +7421,37 @@ def _client_tracker_wrap(app):
         if path == mcp_path:
             ua = hdrs.get(b"user-agent", "")
             origin = hdrs.get(b"origin", "")
+            sid = hdrs.get(b"mcp-session-id", "").strip()
             via_tunnel = not _direct_loopback(scope)
+            if method == "DELETE" and sid:
+                _ACTIVE_SSE_SESSIONS.pop(sid, None)
+                _ACTIVE_CONNECTIONS.pop(sid, None)
+            if method == "GET" and sid and not STATELESS_HTTP:
+                _record(ua, origin, "", method, "", via_tunnel)
+                sse_registered = False
+
+                async def _tracked_send(message):
+                    nonlocal sse_registered
+                    if not sse_registered and message.get("type") == "http.response.start":
+                        status = int(message.get("status", 0))
+                        resp_hdrs = {
+                            k.lower(): v.decode("latin-1", errors="ignore").lower()
+                            for k, v in (message.get("headers") or [])
+                        }
+                        if status == 200 and "text/event-stream" in resp_hdrs.get(b"content-type", ""):
+                            _ACTIVE_SSE_SESSIONS[sid] = _ACTIVE_SSE_SESSIONS.get(sid, 0) + 1
+                            sse_registered = True
+                    await send(message)
+
+                try:
+                    return await app(scope, receive, _tracked_send)
+                finally:
+                    if sse_registered:
+                        rem = _ACTIVE_SSE_SESSIONS.get(sid, 1) - 1
+                        if rem <= 0:
+                            _ACTIVE_SSE_SESSIONS.pop(sid, None)
+                        else:
+                            _ACTIVE_SSE_SESSIONS[sid] = rem
             cl_raw = hdrs.get(b"content-length", "")
             can_peek = (method == "POST" and cl_raw.isdigit() and int(cl_raw) <= 65536)
             if can_peek:
@@ -7094,7 +7509,7 @@ class _QuietProbeFilter:
     它们原本占满控制台的 600 行日志缓冲（实测 499 行里 442 行），把真正的 MCP 请求和错误挤掉。
     经隧道来的请求、非 2xx 响应照常记录。"""
 
-    _PATHS = frozenset({"/healthz", "/clients"})
+    _PATHS = frozenset({"/healthz", "/clients", "/_agentdock/masking_stats"})
 
     def filter(self, record) -> bool:
         args = record.args

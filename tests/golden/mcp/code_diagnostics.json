@@ -1,0 +1,37 @@
+{
+  "tool": "code_diagnostics",
+  "cases": [
+    {
+      "case": "empty_dir_auto",
+      "args": {
+        "path": "diag_empty"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "[code_diagnostics] 目录: <TMP>/ws/diag_empty",
+            "未检测到受支持的项目配置文件（tsc / eslint / ruff / go vet / cargo）。"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "invalid_linter",
+      "args": {
+        "path": "diag_empty",
+        "linters": "nonexistent_linter"
+      },
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "lines": [
+            "ERROR [ValueError] 不支持的检测器: nonexistent_linter（支持: tsc, eslint, ruff, govet, cargo）"
+          ]
+        }
+      ]
+    }
+  ]
+}
