@@ -6,6 +6,7 @@ import os
 import pathlib
 import shutil
 import subprocess
+import sys
 import threading
 import webbrowser
 from typing import Any, Callable, Optional
@@ -142,13 +143,16 @@ def run_tray_probe() -> int:
     backend, reason = select_tray_backend()
     if backend == "win32":
         ok, detail = probe_win32_tray()
-        print(f"TRAY_BACKEND=win32 ({detail})", flush=True)
+        if sys.stdout is not None:
+            print(f"TRAY_BACKEND=win32 ({detail})", flush=True)
         return 0 if ok else 1
     if backend == "sni":
         ok, detail = probe_linux_sni_tray(_RESTART_ACTIONS)
-        print(f"TRAY_BACKEND=sni ({detail})", flush=True)
+        if sys.stdout is not None:
+            print(f"TRAY_BACKEND=sni ({detail})", flush=True)
         return 0 if ok else 1
-    print(f"TRAY_BACKEND={backend}" + (f" ({reason})" if reason else ""), flush=True)
+    if sys.stdout is not None:
+        print(f"TRAY_BACKEND={backend}" + (f" ({reason})" if reason else ""), flush=True)
     return 0
 
 

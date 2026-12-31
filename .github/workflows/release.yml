@@ -107,9 +107,9 @@ jobs:
         shell: pwsh
         run: |
           if ($IsWindows) {
-            & dist/AgentDock/AgentDock.exe --help
+            & dist/AgentDock/AgentDock.exe --help | Out-Host
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            & dist/AgentDock/AgentDock.exe --probe-tray-backend
+            & dist/AgentDock/AgentDock.exe --probe-tray-backend | Out-Host
           } else {
             ./dist/AgentDock/AgentDock --help
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

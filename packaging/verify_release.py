@@ -103,7 +103,16 @@ def verify(args, root):
     if sys.platform.startswith("linux"):
         check_shims(scripts, interpreter, ws, env)
     if args.frozen:
-        subprocess.run(cmd + ["--probe-tray-backend"], cwd=ws, env=env, check=True, timeout=30)
+        probe_res = subprocess.run(
+            cmd + ["--probe-tray-backend"], cwd=ws, env=env, capture_output=True, text=True, timeout=30
+        )
+        if probe_res.stdout.strip():
+            print(probe_res.stdout.strip())
+        if probe_res.returncode != 0:
+            raise RuntimeError(
+                f"native tray backend probe failed (rc={probe_res.returncode}): "
+                f"stdout={probe_res.stdout!r} stderr={probe_res.stderr!r}"
+            )
         print("PASS native tray backend probe")
     ctrl, gateway = port(), port()
     while gateway == ctrl:

@@ -892,6 +892,14 @@ class P1NativeTrayAndConfigTests(unittest.TestCase):
         self.assertEqual(json.loads(env["AGENTDOCK_PRIVACY_MASK_ALLOW"]), ["sk-allow"])
         self.assertEqual(env["AGENTDOCK_TOOLS_DISABLE"], "ssh_x5")
 
+    @unittest.skipUnless(platform_compat.IS_WINDOWS, "requires Windows Win32 tray APIs")
+    def test_real_win32_tray_probe_roundtrip(self):
+        from agentdock_desktop import tray_win32
+
+        ok, detail = tray_win32.probe_win32_tray()
+        self.assertTrue(ok, detail)
+        self.assertIn("win32", detail)
+
     @unittest.skipUnless(platform_compat.IS_LINUX and shutil.which("dbus-run-session"), "requires Linux + dbus-run-session")
     def test_real_dbus_sni_tray_probe_roundtrip(self):
         env = dict(os.environ, DISPLAY=":0")
