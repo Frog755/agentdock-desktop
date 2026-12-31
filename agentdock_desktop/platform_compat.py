@@ -90,6 +90,157 @@ def subprocess_kwargs(detached: bool = False) -> dict:
     return {"start_new_session": True}
 
 
+class ChildJobHandle:
+    """Windows Job Object (KILL_ON_JOB_CLOSE) lifetime guard; no-op on non-Windows."""
+
+    def __init__(self, handle: int = 0) -> None:
+        self._handle = int(handle or 0)
+
+    @property
+    def active(self) -> bool:
+        return self._handle != 0
+
+    def close(self) -> None:
+        h = self._handle
+        if not h:
+            return
+        self._handle = 0
+        if IS_WINDOWS:
+            try:
+                import ctypes
+                ctypes.windll.kernel32.CloseHandle(ctypes.c_void_p(h))
+            except Exception:
+                pass
+
+
+def bind_child_job_with_error(pid: int, *, allow_breakaway: bool = False) -> tuple[ChildJobHandle, str]:
+    """Bind *pid* to a Windows Job Object with KILL_ON_JOB_CLOSE; returns (handle, error_detail)."""
+    if not IS_WINDOWS or pid <= 0:
+        return ChildJobHandle(0), ""
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class _IO_COUNTERS(ctypes.Structure):
+            _fields_ = [
+                ("ReadOperationCount", ctypes.c_uint64),
+                ("WriteOperationCount", ctypes.c_uint64),
+                ("OtherOperationCount", ctypes.c_uint64),
+                ("ReadTransferCount", ctypes.c_uint64),
+                ("WriteTransferCount", ctypes.c_uint64),
+                ("OtherTransferCount", ctypes.c_uint64),
+            ]
+
+        class _JOBOBJECT_BASIC_LIMIT_INFORMATION(ctypes.Structure):
+            _fields_ = [
+                ("PerProcessUserTimeLimit", ctypes.c_int64),
+                ("PerJobUserTimeLimit", ctypes.c_int64),
+                ("LimitFlags", wintypes.DWORD),
+                ("MinimumWorkingSetSize", ctypes.c_size_t),
+                ("MaximumWorkingSetSize", ctypes.c_size_t),
+                ("ActiveProcessLimit", wintypes.DWORD),
+                ("Affinity", ctypes.c_size_t),
+                ("PriorityClass", wintypes.DWORD),
+                ("SchedulingClass", wintypes.DWORD),
+            ]
+
+        class _JOBOBJECT_EXTENDED_LIMIT_INFORMATION(ctypes.Structure):
+            _fields_ = [
+                ("BasicLimitInformation", _JOBOBJECT_BASIC_LIMIT_INFORMATION),
+                ("IoInfo", _IO_COUNTERS),
+                ("ProcessMemoryLimit", ctypes.c_size_t),
+                ("JobMemoryLimit", ctypes.c_size_t),
+                ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                ("PeakJobMemoryUsed", ctypes.c_size_t),
+            ]
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
+        kernel32.CreateJobObjectW.restype = ctypes.c_void_p
+        kernel32.SetInformationJobObject.argtypes = [
+            ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD,
+        ]
+        kernel32.SetInformationJobObject.restype = wintypes.BOOL
+        kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel32.OpenProcess.restype = ctypes.c_void_p
+        kernel32.AssignProcessToJobObject.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        kernel32.AssignProcessToJobObject.restype = wintypes.BOOL
+        kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+        kernel32.CloseHandle.restype = wintypes.BOOL
+
+        job = kernel32.CreateJobObjectW(None, None)
+        if not job:
+            return ChildJobHandle(0), f"CreateJobObjectW error={ctypes.get_last_error()}"
+
+        JOB_OBJECT_LIMIT_BREAKAWAY_OK = 0x00000800
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
+        JobObjectExtendedLimitInformation = 9
+        PROCESS_TERMINATE = 0x0001
+        PROCESS_SET_QUOTA = 0x0100
+
+        info = _JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
+        flags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        if allow_breakaway:
+            flags |= JOB_OBJECT_LIMIT_BREAKAWAY_OK
+        info.BasicLimitInformation.LimitFlags = flags
+
+        if not kernel32.SetInformationJobObject(
+            job, JobObjectExtendedLimitInformation, ctypes.byref(info), ctypes.sizeof(info),
+        ):
+            err = ctypes.get_last_error()
+            kernel32.CloseHandle(job)
+            return ChildJobHandle(0), f"SetInformationJobObject error={err}"
+
+        proc = kernel32.OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, False, int(pid))
+        if not proc:
+            err = ctypes.get_last_error()
+            kernel32.CloseHandle(job)
+            return ChildJobHandle(0), f"OpenProcess error={err}"
+        try:
+            if not kernel32.AssignProcessToJobObject(job, proc):
+                err = ctypes.get_last_error()
+                kernel32.CloseHandle(job)
+                return ChildJobHandle(0), f"AssignProcessToJobObject error={err}"
+        finally:
+            kernel32.CloseHandle(proc)
+
+        return ChildJobHandle(int(job)), ""
+    except Exception as exc:
+        return ChildJobHandle(0), f"{type(exc).__name__}: {exc}"
+
+
+def bind_child_job(pid: int, *, allow_breakaway: bool = False) -> ChildJobHandle:
+    """Bind *pid* to a Windows Job Object with KILL_ON_JOB_CLOSE so orphans cannot survive parent crashes."""
+    handle, _err = bind_child_job_with_error(pid, allow_breakaway=allow_breakaway)
+    return handle
+
+
+def kill_single_process(pid: int, force: bool = False, timeout: float = 3.0) -> None:
+    """Terminate only *pid* (without /T tree walk on Windows) so breakaway background tasks survive."""
+    if pid <= 0:
+        return
+    if IS_WINDOWS:
+        args = ["taskkill", "/PID", str(pid)]
+        if force:
+            args.insert(1, "/F")
+        try:
+            subprocess.run(
+                args,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=max(2.0, timeout),
+                **subprocess_kwargs(),
+            )
+        except Exception:
+            pass
+        return
+    sig = signal.SIGKILL if force else signal.SIGTERM
+    try:
+        os.kill(pid, sig)
+    except OSError:
+        pass
+
+
 def kill_process_tree(pid: int, force: bool = False, timeout: float = 3.0) -> None:
     """Terminate a child process tree gracefully, then force-kill if needed."""
     if pid <= 0:

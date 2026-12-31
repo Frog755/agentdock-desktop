@@ -117,6 +117,14 @@ class AgentDockConfig:
     stateless_http: bool = True
     max_chars: int = 16000
     sandbox: str = ""  # "" | "bwrap" (Linux only)
+    sensitive_read_guard: bool = True
+    sensitive_read_allow: list[str] = field(default_factory=list)
+    privacy_mask_enabled: bool = False
+    privacy_mask_personal: bool = False
+    privacy_mask_unmask_inbound: bool = True
+    privacy_mask_words: list[str] = field(default_factory=list)
+    privacy_mask_allow: list[str] = field(default_factory=list)
+    tools_disable: list[str] = field(default_factory=list)
     tunnel_mode: str = "quick"  # "named_token" | "named_config" | "quick" | "off"
     tunnel_token: str = ""
     tunnel_name: str = ""
@@ -329,6 +337,24 @@ def _sanitize_roots(raw: Any) -> list[str]:
     return []
 
 
+def _sanitize_str_list(raw: Any, sep: str = ",") -> list[str]:
+    if isinstance(raw, list):
+        return [str(x).strip() for x in raw if isinstance(x, (str, pathlib.Path)) and str(x).strip()]
+    if isinstance(raw, str):
+        text = raw.strip()
+        if not text:
+            return []
+        if text.startswith("["):
+            try:
+                parsed = json.loads(text)
+                if isinstance(parsed, list):
+                    return [str(x).strip() for x in parsed if str(x).strip()]
+            except ValueError:
+                pass
+        return [x.strip() for x in text.replace("\n", sep).split(sep) if x.strip()]
+    return []
+
+
 def _sanitize_config_dict(raw: dict[str, Any]) -> AgentDockConfig:
     """Coerce and sanitize loaded config.json values into a valid AgentDockConfig.
 
@@ -339,6 +365,10 @@ def _sanitize_config_dict(raw: dict[str, Any]) -> AgentDockConfig:
         val = raw.get(f.name)
         if f.name == "roots":
             values[f.name] = _sanitize_roots(val)
+        elif f.name == "sensitive_read_allow":
+            values[f.name] = _sanitize_str_list(val, sep=os.pathsep)
+        elif f.name in ("privacy_mask_words", "privacy_mask_allow", "tools_disable"):
+            values[f.name] = _sanitize_str_list(val, sep=",")
         elif f.name in ENUM_CHOICES:
             values[f.name] = coerce_choice(f.name, val or f.default)
         elif f.name in _INT_RANGES:
@@ -414,6 +444,22 @@ def agentdock_env_vars(cfg: AgentDockConfig, *, include_sandbox: bool) -> dict[s
         env["AGENTDOCK_SANDBOX"] = cfg.sandbox or ""
     env["AGENTDOCK_DOMAIN"] = (cfg.public_domain if cfg.tunnel_mode in ("named_token", "named_config")
                                 and public_base_url(cfg.public_domain) else "")
+    if not cfg.sensitive_read_guard:
+        env["AGENTDOCK_SENSITIVE_READ_GUARD"] = "0"
+    if cfg.sensitive_read_allow:
+        env["AGENTDOCK_SENSITIVE_READ_ALLOW"] = os.pathsep.join(cfg.sensitive_read_allow)
+    if cfg.privacy_mask_enabled:
+        env["AGENTDOCK_PRIVACY_MASK"] = "1"
+    if cfg.privacy_mask_personal:
+        env["AGENTDOCK_PRIVACY_MASK_PERSONAL"] = "1"
+    if not cfg.privacy_mask_unmask_inbound:
+        env["AGENTDOCK_PRIVACY_MASK_UNMASK"] = "0"
+    if cfg.privacy_mask_words:
+        env["AGENTDOCK_PRIVACY_MASK_WORDS"] = json.dumps(cfg.privacy_mask_words, ensure_ascii=False)
+    if cfg.privacy_mask_allow:
+        env["AGENTDOCK_PRIVACY_MASK_ALLOW"] = json.dumps(cfg.privacy_mask_allow, ensure_ascii=False)
+    if cfg.tools_disable:
+        env["AGENTDOCK_TOOLS_DISABLE"] = ",".join(cfg.tools_disable)
     return env
 
 

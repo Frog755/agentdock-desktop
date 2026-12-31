@@ -5,6 +5,7 @@ from __future__ import annotations
 import collections
 import dataclasses
 import functools
+import hmac
 import http.client
 import json
 import math
@@ -26,6 +27,12 @@ from datetime import datetime
 from typing import Any, Callable, Optional
 
 from .tunnel_routes import edge_args
+from .net_probe import (
+    CancelStormTracker,
+    host_resolves_fakeip,
+    probe_https_direct_ip,
+    resolve_public_ipv4_doh,
+)
 from .changes import DESKTOP, IMMEDIATE, differences
 from .config import (
     AgentDockConfig,
@@ -36,7 +43,10 @@ from .config import (
     resolve_runtime_backend,
 )
 from .platform_compat import (
+    ChildJobHandle,
     IS_LINUX,
+    IS_WINDOWS,
+    bind_child_job_with_error,
     cloudflared_download_spec,
     find_cloudflared,
     get_bin_dir,
@@ -44,6 +54,7 @@ from .platform_compat import (
     get_data_dir,
     get_default_workspace,
     kill_process_tree,
+    kill_single_process,
     repo_root,
     server_script_path,
     subprocess_kwargs,
@@ -284,8 +295,28 @@ def _http_get_json(url: str, timeout: float = 2.5, headers: Optional[dict[str, s
 
 
 def _probe_public_healthz(url: str, timeout: float = 4.5) -> tuple[int, float, str]:
-    """Require the gateway's response, not a redirect or generic HTTP success page."""
-    code, data, ms = _http_get_json(url.rstrip("/") + "/_agentdock/healthz", timeout=timeout,
+    """Require the gateway's response, not a redirect or generic HTTP success page.
+
+    When system DNS resolves the public host to a Clash/Mihomo FakeIP (198.18.0.0/15),
+    resolve a real public IPv4 via DoH and probe it directly with TLS SNI so TUN/FakeIP
+    routing does not cause false-negative health alerts.
+    """
+    base = url.rstrip("/")
+    parsed = urllib.parse.urlparse(base)
+    host = parsed.hostname or ""
+    port = parsed.port or (80 if parsed.scheme == "http" else 443)
+    if parsed.scheme == "https" and host and host_resolves_fakeip(host, port):
+        ips = resolve_public_ipv4_doh(host, timeout=min(3.0, timeout))
+        if ips:
+            path = (parsed.path.rstrip("/") or "") + "/_agentdock/healthz"
+            code, data, ms = probe_https_direct_ip(
+                ips[0], host, port, path, timeout=timeout, headers={"Cache-Control": "no-cache"},
+            )
+            if _gateway_ok(code, data):
+                return code, ms, ""
+            return code, ms, str(data.get("error") or "未收到 AgentDock 网关的健康响应")[:160]
+
+    code, data, ms = _http_get_json(base + "/_agentdock/healthz", timeout=timeout,
                                     headers={"Cache-Control": "no-cache"})
     if _gateway_ok(code, data):
         return code, ms, ""
@@ -306,6 +337,18 @@ def is_port_in_use(port: int, host: str = "127.0.0.1") -> bool:
         return s.connect_ex((host, port)) == 0
 
 
+_OPTIONAL_LEGACY_ENV_KEYS = frozenset({
+    "AGENTDOCK_SENSITIVE_READ_GUARD",
+    "AGENTDOCK_SENSITIVE_READ_ALLOW",
+    "AGENTDOCK_PRIVACY_MASK",
+    "AGENTDOCK_PRIVACY_MASK_PERSONAL",
+    "AGENTDOCK_PRIVACY_MASK_UNMASK",
+    "AGENTDOCK_PRIVACY_MASK_WORDS",
+    "AGENTDOCK_PRIVACY_MASK_ALLOW",
+    "AGENTDOCK_TOOLS_DISABLE",
+})
+
+
 def sync_legacy_env(cfg: AgentDockConfig) -> Optional[pathlib.Path]:
     """Update managed AGENTDOCK_* keys inside ~/.config/agentdock/env in-place if systemd backend is used."""
     env_file = get_config_dir() / "env"
@@ -321,6 +364,10 @@ def sync_legacy_env(cfg: AgentDockConfig) -> Optional[pathlib.Path]:
             k = stripped.split("=", 1)[0].strip()
             if k in updates:
                 out.append(f"{k}={updates[k]}")
+                seen.add(k)
+                continue
+            if k in _OPTIONAL_LEGACY_ENV_KEYS:
+                out.append(f"{k}=")
                 seen.add(k)
                 continue
         out.append(line)
@@ -360,6 +407,7 @@ class AgentDockSupervisor:
         self._on_alert = on_alert
         self._server_proc: Optional[subprocess.Popen] = None
         self._tunnel_proc: Optional[subprocess.Popen] = None
+        self._jobs: dict[str, ChildJobHandle] = {}
         self._metrics_port: int = 20241
         self._live_quick_url: str = ""
         self._conn_meta: dict[int, dict[str, str]] = {}
@@ -374,6 +422,8 @@ class AgentDockSupervisor:
         self._red_streak = 0
         self._incident = False
         self._edge_lost_since: Optional[float] = None
+        self._cf_storm = CancelStormTracker()
+        self._storm_rebuild_pending = False
         self._clash_last = ""
         self._jsonl_cache: dict[pathlib.Path, tuple[tuple[int, int], list]] = {}
         self._pub_cache: Optional[tuple[float, str, tuple[int, float, str]]] = None
@@ -409,6 +459,16 @@ class AgentDockSupervisor:
             self._pub_cache = None
         self._notify_change()
 
+    @_serialized
+    def adopt_hot_reloaded_tools(self, cfg: AgentDockConfig) -> None:
+        """Sync running config & applied generation after a live /_agentdock/reload_tools succeeds."""
+        with self._lock:
+            self.cfg = dataclasses.replace(self.cfg, tools_disable=list(cfg.tools_disable))
+            if self.cfg == self.saved_cfg:
+                self._generation = self._saved_generation
+                self._applied_generation = self._generation
+        self._notify_change()
+
     def _adopt_saved(self) -> None:
         with self._lock:
             self.cfg = self.saved_cfg
@@ -439,6 +499,62 @@ class AgentDockSupervisor:
                 "local_mcp": self.cfg.mcp_local_url() if secret else "",
                 "public_mcp": f"{base.rstrip('/')}/{secret}/mcp" if base and secret else "",
             }
+
+    def get_masking_stats(self) -> dict[str, Any]:
+        code, data, _ = _http_get_json(f"http://127.0.0.1:{self.cfg.port}/_agentdock/masking_stats", timeout=1.5)
+        if code == 200 and isinstance(data, dict) and data.get("ok"):
+            return data
+        return {
+            "ok": False,
+            "enabled": bool(self.cfg.privacy_mask_enabled),
+            "personal": bool(self.cfg.privacy_mask_personal),
+            "unmask_inbound": bool(self.cfg.privacy_mask_unmask_inbound),
+            "vault_entries": 0,
+            "total_hits": 0,
+            "total_unmasks": 0,
+            "by_kind": {},
+            "recent": [],
+        }
+
+    def live_managed_server_instance(self) -> str:
+        """Return the active instance token iff a managed server process is currently alive."""
+        if self.backend() != "managed":
+            return ""
+        with self._lock:
+            if not self._wanted_running or not self._instance:
+                return ""
+            if self._server_proc is None or self._server_proc.poll() is not None:
+                return ""
+            return self._instance
+
+    def reload_tools(self, disabled: list[str], expected_instance: str = "") -> dict[str, Any]:
+        """Hot-toggle disabled MCP tools on a live managed server (notifies stateful SSE clients)."""
+        with self._lock:
+            proc_alive = bool(self._server_proc is not None and self._server_proc.poll() is None)
+            inst = self._instance if (self._wanted_running and proc_alive and self.backend() == "managed") else ""
+            port = self.cfg.port
+        if not inst:
+            return {"ok": False, "error": "托管网关未运行，无法热切换工具开关"}
+        if expected_instance and not hmac.compare_digest(inst, expected_instance):
+            return {"ok": False, "error": "托管网关实例已更换，请刷新后重试"}
+        payload = json.dumps({"disabled": list(disabled)}).encode("utf-8")
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/_agentdock/reload_tools",
+            data=payload,
+            headers={
+                "Content-Type": "application/json",
+                "X-AgentDock-Instance": inst,
+            },
+            method="POST",
+        )
+        try:
+            with opener.open(req, timeout=2.5) as resp:
+                raw = resp.read(16384).decode("utf-8", errors="replace")
+                data = json.loads(raw) if raw.strip().startswith("{") else {"ok": False}
+                return data if isinstance(data, dict) else {"ok": False}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
 
     def backend(self) -> str:
         return resolve_runtime_backend(self.cfg)
@@ -522,6 +638,26 @@ class AgentDockSupervisor:
                                 "protocol": cm.group("proto"),
                                 "connected_at": cm.group("ts") or time.strftime("%H:%M:%S"),
                             }
+                    now_mono = time.monotonic()
+                    if self._cf_storm.observe(text, now_mono):
+                        is_named = False
+                        with self._lock:
+                            if self._tunnel_proc is proc:
+                                is_named = self.cfg.tunnel_mode in ("named_token", "named_config")
+                                if is_named and self._cf_storm.can_rebuild(now_mono):
+                                    self._storm_rebuild_pending = True
+                        if is_named:
+                            if self._cf_storm.can_rebuild(now_mono):
+                                self._emit_log("watchdog", "detected cloudflared context-canceled storm; scheduling tunnel rebuild")
+                                self._wake.set()
+                            else:
+                                self._emit_log("watchdog", "detected cloudflared cancel storm, but hourly rebuild cap reached")
+                        else:
+                            self._alert(
+                                "warn",
+                                "Cloudflare 临时隧道疑似半开卡死",
+                                "检测到连续 context canceled 代理风暴；为避免更换临时域名未自动重启，可手动重启隧道或切换代理节点。",
+                            )
         except Exception:
             pass
         # Output EOF means the process is exiting: wake the reconcile loop instead of waiting for its next tick.
@@ -561,8 +697,15 @@ class AgentDockSupervisor:
                 **subprocess_kwargs(detached=True),
             )
             pid = self._server_proc.pid
+            old_job = self._jobs.pop("_server_proc", None)
+            if old_job is not None:
+                old_job.close()
+            job, job_err = bind_child_job_with_error(pid, allow_breakaway=True)
+            self._jobs["_server_proc"] = job
             self._restart["server"].record_start(time.monotonic())
             threading.Thread(target=self._pump_output, args=(self._server_proc, "server"), daemon=True).start()
+        if job_err:
+            self._emit_log("watchdog", f"warning: Windows Job Object bind failed for server pid={pid}: {job_err}")
         self._emit_log("watchdog", f"started managed agentdock-server (pid={pid}, port={self.cfg.port})")
         return True, f"started server pid={pid}"
 
@@ -628,33 +771,63 @@ class AgentDockSupervisor:
                 **subprocess_kwargs(detached=True),
             )
             pid = self._tunnel_proc.pid
+            old_job = self._jobs.pop("_tunnel_proc", None)
+            if old_job is not None:
+                old_job.close()
+            job, job_err = bind_child_job_with_error(pid, allow_breakaway=False)
+            self._jobs["_tunnel_proc"] = job
             self._restart["tunnel"].record_start(time.monotonic())
             threading.Thread(target=self._pump_output, args=(self._tunnel_proc, "tunnel"), daemon=True).start()
+        if job_err:
+            self._emit_log("watchdog", f"warning: Windows Job Object bind failed for tunnel pid={pid}: {job_err}")
         self._emit_log("watchdog", f"started managed cloudflared (pid={pid}, mode={self.cfg.tunnel_mode}, proto={proto})")
         return True, f"started tunnel pid={pid}"
 
     def _stop_managed_proc(self, attr: str) -> None:
         with self._lock:
             proc: Optional[subprocess.Popen] = getattr(self, attr)
+            job: Optional[ChildJobHandle] = self._jobs.get(attr)
         if proc is None:
             return
         try:
             if proc.poll() is None:
-                kill_process_tree(proc.pid, force=False)
-                try:
-                    proc.wait(timeout=3.5)
-                except subprocess.TimeoutExpired:
-                    kill_process_tree(proc.pid, force=True)
+                if IS_WINDOWS and attr == "_server_proc" and job is not None and job.active:
+                    # Graceful single-process stop + Job Object close preserves breakaway run_background tasks,
+                    # whereas `taskkill /T` would walk parent-PID chains and terminate them too.
+                    kill_single_process(proc.pid, force=False)
                     try:
-                        proc.wait(timeout=2.0)
-                    except Exception:
+                        proc.wait(timeout=3.5)
+                    except subprocess.TimeoutExpired:
                         pass
+                    job.close()
+                    if proc.poll() is None:
+                        try:
+                            proc.wait(timeout=2.0)
+                        except subprocess.TimeoutExpired:
+                            kill_single_process(proc.pid, force=True)
+                            try:
+                                proc.wait(timeout=2.0)
+                            except Exception:
+                                pass
+                else:
+                    kill_process_tree(proc.pid, force=False)
+                    try:
+                        proc.wait(timeout=3.5)
+                    except subprocess.TimeoutExpired:
+                        kill_process_tree(proc.pid, force=True)
+                        try:
+                            proc.wait(timeout=2.0)
+                        except Exception:
+                            pass
         finally:
             if proc.poll() is None:
                 raise RuntimeError(f"进程 {proc.pid} 未确认停止，保留进程记录")
             with self._lock:
                 if getattr(self, attr) is proc:
                     setattr(self, attr, None)
+                    job = self._jobs.pop(attr, None)
+                    if job is not None:
+                        job.close()
                     if attr == "_tunnel_proc":
                         self._live_quick_url = ""
                         self._conn_meta.clear()
@@ -1205,6 +1378,8 @@ class AgentDockSupervisor:
         pub_ms = 0.0
         pub_err = ""
         pub_ok = False
+        pub_fresh = False
+        pub_probe_ts = 0.0
         if include_public and pub_base and self.cfg.tunnel_mode != "off":
             cached_hit = False
             if public_max_age > 0.0:
@@ -1220,13 +1395,16 @@ class AgentDockSupervisor:
                         if c_base == pub_base and (time.monotonic() - c_ts) < ttl:
                             pub_code, pub_ms, pub_err = c_res
                             pub_ok = pub_code == 200 and not pub_err
+                            pub_probe_ts = c_ts
                             cached_hit = True
             if not cached_hit:
                 pub_code, pub_ms, pub_err = _probe_public_healthz(pub_base, timeout=4.0)
                 pub_ok = pub_code == 200 and not pub_err
+                pub_fresh = True
+                pub_probe_ts = time.monotonic()
                 with self._lock:
                     if generation == self._generation:
-                        self._pub_cache = (time.monotonic(), pub_base, (pub_code, pub_ms, pub_err))
+                        self._pub_cache = (pub_probe_ts, pub_base, (pub_code, pub_ms, pub_err))
 
         clash_info = self._probe_clash() if include_clash else {"enabled": self.cfg.clash_enabled, "reachable": False, "group": "", "current": "", "nodes": []}
         if include_activity:
@@ -1300,11 +1478,16 @@ class AgentDockSupervisor:
                 "connections": tunnel_conns,
                 "public_base": pub_base,
                 "public_ok": pub_ok,
+                "public_fresh": pub_fresh,
+                "public_probe_ts": pub_probe_ts,
                 "public_code": pub_code,
                 "public_latency_ms": pub_ms,
                 "public_error": pub_err,
                 "restarts": rt["failures"],
                 "retry_in_sec": rt["retry_in"],
+                "fakeip_detected": self._cf_storm.fakeip_seen,
+                "storm_detections_1h": self._cf_storm.detections_in_last_hour(),
+                "storm_rebuilds_1h": self._cf_storm.rebuilds_in_last_hour(),
             },
             "watchdog": {
                 "recovery": recovery,
@@ -1532,6 +1715,9 @@ class AgentDockSupervisor:
             exited = proc is not None and proc.poll() is not None
             if exited:
                 setattr(self, attr, None)
+                job = self._jobs.pop(attr, None)
+                if job is not None:
+                    job.close()
                 if name == "tunnel":
                     self._live_quick_url = ""
                     self._conn_meta.clear()
@@ -1600,6 +1786,9 @@ class AgentDockSupervisor:
             include_activity=False,
         )
         self._check_edge_loss(snap)
+        tun_snap = snap.get("tunnel") or {}
+        if tun_snap.get("public_ok") and tun_snap.get("public_fresh"):
+            self._cf_storm.reset_on_fresh_health(float(tun_snap.get("public_probe_ts") or time.monotonic()))
         overall = snap["overall"]
         if overall == "red":
             self._red_streak += 1
@@ -1645,11 +1834,35 @@ class AgentDockSupervisor:
         self._notify_change()
         self._wake.set()
 
+    @_serialized
+    def _handle_storm_rebuild(self) -> None:
+        with self._lock:
+            if not self._storm_rebuild_pending:
+                return
+            self._storm_rebuild_pending = False
+        if (
+            self.backend() != "managed"
+            or not self._wanted_running
+            or self.cfg.tunnel_mode not in ("named_token", "named_config")
+        ):
+            return
+        if not self._cf_storm.record_rebuild(time.monotonic()):
+            self._emit_log("watchdog", "storm rebuild skipped: hourly rebuild cap reached")
+            return
+        self._emit_log("watchdog", "rebuilding cloudflared due to context-canceled storm")
+        self._stop_managed_proc("_tunnel_proc")
+        with self._lock:
+            self._restart["tunnel"].record_exit(time.monotonic())
+        self._component_down("tunnel", "检测到 Cloudflare HTTP/2 取消风暴，已自动重建隧道")
+        self._notify_change()
+        self._wake.set()
+
     def _watchdog_loop(self) -> None:
         interval = 30.0 if self.backend() == "systemd" else 15.0
         next_eval = time.monotonic() + interval
         while not self._stop_event.is_set():
             try:
+                self._handle_storm_rebuild()
                 self._reconcile()
                 if time.monotonic() >= next_eval:
                     interval = 30.0 if self.backend() == "systemd" else 15.0
