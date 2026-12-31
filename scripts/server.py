@@ -2722,7 +2722,7 @@ def _clean_output(text: str) -> str:
     """输出清洗（P2.1）：去 ANSI 颜色码、进度条只留最后一帧、连续重复行合并。"""
     if not text:
         return text
-    t = _ANSI.sub("", text)
+    t = _ANSI.sub("", text).replace("\r\n", "\n")
     # \r 进度条：同一行被反复覆盖，只保留最后一帧
     if "\r" in t:
         kept = []
