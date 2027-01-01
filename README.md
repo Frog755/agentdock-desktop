@@ -14,7 +14,7 @@
 
 Let web-based AI assistants like **ChatGPT, Claude, Gemini, and AWS Quick** operate your Windows or Linux development environment through a unified, guarded **MCP (Model Context Protocol)** gateway.
 
-[Preview](#preview) · [Quick Start](#quick-start) · [AI-Assisted Deployment](#ai-assisted-deployment-prompt) · [Security Guardrails](#core-features-and-security-guardrails) · [MCP Tools](#built-in-mcp-tools-17)
+[Preview](#preview) · [Quick Start](#quick-start) · [AI-Assisted Deployment](#ai-assisted-deployment-prompt) · [Security Guardrails](#core-features-and-security-guardrails) · [MCP Tools](#built-in-mcp-tools-18)
 
 </div>
 
@@ -38,7 +38,7 @@ flowchart LR
     MCP["FastMCP Server<br/>127.0.0.1:8322/&lt;SECRET&gt;/mcp"]
     Guard["Security Guardrails · Trash · Write Allowlist · Snapshot Rollback"]
     Ctrl["Local Control Center (localhost only)<br/>http://127.0.0.1:18322<br/>One-click Web Self-Update"]
-    Tray["Native System Tray (Qt / pystray)<br/>Green/Yellow/Red Status · Self-Healing Watchdog"]
+    Tray["Native System Tray (Win32 ctypes / Linux D-Bus SNI · Zero Qt)<br/>Green/Yellow/Red Status · Self-Healing Watchdog"]
   end
 
   WebAI -->|"HTTPS /<SECRET>/mcp"| CF --> MCP
@@ -188,13 +188,14 @@ Please clone the source code and start an AgentDock Desktop development environm
   4. **Public tunnel & proxy failover**: Supports zero-config `trycloudflare.com` quick tunnels, Cloudflare `Tunnel Token`, existing `~/.cloudflared/config.yml`, and localhost-only mode. Automatically detects local Clash / Mihomo (HTTP API or Linux Unix socket) for live egress node switching.
 - **Defense-in-Depth Security**
   - **Control-plane isolation**: The web console listens strictly on `127.0.0.1:18322` behind `LocalhostSecurityMiddleware`, validating `Host` and `Origin` against DNS rebinding and CSRF. It is never exposed through the tunnel.
-  - **Path & delete guardrails**: Read operations stay flexible for troubleshooting, while all writes/edits/deletes are strictly restricted to `AGENTDOCK_ROOTS` using normalized `pathlib` hierarchy checks. In `strict` mode, hard-delete commands are blocked and redirected to `recycle_delete` (system trash) with pre-write snapshots and one-click batch rollback.
+  - **Path, sensitive-read & bidirectional privacy guardrails**: Read-side protection blocks sensitive credential files (`.env`, SSH keys, `.pem`/`.key`, etc., with customizable allowlist) while keeping `.env.example` readable. Optional bidirectional privacy masking redacts secrets/PII into memory-only placeholders on outbound responses and restores them safely (fail-closed) on inbound edits. All writes/edits/deletes remain strictly restricted to `AGENTDOCK_ROOTS`, and `strict` mode redirects hard deletes to `recycle_delete` with pre-write snapshots and batch rollback.
+  - **Dynamic tool hot-reload & resilience**: Toggle individual MCP tools live from Settings without restarting the gateway or rotating quick-tunnel URLs, backed by live state reconciliation and zero implicit restarts on failure. Public health probes detect Clash/Mihomo FakeIP (`198.18.0.0/15`) and fall back to DoH + direct-IP TLS SNI checks; Windows managed processes use native Job Objects (`KILL_ON_JOB_CLOSE` + `BREAKAWAY_OK`) so orphans are cleaned up while `run_background` tasks survive server restarts.
   - **Optional kernel sandbox (Linux)**: Set `AGENTDOCK_SANDBOX=bwrap` (Bubblewrap) to mount root read-only and allow writes only inside allowlisted directories.
-  - **Desktop supervision & one-click web updates**: On Linux, existing `systemd --user` units can be adopted automatically. In Managed mode, Python supervises child processes silently on every platform (using `CREATE_NO_WINDOW`, `pwsh`, `taskkill /T`, and `HKCU\...\Run` autostart on Windows), auto-restarts on failure with backoff, and notifies via the system tray. Check GitHub Releases, verify `SHA256SUMS.txt`, and upgrade/restart directly from the web console (supports frozen bundles, AppImage, Git checkout, and pip installs). One-click `cloudflared` installation also verifies official SHA-256 checksums.
+  - **Zero-Qt native tray & one-click web updates**: Native Win32 (`ctypes`) and Linux D-Bus SNI (`jeepney`) trays eliminate Qt/PySide6 packaging bloat. On Linux, existing `systemd --user` units can be adopted automatically. Check GitHub Releases, verify `SHA256SUMS.txt`, and upgrade/restart directly from the web console (supports frozen bundles, AppImage, Git checkout, and pip installs). One-click `cloudflared` installation also verifies official SHA-256 checksums.
 
 ---
 
-## Built-in MCP Tools (17)
+## Built-in MCP Tools (18)
 
 | Category | Tool | Capabilities |
 |---|---|---|
@@ -209,6 +210,7 @@ Please clone the source code and start an AgentDock Desktop development environm
 | | `list_dir` | Directory listing with multi-directory support and recursion depth control |
 | | `search_files` | Fast regex filename search that automatically skips `.git`, `node_modules`, and `.venv` |
 | | `grep_files` | Multi-pattern content search powered by ripgrep (falls back to pure Python when `rg` is missing) |
+| | `code_diagnostics` | Read-only project linter/typecheck runner (`tsc` / `eslint` / `ruff` / `go vet` / `cargo check`) with explicit failure and missing-tool reporting |
 | **Safety & Recovery** | `recycle_delete` | Sole deletion path (moves to system trash), with `snapshots` inspection and one-click batch `rollback` |
 | | `git_restore` | Automatically backs up tracked files to `.agentdock-backup/` before restoring via Git |
 | **System & Memory** | `get_system_info` | Returns OS info, tool versions, allowlist roots, guardrail mode, and shared memory index in one call |
@@ -228,16 +230,22 @@ agentdock-desktop/
 │   ├── config.py           # Cross-platform config storage, secret strength check & cloudflared discovery
 │   ├── platform_compat.py  # Windows / Linux process trees, shell, autostart & cloudflared download
 │   ├── supervisor.py       # Reconciliation loop (backoff · conditions · edge reconnect), probes & Clash integration
-│   ├── tray.py             # PySide6 / PyQt5 / pystray system tray & smart browser routing
+│   ├── tray.py             # Native Win32 ctypes / Linux D-Bus SNI tray controller & smart browser routing
+│   ├── tray_win32.py       # Pure-stdlib 64-bit Win32 Shell_NotifyIconW native tray backend
+│   ├── tray_linux_sni.py   # Pure-Python jeepney D-Bus StatusNotifierItem (SNI) tray backend
+│   ├── net_probe.py        # FakeIP detection, DoH + direct-IP TLS SNI probe & cancel-storm tracker
 │   ├── updater.py          # Cross-platform release check, SHA-256 verification & self-update orchestration
-│   ├── web_api.py          # Local Starlette API, /api/events SSE stream & Host/Origin security middleware
+│   ├── web_api.py          # Local Starlette API, /api/events SSE stream, hot-reload reconciliation & Host/Origin security
 │   └── ui/index.html       # Single-file web console (wizard + dashboard + WebGL Dock, embedded fonts/icons)
 ├── scripts/
-│   ├── server.py           # FastMCP gateway & implementation of all 17 core tools
+│   ├── server.py           # FastMCP gateway & implementation of all 18 core tools
 │   ├── agent_rules.py      # Agent rules contract delivered during MCP initialize handshake
+│   ├── code_diag.py        # Read-only code diagnostics runner and output parsers
+│   ├── privacy_mask.py     # Bidirectional secret/PII masking engine with fail-closed restore
+│   ├── sensitive_paths.py  # Read-side sensitive file/directory matcher and allowlist
 │   ├── memory_store.py     # Cross-platform local shared memory engine
 │   └── trash_core.py       # Trash deletion target validation and resolution core
-├── tests/                  # Stages 1–9: config/supervisor/web/desktop/updater/CLI, MCP golden tests (17 tools, 158 cases), backoff & refactor guards
+├── tests/                  # Unit, integration, MCP golden (18 tools), Windows Job Object & Playwright browser E2E tests
 │   └── golden/mcp/         # MCP behavioral golden fixtures (re-record with UPDATE_GOLDEN=1)
 ├── docs/images/            # README demo screenshots (rendered in redacted demo mode)
 ├── agentdock.spec          # PyInstaller spec for Windows & Linux builds
@@ -266,7 +274,7 @@ python packaging/verify_release.py --frozen dist/AgentDock/AgentDock
 python packaging/verify_release.py --wheel-python /path/to/venv/bin/python
 ```
 
-The verification script launches the console and real gateway in a temporary user directory on random loopback ports with public tunneling disabled. It checks the bundled UI, settings preview & apply, scoped reads, write receipts, and undo. On Linux, it also verifies bundled agent scripts and offscreen Qt initialization for the frozen binary. You can optionally pass `--browser /path/to/python` pointing to an interpreter with Playwright and Chromium installed. The Linux release workflow verifies SHA-256 checksums for `appimagetool` and its runtime; if upstream continuous assets change, review and update both digests.
+The verification script launches the console and real gateway in a temporary user directory on random loopback ports with public tunneling disabled. It checks the bundled UI, settings preview & apply, scoped reads, write receipts, undo, and native tray backend probing (`--probe-tray-backend`). On Linux, it also verifies bundled trash shims. You can optionally pass `--browser /path/to/python` pointing to an interpreter with Playwright and Chromium installed. The Linux release workflow verifies SHA-256 checksums for `appimagetool` and its runtime; if upstream continuous assets change, review and update both digests.
 
 ---
 

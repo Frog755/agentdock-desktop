@@ -14,7 +14,7 @@
 
 让 **ChatGPT / Claude / Gemini / AWS Quick** 等网页端 AI，通过统一且安全受控的 **MCP（Model Context Protocol）** 网关直接操控你的 Windows / Linux 开发环境。
 
-[界面预览](#%E7%95%8C%E9%9D%A2%E9%A2%84%E8%A7%88) · [快速开始](#快速开始统一推荐-exe--appimage-安装) · [AI 辅助部署](#ai-%E8%BE%85%E5%8A%A9%E9%83%A8%E7%BD%B2-agentdock-desktop-%E6%8F%90%E7%A4%BA%E8%AF%8D) · [安全机制](#%E6%A0%B8%E5%BF%83%E7%89%B9%E6%80%A7%E4%B8%8E%E5%AE%89%E5%85%A8%E6%8A%A4%E6%A0%8F) · [MCP 工具清单](#%E5%86%85%E7%BD%AE-mcp-%E5%B7%A5%E5%85%B7%E4%B8%80%E8%A7%8817-%E4%B8%AA)
+[界面预览](#%E7%95%8C%E9%9D%A2%E9%A2%84%E8%A7%88) · [快速开始](#快速开始统一推荐-exe--appimage-安装) · [AI 辅助部署](#ai-%E8%BE%85%E5%8A%A9%E9%83%A8%E7%BD%B2-agentdock-desktop-%E6%8F%90%E7%A4%BA%E8%AF%8D) · [安全机制](#%E6%A0%B8%E5%BF%83%E7%89%B9%E6%80%A7%E4%B8%8E%E5%AE%89%E5%85%A8%E6%8A%A4%E6%A0%8F) · [MCP 工具清单](#%E5%86%85%E7%BD%AE-mcp-%E5%B7%A5%E5%85%B7%E4%B8%80%E8%A7%8818-%E4%B8%AA)
 
 </div>
 
@@ -38,7 +38,7 @@ flowchart LR
     MCP["FastMCP Server<br/>127.0.0.1:8322/&lt;SECRET&gt;/mcp"]
     Guard["安全护栏 · 回收站 · 写白名单 · 快照回滚"]
     Ctrl["本地控制中心（仅本机）<br/>http://127.0.0.1:18322<br/>支持 Web 一键在线更新"]
-    Tray["原生系统托盘（Qt / pystray）<br/>绿/黄/红状态灯 · 自愈看门狗"]
+    Tray["原生系统托盘（Win32 ctypes / Linux D-Bus SNI · 零 Qt）<br/>绿/黄/红状态灯 · 自愈看门狗"]
   end
 
   WebAI -->|"HTTPS /<SECRET>/mcp"| CF --> MCP
@@ -188,13 +188,14 @@ python -m venv .venv
   4. **公网隧道与代理容灾**：同时支持零配置 `trycloudflare.com` 临时隧道、Cloudflare `Tunnel Token`、读取已有 `~/.cloudflared/config.yml` 以及仅本机模式；自动探测本地 Clash / Mihomo（HTTP API 或 Linux Unix Socket），支持在线切换出口节点。
 - **多层安全防护体系**
   - **控制面隔离**：Web 控制中心固定监听 `127.0.0.1:18322`，经 `LocalhostSecurityMiddleware` 校验 `Host` 与 `Origin`，防 DNS Rebinding 与跨站请求，且不通过隧道暴露。
-  - **路径与删除护栏**：读操作灵活排查；所有写/改/删操作严格限制在 `AGENTDOCK_ROOTS` 白名单内（基于 `pathlib` 规范化层级判断）。`strict` 模式下拦截硬删除命令，强制改走 `recycle_delete` 移入系统回收站并保留写前快照与一键回滚。
+  - **路径、敏感读保护与双向隐私脱敏**：默认拦截 `.env`、SSH 私钥、`.pem`/`.key` 等敏感凭据文件的读取与检索（保留 `.env.example` 等模板并支持白名单放行）；可选开启双向隐私脱敏，出站自动替换为内存占位符，入站写入安全还原（占位符失效时 fail-closed 中止写入）。所有写/改/删仍严格限制在 `AGENTDOCK_ROOTS` 白名单内，`strict` 模式下拦截硬删除并改走回收站与快照回滚。
+  - **工具热切换与跨平台弹性加固**：设置页支持热切换单个 MCP 工具开关（无需重启网关与更换临时隧道域名），内置运行态核对且失败绝不隐式重启；公网探活自动识别 Clash/Mihomo FakeIP（`198.18.0.0/15`）并走 DoH + 直连 TLS SNI 探测；Windows 托管子进程绑定原生 Job Object，父进程退出自动清理孙进程而 `run_background` 后台任务跨重启存活。
   - **可选内核沙箱（Linux）**：支持 `AGENTDOCK_SANDBOX=bwrap`（Bubblewrap）挂载根目录只读、仅允许白名单目录写入。
-  - **桌面托管与 Web 一键更新**：Linux 下可自动接管已有的 `systemd --user` 单元；Managed 模式在各平台上都由 Python 静默守护进程（Windows 使用 `CREATE_NO_WINDOW` + `pwsh` + `taskkill /T` + `HKCU\...\Run` 开机自启），进程异常退出时按退避策略自动拉起，并通过系统托盘提示。可在本地 Web 控制台直接检查 GitHub Releases、校验 `SHA256SUMS.txt`，一键完成在线升级和重启（预编译包、AppImage、Git 源码、pip 安装四种形态都支持）；`cloudflared` 一键安装同样会校验官方 SHA256。
+  - **零 Qt 原生托盘与 Web 一键更新**：Windows 原生 Win32（`ctypes`）与 Linux 原生 D-Bus SNI（`jeepney`）彻底移除 Qt 打包依赖，安装包瘦身过半。Linux 下可自动接管已有 `systemd --user` 单元；控制台支持检查 GitHub Releases、校验 `SHA256SUMS.txt` 并一键在线升级重启（预编译包、AppImage、Git 源码、pip 安装均支持）；`cloudflared` 一键安装同样校验官方 SHA256。
 
 ---
 
-## 内置 MCP 工具一览（17 个）
+## 内置 MCP 工具一览（18 个）
 
 | 分类 | 工具名 | 核心能力 |
 |---|---|---|
@@ -209,6 +210,7 @@ python -m venv .venv
 | | `list_dir` | 目录列举，支持多目录与递归深度控制 |
 | | `search_files` | 按文件名正则快速检索，自动跳过 `.git` / `node_modules` / `.venv` |
 | | `grep_files` | 基于 ripgrep 的多模式内容搜索（缺 `rg` 时自动回退纯 Python） |
+| | `code_diagnostics` | 只读代码静态诊断（`tsc` / `eslint` / `ruff` / `go vet` / `cargo check`），显式报告失败与缺失检测器 |
 | **安全与恢复** | `recycle_delete` | 唯一删除通道（移入系统回收站），并支持 `snapshots` 查看与 `rollback` 批次一键回滚 |
 | | `git_restore` | 恢复 Git 已跟踪文件前自动打包备份到 `.agentdock-backup/` |
 | **系统与记忆** | `get_system_info` | 一次性返回系统环境、工具版本、白名单、护栏模式与共享记忆索引 |
@@ -228,16 +230,22 @@ agentdock-desktop/
 │   ├── config.py           # 跨平台配置存储、Secret 强度评估与 cloudflared 配置发现
 │   ├── platform_compat.py  # Windows / Linux 进程树、Shell、自启与 cloudflared 下载适配
 │   ├── supervisor.py       # 进程托管调和循环（指数退避 · conditions · 边缘断连自愈）、公网探活与 Clash 联动
-│   ├── tray.py             # PySide6 / PyQt5 / pystray 系统托盘与智能浏览器窗口路由
+│   ├── tray.py             # 原生 Win32 ctypes / Linux D-Bus SNI 托盘控制与智能浏览器窗口路由
+│   ├── tray_win32.py       # 纯标准库 64 位 Win32 Shell_NotifyIconW 托盘后端
+│   ├── tray_linux_sni.py   # 纯 Python jeepney D-Bus StatusNotifierItem (SNI) 托盘后端
+│   ├── net_probe.py        # FakeIP 识别、DoH + 直连 TLS SNI 探活与取消风暴检测器
 │   ├── updater.py          # 跨平台版本检查、SHA256 校验与一键自更新编排
-│   ├── web_api.py          # 本地控制面 Starlette API、/api/events SSE 推送与 Host/Origin 安全中间件
+│   ├── web_api.py          # 本地控制面 Starlette API、/api/events SSE 推送、热重载核对与安全中间件
 │   └── ui/index.html       # 单文件 Web 控制台（向导 + 仪表盘 + WebGL Dock，字体与图标内嵌）
 ├── scripts/
-│   ├── server.py           # FastMCP 网关与 17 个核心工具实现
+│   ├── server.py           # FastMCP 网关与 18 个核心工具实现
 │   ├── agent_rules.py      # MCP initialize 握手自动下发的规范契约
+│   ├── code_diag.py        # 只读代码诊断执行与解析器
+│   ├── privacy_mask.py     # 双向隐私脱敏引擎（fail-closed 还原）
+│   ├── sensitive_paths.py  # 读侧敏感文件/目录规则与白名单
 │   ├── memory_store.py     # 跨平台本地共享记忆引擎
 │   └── trash_core.py       # 回收站删除目标校验与解析核心
-├── tests/                  # 阶段 1~9：配置/托管/Web/桌面/更新/CLI、MCP 行为基线（17 工具 158 例）、退避与重构保护
+├── tests/                  # 单元测试、集成测试、MCP 行为基线（18 工具）、Windows Job Object 与 Playwright 浏览器 E2E
 │   └── golden/mcp/         # MCP 工具行为基线数据（UPDATE_GOLDEN=1 可重新录制）
 ├── docs/images/            # README 演示界面截图（脱敏 demo 模式渲染）
 ├── agentdock.spec          # PyInstaller 双端打包配置
@@ -266,7 +274,7 @@ python packaging/verify_release.py --frozen dist/AgentDock/AgentDock
 python packaging/verify_release.py --wheel-python /path/to/venv/bin/python
 ```
 
-验收脚本在临时用户目录和随机回环端口中启动控制台与真实网关，关闭公网隧道。它检查程序自带的页面、配置预演与应用、受限读取、写入回执及撤销。Linux 还检查代理脚本分发和冻结程序的 Qt 离屏初始化。可附加 `--browser /path/to/python`，该解释器需已安装 Playwright 和 Chromium。Linux 发布流程校验 appimagetool 和运行时的 SHA-256，上游 continuous 资产变化时需要复核并更新两个摘要。
+验收脚本在临时用户目录和随机回环端口中启动控制台与真实网关，关闭公网隧道。它检查程序自带的页面、配置预演与应用、受限读取、写入回执、撤销与原生托盘探测（`--probe-tray-backend`）；Linux 还检查回收站代理脚本分发。可附加 `--browser /path/to/python`，该解释器需已安装 Playwright 和 Chromium。Linux 发布流程校验 appimagetool 和运行时的 SHA-256，上游 continuous 资产变化时需要复核并更新两个摘要。
 
 ---
 

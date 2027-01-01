@@ -1,5 +1,25 @@
 # AgentDock Desktop 更新日志
 
+## v4.2.0
+
+### 🪶 零 Qt 原生托盘与安装包大幅瘦身
+- **原生系统托盘替代 PySide6 / Qt**：Windows 改用纯标准库 Win32 `ctypes`（`Shell_NotifyIconW`、原生弹窗菜单与气球通知，显式声明 64 位 ABI 签名），Linux 改用 `jeepney` D-Bus StatusNotifierItem（SNI），彻底移除 Qt / Pillow 打包依赖；托盘不可用或 D-Bus 断线时自动平滑降级为 Web 控制台模式并通知用户。
+- **双端产物体积显著下降**：Linux 便携压缩包由约 77 MB 降至约 43 MB（AppImage 约 41 MB，Qt 残留 0）；Windows 便携压缩包约 33 MB、安装向导 `AgentDock-Setup-x64.exe` 约 29 MB。
+- **托盘动作分发加固**：显式映射托盘重启菜单项到托管器方法（重启隧道 / 重启 MCP Server / 全部重启），并补齐双端冻结包原生托盘探测烟测（`--probe-tray-backend`）。
+
+### 🔐 双向隐私脱敏、敏感路径读保护与热切换工具开关
+- **敏感路径读保护**：默认拦截对 `.env`（保留 `.env.example` / `.env.template` 等模板）、SSH 私钥、`.pem`/`.key`、云凭据及 AgentDock 配置目录的读取与文件检索，支持在设置页配置自定义放行规则。
+- **双向隐私脱敏引擎**：出站工具结果自动识别并替换为唯一内存占位符（支持密钥、连接串、私钥、可选个人隐私与自定义敏感词，且自定义词不会破坏系统占位符）；入站 `write_file` / `edit_file` / `apply_patch` 在还原时采用 JSON 结构安全替换与 fail-closed 保护（失效或未知占位符直接中止写入），控制台提供实时脱敏计数看板。
+- **MCP 工具开关热重载与运行态核对**：控制台「系统设置 → 安全与权限」支持动态启用/禁用单个 MCP 工具并热切换（无需重启网关与中断隧道，向活跃 legacy SSE 会话主动推送 `tools/list_changed`，现代客户端刷新列表即见最新工具）；新增 `GET /_agentdock/reload_tools` 运行态核对与三态追踪（已生效 / 未生效 / 未确认），热切换超时或回执丢失绝不隐式重启服务，撤销时确保服务端真实工具列表与保存配置一致。
+
+### 🛠️ 新增只读诊断工具与网络 / 进程隔离加固
+- **新增 `code_diagnostics` 工具（内置工具增至 18 个）**：只读调用项目内置代码检查器（`tsc` / `eslint` / `ruff` / `go vet` / `cargo check` 等），支持路径校验、演练模式与缺失/失败检测器显式报告，绝不将失败误报为零错误。
+- **FakeIP 网络适配与取消风暴恢复**：公网健康探活识别 Clash/Mihomo FakeIP（`198.18.0.0/15`）并自动通过 DoH 解析真实 IPv4 执行直连 TLS SNI 探测；新增 `cloudflared` 取消风暴检测器，命名隧道自动限频重建，临时隧道告警而不擅自更换域名。
+- **Windows 进程生命周期与输出修复**：Windows 托管子进程绑定原生 Job Object（`KILL_ON_JOB_CLOSE` + `BREAKAWAY_OK`），父进程退出自动清理孙进程，同时允许 `run_background` 脱离作业跨 Server 重启存活，且关闭继承句柄避免阻塞重启；修复 Windows CRLF 行尾在 `_clean_output()` 中导致 `run_command` 输出被清空的问题。
+- **协作规范增强**：在 MCP 握手规范中补充长任务检查点接力约定。
+
+---
+
 ## v4.1.4
 
 ### 「全部允许」恢复为全部工具只读声明
