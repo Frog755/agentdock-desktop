@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import os
 import pathlib
@@ -860,6 +861,224 @@ class P1HotReloadConfigSyncTests(unittest.TestCase):
                     self.assertEqual(sup.saved_cfg.tools_disable, [])
                     self.assertEqual(sup.cfg.tools_disable, ["ssh_x5"])
 
+    def test_hot_reload_lost_reply_reconciles_applied_and_bidirectional_unknown_undo(self):
+        """Lost HTTP reply after server applied toggle must reconcile or keep unverified so undo restores live tools."""
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.dict(os.environ, {"AGENTDOCK_CONFIG_DIR": tmp, "AGENTDOCK_DATA_DIR": tmp}, clear=False):
+                # 1. Lost reply, immediate GET reconcile confirms server actually applied ["ssh_x5"]
+                sup, client, rev, hdrs = self._make_harness(tmp, running=True, instance="inst-rec-1")
+                live_disabled: list[str] = []
+
+                def lost_reply_apply(target, expected_instance=""):
+                    live_disabled[:] = list(target)
+                    return {"ok": False, "error": "timed out"}
+
+                def query_live(expected_instance=""):
+                    return {"ok": True, "disabled": list(live_disabled), "known_tools": ["ssh_x5", "read_file"]}
+
+                with mock.patch.object(sup, "reload_tools", side_effect=lost_reply_apply), \
+                     mock.patch.object(sup, "query_live_disabled_tools", side_effect=query_live), \
+                     mock.patch.object(sup, "restart_all") as m_rst:
+                    p1 = client.post(
+                        "/api/config/preview",
+                        json={"revision": rev, "tools_disable": ["ssh_x5"], "restart_now": True},
+                        headers=hdrs,
+                    ).json()
+                    a1 = client.post("/api/config/apply", json={"revision": rev, "plan": p1["plan"]}, headers=hdrs).json()
+                    self.assertTrue(a1["ok"], a1)
+                    self.assertTrue(a1["action"]["ok"])
+                    self.assertTrue(a1["action"]["hot_reloaded"])
+                    self.assertTrue(a1["action"]["reconciled"])
+                    self.assertEqual(a1["action"]["hot_reload_state"], "applied")
+                    self.assertTrue(a1["warnings"])
+                    m_rst.assert_not_called()
+                    self.assertFalse(sup.tools_state_unverified)
+                    self.assertEqual(sup.cfg.tools_disable, ["ssh_x5"])
+                    self.assertEqual(sup._applied_generation, sup._generation)
+
+                # Undo after reconciled apply MUST actively call reload_tools([]) and restore live_disabled=[]
+                rev2 = a1["config"]["revision"]
+                def ok_reload(target, expected_instance=""):
+                    live_disabled[:] = list(target)
+                    return {"ok": True, "notified": False}
+
+                with mock.patch.object(sup, "reload_tools", side_effect=ok_reload) as m_rel_u, \
+                     mock.patch.object(sup, "restart_all") as m_rst_u:
+                    pu = client.post("/api/config/preview", json={"revision": rev2, "undo": True}, headers=hdrs).json()
+                    self.assertTrue(pu["hot_reload"])
+                    self.assertFalse(pu["restart"])
+                    au = client.post("/api/config/apply", json={"revision": rev2, "plan": pu["plan"]}, headers=hdrs).json()
+                    self.assertTrue(au["action"]["hot_reloaded"])
+                    m_rel_u.assert_called_once_with([], expected_instance="inst-rec-1")
+                    m_rst_u.assert_not_called()
+                    self.assertEqual(live_disabled, [])
+
+        # 2. Lost reply + failed reconcile (unknown state) -> undo MUST push restored tools to live server
+        #    Test BOTH directions: enable->disable->undo AND disable->enable->undo.
+        for initial, target_next in (([], ["ssh_x5"]), (["ssh_x5"], [])):
+            with self.subTest(initial=initial, target_next=target_next):
+                with tempfile.TemporaryDirectory() as tmp2:
+                    with mock.patch.dict(
+                        os.environ, {"AGENTDOCK_CONFIG_DIR": tmp2, "AGENTDOCK_DATA_DIR": tmp2}, clear=False
+                    ):
+                        sup2, client2, rev_a, hdrs2 = self._make_harness(tmp2, running=True, instance="inst-unk-1")
+                        if initial:
+                            sup2.cfg = sup2.saved_cfg = dataclasses.replace(sup2.cfg, tools_disable=list(initial))
+                            sup2._applied_generation = sup2._generation
+                            # Recreate control app with initial tools_disable
+                            from starlette.testclient import TestClient
+                            client2 = TestClient(create_control_app(sup2), base_url="http://127.0.0.1")
+                            b = client2.get("/api/bootstrap").json()
+                            rev_a = b["config"]["revision"]
+                            hdrs2 = {"X-AgentDock-CSRF": b["csrf_token"], "Origin": "http://127.0.0.1"}
+
+                        live_state = list(initial)
+
+                        def lost_apply(disabled, expected_instance=""):
+                            live_state[:] = list(disabled)
+                            return {"ok": False, "error": "timed out"}
+
+                        with mock.patch.object(sup2, "reload_tools", side_effect=lost_apply), \
+                             mock.patch.object(
+                                 sup2, "query_live_disabled_tools", return_value={"ok": False, "error": "timed out"}
+                             ), mock.patch.object(sup2, "restart_all") as m_rst2:
+                            p_a = client2.post(
+                                "/api/config/preview",
+                                json={"revision": rev_a, "tools_disable": target_next, "restart_now": True},
+                                headers=hdrs2,
+                            ).json()
+                            self.assertTrue(p_a["hot_reload"])
+                            a_a = client2.post(
+                                "/api/config/apply", json={"revision": rev_a, "plan": p_a["plan"]}, headers=hdrs2
+                            ).json()
+                            m_rst2.assert_not_called()
+                            self.assertEqual(a_a["action"]["hot_reload_state"], "unknown")
+                            self.assertTrue(a_a["action"]["unverified"])
+                            self.assertTrue(sup2.tools_state_unverified)
+                            self.assertEqual(sup2._applied_generation, 0)
+                            self.assertEqual(live_state, target_next)
+
+                        # Now undo: MUST preview hot_reload=True and explicitly push `initial` back to live server
+                        rev_b = a_a["config"]["revision"]
+
+                        def undo_ok(disabled, expected_instance=""):
+                            live_state[:] = list(disabled)
+                            return {"ok": True, "notified": False}
+
+                        with mock.patch.object(sup2, "reload_tools", side_effect=undo_ok) as m_rel_b, \
+                             mock.patch.object(sup2, "restart_all") as m_rst_b:
+                            p_u = client2.post(
+                                "/api/config/preview", json={"revision": rev_b, "undo": True}, headers=hdrs2
+                            ).json()
+                            self.assertTrue(p_u["hot_reload"], p_u)
+                            self.assertFalse(p_u["restart"])
+                            a_u = client2.post(
+                                "/api/config/apply", json={"revision": rev_b, "plan": p_u["plan"]}, headers=hdrs2
+                            ).json()
+                            self.assertTrue(a_u["ok"], a_u)
+                            self.assertTrue(a_u["action"]["hot_reloaded"])
+                            m_rel_b.assert_called_once_with(initial, expected_instance="inst-unk-1")
+                            m_rst_b.assert_not_called()
+                            self.assertEqual(live_state, initial)
+                            self.assertFalse(sup2.tools_state_unverified)
+                            self.assertEqual(sup2._applied_generation, sup2._generation)
+
+    def test_hot_reload_unverified_undo_failure_stays_unverified_and_reconciles_mismatch(self):
+        """If both initial hot-reload and undo fail without verification, never falsely confirm generation."""
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.dict(os.environ, {"AGENTDOCK_CONFIG_DIR": tmp, "AGENTDOCK_DATA_DIR": tmp}, clear=False):
+                sup, client, rev, hdrs = self._make_harness(tmp, running=True, instance="inst-unv-1")
+                live_state: list[str] = []
+
+                def lost_disable(disabled, expected_instance=""):
+                    live_state[:] = list(disabled)
+                    return {"ok": False, "error": "timed out"}
+
+                # Step 1: disable executes on server, reply lost + reconcile unreachable -> unknown/unverified
+                with mock.patch.object(sup, "reload_tools", side_effect=lost_disable), \
+                     mock.patch.object(
+                         sup, "query_live_disabled_tools", return_value={"ok": False, "error": "timed out"}
+                     ), mock.patch.object(sup, "restart_all") as m_rst1:
+                    p1 = client.post(
+                        "/api/config/preview",
+                        json={"revision": rev, "tools_disable": ["ssh_x5"], "restart_now": True},
+                        headers=hdrs,
+                    ).json()
+                    a1 = client.post("/api/config/apply", json={"revision": rev, "plan": p1["plan"]}, headers=hdrs).json()
+                    m_rst1.assert_not_called()
+                    self.assertTrue(sup.tools_state_unverified)
+                    self.assertEqual(sup._applied_generation, 0)
+                    self.assertEqual(live_state, ["ssh_x5"])
+
+                # Step 2: undo also fails without touching live_state, reconcile also fails -> MUST stay unverified
+                rev2 = a1["config"]["revision"]
+                with mock.patch.object(sup, "reload_tools", return_value={"ok": False, "error": "timed out"}), \
+                     mock.patch.object(
+                         sup, "query_live_disabled_tools", return_value={"ok": False, "error": "timed out"}
+                     ), mock.patch.object(sup, "restart_all") as m_rst2:
+                    pu = client.post("/api/config/preview", json={"revision": rev2, "undo": True}, headers=hdrs).json()
+                    self.assertTrue(pu["hot_reload"])
+                    au = client.post("/api/config/apply", json={"revision": rev2, "plan": pu["plan"]}, headers=hdrs).json()
+                    m_rst2.assert_not_called()
+                    self.assertEqual(au["action"]["hot_reload_state"], "unknown")
+                    self.assertTrue(au["action"]["unverified"])
+                    self.assertTrue(sup.tools_state_unverified)
+                    self.assertEqual(sup._applied_generation, 0)
+                    self.assertEqual(sup.saved_cfg.tools_disable, [])
+
+                # Step 3: later reconciliation discovers server STILL has ["ssh_x5"] -> syncs cfg & keeps pending!
+                with mock.patch.object(
+                    sup,
+                    "query_live_disabled_tools",
+                    return_value={"ok": True, "disabled": ["ssh_x5"], "known_tools": ["ssh_x5"]},
+                ):
+                    rec = sup.reconcile_live_tools(expected_instance="inst-unv-1")
+                    self.assertEqual(rec["status"], "not_applied")
+                    self.assertFalse(sup.tools_state_unverified)
+                    self.assertEqual(sup.cfg.tools_disable, ["ssh_x5"])
+                    self.assertEqual(sup.saved_cfg.tools_disable, [])
+                    self.assertNotEqual(sup._generation, sup._saved_generation)
+                    self.assertEqual(sup._applied_generation, 0)
+
+    def test_hot_reload_not_applied_and_instance_replacement_during_unverified(self):
+        """Verified not_applied keeps clean pending state; instance replacement invalidates unverified undo plan."""
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.dict(os.environ, {"AGENTDOCK_CONFIG_DIR": tmp, "AGENTDOCK_DATA_DIR": tmp}, clear=False):
+                sup, client, rev, hdrs = self._make_harness(tmp, running=True, instance="inst-na-1")
+
+                # 1. Server reachable & confirms request was NOT executed -> hot_reload_state == "not_applied"
+                with mock.patch.object(sup, "reload_tools", return_value={"ok": False, "error": "400 bad request"}), \
+                     mock.patch.object(
+                         sup, "query_live_disabled_tools", return_value={"ok": True, "disabled": [], "known_tools": ["ssh_x5"]}
+                     ), mock.patch.object(sup, "restart_all") as m_rst:
+                    p1 = client.post(
+                        "/api/config/preview",
+                        json={"revision": rev, "tools_disable": ["ssh_x5"], "restart_now": True},
+                        headers=hdrs,
+                    ).json()
+                    a1 = client.post("/api/config/apply", json={"revision": rev, "plan": p1["plan"]}, headers=hdrs).json()
+                    m_rst.assert_not_called()
+                    self.assertEqual(a1["action"]["hot_reload_state"], "not_applied")
+                    self.assertFalse(a1["action"]["unverified"])
+                    self.assertFalse(sup.tools_state_unverified)
+                    self.assertEqual(sup.cfg.tools_disable, [])
+                    self.assertEqual(sup.saved_cfg.tools_disable, ["ssh_x5"])
+
+                # 2. Enter unverified state, preview undo, replace server instance -> apply MUST return 409
+                sup.mark_tools_state_unverified()
+                rev2 = a1["config"]["revision"]
+                pu = client.post("/api/config/preview", json={"revision": rev2, "undo": True}, headers=hdrs).json()
+                self.assertTrue(pu["hot_reload"])
+                sup._instance = "inst-na-2"
+                with mock.patch.object(sup, "reload_tools") as m_rel2, mock.patch.object(sup, "restart_all") as m_rst2:
+                    res_409 = client.post("/api/config/apply", json={"revision": rev2, "plan": pu["plan"]}, headers=hdrs)
+                    self.assertEqual(res_409.status_code, 409)
+                    m_rel2.assert_not_called()
+                    m_rst2.assert_not_called()
+                    # Reconcile with stale expected_instance must refuse and report unknown
+                    rec_stale = sup.reconcile_live_tools(expected_instance="inst-na-1")
+                    self.assertEqual(rec_stale["status"], "unknown")
+
 
 class P1NativeTrayAndConfigTests(unittest.TestCase):
     def test_tray_icon_rasterizer_dimensions_and_config_env_vars(self):
@@ -1117,10 +1336,32 @@ class LiveMcpP0P1IntegrationTests(unittest.TestCase):
                         r_cmd = await c.call_tool("run_command", {"command": py_cmd})
                         self.assertIn("STRIPPED STRIPPED", r_cmd.content[0].text)
 
-                        # 4. Hot tool reload rejects bad token with 403
+                        # 4. Hot tool reload rejects bad token with 403 (both POST and GET)
                         with self.assertRaises(urllib.error.HTTPError) as ctx:
                             await asyncio.to_thread(_post_reload, ["ssh_x5"], "wrong")
                         self.assertEqual(ctx.exception.code, 403)
+                        bad_get = urllib.request.Request(
+                            f"{base}/_agentdock/reload_tools",
+                            headers={"X-AgentDock-Instance": "wrong"},
+                            method="GET",
+                        )
+                        with self.assertRaises(urllib.error.HTTPError) as ctx_g:
+                            await asyncio.to_thread(opener.open, bad_get, timeout=3.0)
+                        self.assertEqual(ctx_g.exception.code, 403)
+
+                        def _get_tools_state() -> dict:
+                            req = urllib.request.Request(
+                                f"{base}/_agentdock/reload_tools",
+                                headers={"X-AgentDock-Instance": inst_tok},
+                                method="GET",
+                            )
+                            with opener.open(req, timeout=3.0) as resp:
+                                return json.loads(resp.read().decode())
+
+                        st0 = await asyncio.to_thread(_get_tools_state)
+                        self.assertTrue(st0["ok"])
+                        self.assertEqual(st0["disabled"], [])
+                        self.assertIn("ssh_x5", st0["known_tools"])
 
                         # 5. code_diagnostics dry-run & nonexistent path rejection
                         r_dry = await c.call_tool("code_diagnostics", {"path": ".", "session": "smoke_diag"})
@@ -1158,6 +1399,8 @@ class LiveMcpP0P1IntegrationTests(unittest.TestCase):
                             self.assertNotIn("ssh_x5", {t.name for t in await c.list_tools()})
                             self.assertNotIn("ssh_x5", {t.name for t in await c_leg2.list_tools()})
                             self.assertNotIn("ssh_x5", {t.name for t in await c_auto.list_tools()})
+                            st_dis = await asyncio.to_thread(_get_tools_state)
+                            self.assertEqual(st_dis["disabled"], ["ssh_x5"])
 
                         # After c_leg2 disconnected, only 1 legacy SSE client remains
                         await asyncio.sleep(0.1)

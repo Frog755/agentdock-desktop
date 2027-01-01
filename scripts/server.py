@@ -7273,7 +7273,7 @@ def _health_wrap(app):
             })
             await send({"type": "http.response.body", "body": body, "more_body": False})
             return
-        if method == "POST" and path == "/_agentdock/reload_tools" and _direct_loopback(scope):
+        if method in ("GET", "POST") and path == "/_agentdock/reload_tools" and _direct_loopback(scope):
             expected_inst = os.environ.get("AGENTDOCK_INSTANCE", "").strip()
             hdr_map = {k.lower(): v.decode("latin1") for k, v in scope.get("headers", ())}
             got_inst = hdr_map.get(b"x-agentdock-instance", "").strip()
@@ -7288,6 +7288,26 @@ def _health_wrap(app):
                     ],
                 })
                 await send({"type": "http.response.body", "body": err_b, "more_body": False})
+                return
+            if method == "GET":
+                if not _ALL_KNOWN_TOOLS:
+                    _ALL_KNOWN_TOOLS.update(t.name for t in await mcp.list_tools())
+                res_obj = {
+                    "ok": True,
+                    "disabled": sorted(_ACTIVE_DISABLED_TOOLS),
+                    "known_tools": sorted(_ALL_KNOWN_TOOLS),
+                }
+                body = json.dumps(res_obj, ensure_ascii=False).encode("utf-8")
+                await send({
+                    "type": "http.response.start",
+                    "status": 200,
+                    "headers": [
+                        (b"content-type", b"application/json"),
+                        (b"content-length", str(len(body)).encode("ascii")),
+                        (b"cache-control", b"no-store"),
+                    ],
+                })
+                await send({"type": "http.response.body", "body": body, "more_body": False})
                 return
             chunks = []
             total_b = 0

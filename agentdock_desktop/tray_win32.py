@@ -535,8 +535,13 @@ def probe_win32_tray() -> tuple[bool, str]:
             if added:
                 shell32.Shell_NotifyIconW(_NIM_DELETE, ctypes.byref(nid))
             # Headless Windows CI runners without an interactive Explorer shell can return False
-            # from Shell_NotifyIconW(NIM_ADD); window + icon creation still proves Win32 ABI integrity.
-            return True, "win32 window+icon+tray verified" if added else "win32 window+icon verified (no explorer shell)"
+            # from Shell_NotifyIconW(NIM_ADD); explicitly distinguish full vs partial probe level.
+            return (
+                True,
+                "win32 window+icon+tray verified [level=full]"
+                if added
+                else "win32 window+icon verified (no explorer shell) [level=partial]",
+            )
         finally:
             user32.DestroyIcon(hicon)
             user32.DestroyWindow(hwnd)

@@ -5574,17 +5574,27 @@ void main() {
         this.resetDraft(true);
         if (res.action?.hot_reload_failed) {
           const reason = res.action.detail || '热切换超时或失败';
-          toast('error', `热切换失败（${reason}），配置已保存为待生效`);
+          const unknownState = res.action.hot_reload_state === 'unknown' || !!res.action.unverified;
+          toast('error', unknownState
+            ? `热切换结果未确认（${reason}），配置已保存为未确认待生效`
+            : `热切换失败（${reason}），配置已保存为待生效`);
           pollStatus(true);
           followUpRestart = await confirmDialog({
-            title: body.undo ? '撤销热切换失败' : '工具开关热切换失败',
-            html: `<p>配置已保存，但热切换未能生效：<b>${esc(reason)}</b>。</p>`
-              + '<p>当前更改处于<b>待生效</b>状态，网关未被自动重启（活跃连接与隧道地址未中断）。如需立即生效，可继续进入完整重启预演并核对影响。</p>',
+            title: body.undo
+              ? (unknownState ? '撤销热切换结果未确认' : '撤销热切换失败')
+              : (unknownState ? '工具开关热切换结果未确认' : '工具开关热切换失败'),
+            html: unknownState
+              ? `<p>配置已保存，但热切换回执丢失且暂无法核对运行态：<b>${esc(reason)}</b>。</p>`
+                + '<p>当前更改处于<b>未确认/待生效</b>状态，网关未被自动重启（活跃连接与隧道地址未中断）。如需确保运行态完全一致，可进入完整重启预演并核对影响。</p>'
+              : `<p>配置已保存，但热切换未能生效：<b>${esc(reason)}</b>。</p>`
+                + '<p>当前更改处于<b>待生效</b>状态，网关未被自动重启（活跃连接与隧道地址未中断）。如需立即生效，可继续进入完整重启预演并核对影响。</p>',
             confirmText: '预演完整重启',
             cancelText: '保持待生效',
           });
         } else {
-          if (res.warnings?.length) toast('info', '已保存 · ' + res.warnings.join(' · '));
+          if (res.action?.reconciled) {
+            toast('success', '热切换响应超时，已核对确认工具开关在运行中网关生效');
+          } else if (res.warnings?.length) toast('info', '已保存 · ' + res.warnings.join(' · '));
           else if (res.action?.ok === false) toast('info', '已保存，服务未确认生效，请检查诊断');
           else if (res.action?.hot_reloaded) {
             const n = Number(res.action.notified_sessions || 0);

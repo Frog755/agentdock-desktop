@@ -359,9 +359,14 @@ def create_control_app(
                 return JSONResponse({"ok": False, "error": "配置文件读写失败，请检查目录权限并刷新"}, status_code=500)
 
     def runtime_state():
-        # Starting, stopping, or replacing a managed server instance changes what an
-        # undo/restart/hot-reload plan would apply. Require a fresh confirmation then.
-        return supervisor.cfg, supervisor.wanted_running, supervisor.live_managed_server_instance()
+        # Starting, stopping, replacing a managed server instance, or changing tool
+        # verification state invalidates an outstanding preview plan.
+        return (
+            supervisor.cfg,
+            supervisor.wanted_running,
+            supervisor.live_managed_server_instance(),
+            supervisor.tools_state_unverified,
+        )
 
     def save_and_apply(body: dict, operation: str) -> JSONResponse:
         cur = supervisor.saved_cfg
@@ -383,6 +388,8 @@ def create_control_app(
             if set(differences(supervisor.cfg, cur)) <= DESKTOP | IMMEDIATE:
                 restart = restart or bool(set(differences(cur, target)) - DESKTOP - IMMEDIATE
                                           and supervisor.wanted_running)
+            if supervisor.tools_state_unverified and "tools_disable" in differences(cur, target) and supervisor.wanted_running:
+                restart = True
             # Undo restores settings, never a managed service the user has since stopped.
             if supervisor.backend() == "managed" and not supervisor.wanted_running:
                 restart = False
@@ -409,11 +416,17 @@ def create_control_app(
             return preview(updated, restart, False)
         return commit(updated, restart, False, "autostart" in body)
 
+    def _runtime_gateway_diffs(target: AgentDockConfig) -> set[str]:
+        diffs = set(differences(supervisor.cfg, target)) - DESKTOP - IMMEDIATE
+        if supervisor.tools_state_unverified:
+            diffs.add("tools_disable")
+        return diffs
+
     def _can_hot_reload_tools(cur: AgentDockConfig, target: AgentDockConfig, restart: bool) -> bool:
         if not restart:
             return False
         keys = differences(cur, target)
-        runtime_gateway_diffs = set(differences(supervisor.cfg, target)) - DESKTOP - IMMEDIATE
+        runtime_gateway_diffs = _runtime_gateway_diffs(target)
         return (
             keys == ["tools_disable"]
             and runtime_gateway_diffs == {"tools_disable"}
@@ -427,7 +440,7 @@ def create_control_app(
         data = changes.preview(target, restart, undo, runtime_state(), hot_reload=hot)
         # A restart also activates earlier saves. Disclose these even on another page.
         edited = {r["field"] for r in data["changes"]}
-        data["pending"] = sorted(set(differences(supervisor.cfg, target)) - edited - DESKTOP - IMMEDIATE)
+        data["pending"] = sorted(_runtime_gateway_diffs(target) - edited)
         return JSONResponse(data, headers={"Cache-Control": "no-store"})
 
     def commit(updated, restart, undo, force_autostart=False, hot_reload: Optional[bool] = None):
@@ -478,6 +491,7 @@ def create_control_app(
                 action_res = {
                     "ok": True,
                     "hot_reloaded": True,
+                    "hot_reload_state": "applied",
                     "notified": bool(hot.get("notified")),
                     "notified_sessions": int(hot.get("notified_sessions", 0)),
                     "sse_subscribers": int(hot.get("sse_subscribers", 0)),
@@ -492,17 +506,55 @@ def create_control_app(
                     else "热切换未确认生效"
                 )
                 reason = supervisor._redact_text(str(raw_err))
-                warnings.append(f"工具开关热切换失败，配置已保存为待生效：{reason}")
-                action_res = {
-                    "ok": False,
-                    "hot_reloaded": False,
-                    "hot_reload_failed": True,
-                    "pending": True,
-                    "needs_restart": True,
-                    "detail": reason,
-                }
-                if previous is not None:
-                    previous = (cur, False)
+                # Distinguish not_applied / applied (lost receipt) / unknown by querying the live server.
+                rec = supervisor.reconcile_live_tools(expected_instance=expected_inst)
+                rec_status = rec.get("status") if isinstance(rec, dict) else "unknown"
+                if rec_status == "applied":
+                    warnings.append(f"工具开关热切换响应异常（{reason}），已核对运行中网关确认生效")
+                    action_res = {
+                        "ok": True,
+                        "hot_reloaded": True,
+                        "reconciled": True,
+                        "hot_reload_state": "applied",
+                        "notified": False,
+                        "notified_sessions": 0,
+                        "sse_subscribers": 0,
+                        "attempted_sessions": 0,
+                    }
+                    if previous is not None:
+                        previous = (cur, True)
+                elif rec_status == "not_applied":
+                    warnings.append(f"工具开关热切换未生效，配置已保存为待生效：{reason}")
+                    action_res = {
+                        "ok": False,
+                        "hot_reloaded": False,
+                        "hot_reload_failed": True,
+                        "hot_reload_state": "not_applied",
+                        "unverified": False,
+                        "pending": True,
+                        "needs_restart": True,
+                        "detail": reason,
+                    }
+                    if previous is not None:
+                        matches_cur = supervisor._same_disabled_tools(
+                            supervisor.cfg.tools_disable, cur.tools_disable
+                        )
+                        previous = (cur, not matches_cur)
+                else:
+                    supervisor.mark_tools_state_unverified()
+                    warnings.append(f"工具开关热切换回执丢失且暂无法核对运行态，配置已保存为未确认待生效状态：{reason}")
+                    action_res = {
+                        "ok": False,
+                        "hot_reloaded": False,
+                        "hot_reload_failed": True,
+                        "hot_reload_state": "unknown",
+                        "unverified": True,
+                        "pending": True,
+                        "needs_restart": True,
+                        "detail": reason,
+                    }
+                    if previous is not None:
+                        previous = (cur, True)
         elif restart:
             try:
                 action_res = supervisor.restart_all()

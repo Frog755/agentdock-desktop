@@ -401,6 +401,7 @@ class AgentDockSupervisor:
         self._instance = ""
         self._generation = self._saved_generation = 1
         self._applied_generation = 0
+        self._tools_state_unverified = False
         self.desktop_port = desktop_port or cfg.ctrl_port
         self._all_logs: collections.deque[str] = collections.deque(maxlen=1600)
         self._lock = threading.RLock()
@@ -437,6 +438,19 @@ class AgentDockSupervisor:
             self._watchdog_thread = threading.Thread(target=self._watchdog_loop, daemon=True)
             self._watchdog_thread.start()
 
+    @staticmethod
+    def _same_disabled_tools(live: list[str], target: list[str], known: Optional[list[str]] = None) -> bool:
+        target_set = {str(x).strip() for x in target if str(x).strip()}
+        if known:
+            target_set &= {str(x).strip() for x in known if str(x).strip()}
+        live_set = {str(x).strip() for x in live if str(x).strip()}
+        return live_set == target_set
+
+    @property
+    def tools_state_unverified(self) -> bool:
+        with self._lock:
+            return self._tools_state_unverified
+
     @_serialized
     def update_config(self, cfg: AgentDockConfig) -> None:
         with self._lock:
@@ -446,7 +460,7 @@ class AgentDockSupervisor:
             self.saved_cfg = cfg
             self._saved_generation += 1
             changed = set(differences(self.cfg, cfg))
-            if not changed - IMMEDIATE - DESKTOP:
+            if not changed - IMMEDIATE - DESKTOP and not self._tools_state_unverified:
                 verified = self._applied_generation == self._generation
                 self.cfg = cfg
                 self._generation = self._saved_generation
@@ -464,9 +478,18 @@ class AgentDockSupervisor:
         """Sync running config & applied generation after a live /_agentdock/reload_tools succeeds."""
         with self._lock:
             self.cfg = dataclasses.replace(self.cfg, tools_disable=list(cfg.tools_disable))
-            if self.cfg == self.saved_cfg:
+            self._tools_state_unverified = False
+            if not (set(differences(self.cfg, self.saved_cfg)) - IMMEDIATE - DESKTOP):
                 self._generation = self._saved_generation
                 self._applied_generation = self._generation
+        self._notify_change()
+
+    @_serialized
+    def mark_tools_state_unverified(self) -> None:
+        """Mark live tool switches as unverified after an ambiguous/lost-receipt hot-reload."""
+        with self._lock:
+            self._tools_state_unverified = True
+            self._applied_generation = 0
         self._notify_change()
 
     def _adopt_saved(self) -> None:
@@ -474,6 +497,7 @@ class AgentDockSupervisor:
             self.cfg = self.saved_cfg
             self._generation = self._saved_generation
             self._applied_generation = 0
+            self._tools_state_unverified = False
             self._conditions.clear()
             self._pub_cache = None
             self._live_quick_url = ""
@@ -526,6 +550,72 @@ class AgentDockSupervisor:
             if self._server_proc is None or self._server_proc.poll() is not None:
                 return ""
             return self._instance
+
+    def query_live_disabled_tools(self, expected_instance: str = "") -> dict[str, Any]:
+        """Read the live disabled tool set from the active managed server instance."""
+        with self._lock:
+            proc_alive = bool(self._server_proc is not None and self._server_proc.poll() is None)
+            inst = self._instance if (self._wanted_running and proc_alive and self.backend() == "managed") else ""
+            port = self.cfg.port
+        if not inst:
+            return {"ok": False, "error": "托管网关未运行"}
+        if expected_instance and not hmac.compare_digest(inst, expected_instance):
+            return {"ok": False, "error": "托管网关实例已更换"}
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/_agentdock/reload_tools",
+            headers={"X-AgentDock-Instance": inst},
+            method="GET",
+        )
+        try:
+            with opener.open(req, timeout=1.5) as resp:
+                raw = resp.read(16384).decode("utf-8", errors="replace")
+                data = json.loads(raw) if raw.strip().startswith("{") else {"ok": False}
+                if isinstance(data, dict) and data.get("ok") and isinstance(data.get("disabled"), list):
+                    return data
+                return {"ok": False, "error": "invalid tools state response"}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+    @_serialized
+    def reconcile_live_tools(self, expected_instance: str = "") -> dict[str, Any]:
+        """Reconcile controller running tool state against the live managed server.
+
+        Returns status in {'applied', 'not_applied', 'unknown'}.
+        """
+        try:
+            res = self.query_live_disabled_tools(expected_instance=expected_instance)
+        except TypeError:
+            res = self.query_live_disabled_tools()
+        except Exception as exc:
+            res = {"ok": False, "error": str(exc)}
+        if not isinstance(res, dict) or not res.get("ok") or not isinstance(res.get("disabled"), list):
+            return {
+                "ok": False,
+                "status": "unknown",
+                "error": str(res.get("error") if isinstance(res, dict) else "unable to query live tools"),
+            }
+        live_disabled = [str(x).strip() for x in res["disabled"] if str(x).strip()]
+        known_raw = res.get("known_tools")
+        known = [str(x).strip() for x in known_raw if str(x).strip()] if isinstance(known_raw, list) else None
+        with self._lock:
+            matched_saved = self._same_disabled_tools(live_disabled, self.saved_cfg.tools_disable, known)
+            if matched_saved:
+                self.cfg = dataclasses.replace(self.cfg, tools_disable=list(self.saved_cfg.tools_disable))
+                self._tools_state_unverified = False
+                if not (set(differences(self.cfg, self.saved_cfg)) - IMMEDIATE - DESKTOP):
+                    self._generation = self._saved_generation
+                    self._applied_generation = self._generation
+                status = "applied"
+            else:
+                self.cfg = dataclasses.replace(self.cfg, tools_disable=list(live_disabled))
+                self._tools_state_unverified = False
+                if self._generation == self._saved_generation:
+                    self._saved_generation += 1
+                self._applied_generation = 0
+                status = "not_applied"
+        self._notify_change()
+        return {"ok": True, "status": status, "disabled": live_disabled}
 
     def reload_tools(self, disabled: list[str], expected_instance: str = "") -> dict[str, Any]:
         """Hot-toggle disabled MCP tools on a live managed server (notifies stateful SSE clients)."""
@@ -708,6 +798,7 @@ class AgentDockSupervisor:
             job, job_err = bind_child_job_with_error(pid, allow_breakaway=True)
             self._jobs["_server_proc"] = job
             self._restart["server"].record_start(time.monotonic())
+            self._tools_state_unverified = False
             threading.Thread(target=self._pump_output, args=(self._server_proc, "server"), daemon=True).start()
         if job_err:
             self._emit_log("watchdog", f"warning: Windows Job Object bind failed for server pid={pid}: {job_err}")
@@ -838,6 +929,7 @@ class AgentDockSupervisor:
                         self._conn_meta.clear()
                     else:
                         self._applied_generation = 0
+                        self._tools_state_unverified = False
 
     def _systemctl(self, *args: str, timeout: float = 15.0) -> tuple[int, str]:
         try:
@@ -1360,6 +1452,7 @@ class AgentDockSupervisor:
             wd_running = (wd_rc == 0)
             srv_pid = local_data.get("pid") if local_ok else None
         else:
+            need_tools_reconcile = ""
             with self._lock:
                 proc_alive = bool(self._server_proc and self._server_proc.poll() is None)
                 srv_running = proc_alive or local_ok
@@ -1367,10 +1460,15 @@ class AgentDockSupervisor:
                     local_ok = bool(proc_alive and local_ok and local_data.get("instance") == self._instance)
                     srv_running = proc_alive
                     if local_ok:
-                        self._applied_generation = self._generation
+                        if self._tools_state_unverified:
+                            need_tools_reconcile = self._instance
+                        else:
+                            self._applied_generation = self._generation
                 tun_running = bool(self._tunnel_proc and self._tunnel_proc.poll() is None)
                 srv_pid = self._server_proc.pid if proc_alive else local_data.get("pid")
                 wd_running = True
+            if need_tools_reconcile:
+                self.reconcile_live_tools(expected_instance=need_tools_reconcile)
 
         ready_conns, tunnel_conns = self._probe_cloudflared_metrics() if tun_running else (None, [])
         with self._lock:
@@ -1439,16 +1537,20 @@ class AgentDockSupervisor:
                 if not running and counters["failures"]:
                     recovery.append({"component": component, "attempt": counters["failures"],
                                      "retry_in": counters["retry_in"], "crashloop": counters["crashloop"]})
-        pending = self._generation != self._saved_generation
-        verified = local_ok and self._applied_generation == self._generation
-        phase = ("pending" if pending else "applied" if verified else
+        tools_unverified = self.tools_state_unverified
+        pending = self._generation != self._saved_generation or tools_unverified
+        verified = local_ok and not tools_unverified and self._applied_generation == self._generation
+        phase = ("unverified" if tools_unverified and local_ok else
+                 "pending" if self._generation != self._saved_generation else
+                 "applied" if verified else
                  "unverified" if local_ok else "starting" if self._wanted_running or srv_running else "stopped")
         snap = {
             "sampled_at": time.time(),
             "configuration": {
                 "saved": self._saved_generation,
-                "running": (self._applied_generation or None) if local_ok else None,
+                "running": (self._applied_generation or None) if local_ok and not tools_unverified else None,
                 "pending": pending,
+                "tools_unverified": tools_unverified,
                 "phase": phase,
                 "desktop_pending": self.desktop_port != self.saved_cfg.ctrl_port,
                 "roots": self.cfg.roots,
