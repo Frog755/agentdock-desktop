@@ -25,12 +25,12 @@ AgentDock docs --sync
 ## 2. Linux（AppImage / systemd）排查
 
 - **菜单栏图标启动没反应 / Web 打不开**：
-  - Ubuntu 22.04+ X11 桌面下 PySide6 依赖 `libxcb-cursor0`。`v3.2.2+` 已随包内置该库，并支持 Qt 探活失败时自动降级保活 Web 控制端（`http://127.0.0.1:18322/`）。
+  - Linux 端使用纯 Python 原生 D-Bus `StatusNotifierItem`（`jeepney`，零 Qt/GTK 依赖），兼容 KDE Plasma、GNOME（AppIndicator 扩展）、Waybar 等 X11/Wayland 桌面；无托盘宿主时自动保活 Web 控制端（`http://127.0.0.1:18322/`）。
   - 可在终端执行诊断：
     ```bash
-    AgentDock --probe-qt-tray
+    AgentDock --probe-tray-backend
     ```
-  - 如在源码 `.venv` 环境运行且缺少系统库，可执行 `sudo apt-get install -y libxcb-cursor0` 或使用 `AgentDock --no-tray`。
+  - 如在无头或精简环境运行，可使用 `AgentDock --no-tray`。
 - **查看后台服务与日志（`systemd --user` 模式）**：
   ```bash
   systemctl --user status agentdock-server agentdock-tunnel agentdock-watchdog.timer

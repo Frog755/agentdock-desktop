@@ -30,7 +30,7 @@ from .supervisor import AgentDockSupervisor, _find_free_port, is_port_in_use
 from .tray import (
     TrayController,
     open_dashboard_window,
-    run_qt_probe,
+    run_tray_probe,
     select_tray_backend,
     send_desktop_notification,
 )
@@ -168,6 +168,22 @@ def _ensure_first_run_desktop_shortcut() -> None:
         pass
 
 
+_TRAY_ACTION_MAP: dict[str, str] = {
+    "restart-tunnel": "restart_tunnel",
+    "restart-server": "restart_server",
+    "restart": "restart_all",
+}
+
+
+def dispatch_tray_action(supervisor: AgentDockSupervisor, action: str):
+    """Map tray menu action keys to concrete AgentDockSupervisor methods."""
+    method_name = _TRAY_ACTION_MAP.get(action, action.replace("-", "_"))
+    fn = getattr(supervisor, method_name, None)
+    if not callable(fn):
+        raise ValueError(f"Unknown tray action: {action!r}")
+    return fn()
+
+
 def _probe_existing_control_plane(port: int) -> bool:
     if not is_port_in_use(port):
         return False
@@ -222,11 +238,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-open", action="store_true", help="Do not open dashboard window automatically on start")
     parser.add_argument("--install-desktop", action="store_true", help="Register desktop application menu entry (Linux)")
     parser.add_argument("--run-mcp-server", action="store_true", help=argparse.SUPPRESS)
-    parser.add_argument("--probe-qt-tray", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--probe-tray-backend", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args(raw_argv)
 
-    if args.probe_qt_tray:
-        return run_qt_probe()
+    if args.probe_tray_backend:
+        return run_tray_probe()
 
     if args.run_mcp_server:
         from .platform_compat import server_script_path
@@ -259,8 +275,6 @@ def main(argv: list[str] | None = None) -> int:
     if is_port_in_use(ctrl_port):
         ctrl_port = _find_free_port(ctrl_port + 1)
 
-    # On Linux, if current venv lacks PySide6/pystray but system python3 has PyQt5,
-    # keep running in current python and optionally let TrayController handle fallback, OR notice below:
     tray_ref: list[TrayController | None] = [None]
 
     def _on_alert(level: str, title: str, message: str) -> None:
@@ -310,7 +324,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.no_tray:
         tray_backend, tray_reason = "none", "--no-tray"
     else:
-        tray_backend, tray_reason = select_tray_backend(probe_qt=True)
+        tray_backend, tray_reason = select_tray_backend()
 
     if tray_backend == "none":
         if not args.no_tray and (not IS_LINUX or os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
@@ -321,7 +335,7 @@ def main(argv: list[str] | None = None) -> int:
             )
             send_desktop_notification(
                 "AgentDock 控制台已启动",
-                "Web 控制面板已运行，但系统托盘初始化失败（如 Ubuntu X11 缺少 libxcb-cursor0）。",
+                "Web 控制面板已运行，当前会话无可用系统托盘宿主（仍可通过浏览器管理）。",
             )
         else:
             print(f"AgentDock Control Center running at {dashboard_url} (headless mode)")
@@ -337,12 +351,36 @@ def main(argv: list[str] | None = None) -> int:
         get_status=lambda: supervisor.probe_status(
             include_public=True, include_clash=False, public_max_age=120.0, include_activity=False
         ),
-        on_action=lambda act: getattr(supervisor, act.replace("-", "_"))(),
+        on_action=lambda act: dispatch_tray_action(supervisor, act),
         on_copy_endpoint=lambda which: supervisor.reveal_endpoints().get(f"{which}_mcp", ""),
         on_quit=_shutdown,
     )
     tray_ref[0] = tray
+    tray_err = ""
+    rc = 0
     try:
-        return tray.run_blocking(backend=tray_backend)
+        try:
+            rc = tray.run_blocking(backend=tray_backend)
+        except Exception as exc:
+            tray_err = f"{type(exc).__name__}: {exc}"
+            rc = 1
+        if (tray_err or rc != 0) and not tray._stop_flag.is_set() and srv_thread.is_alive():
+            detail = tray_err or f"exit code {rc}"
+            print(
+                f"[AgentDock] warning: native tray ({tray_backend}) failed ({detail}); "
+                f"falling back to web-only mode at {dashboard_url}",
+                file=sys.stderr,
+            )
+            send_desktop_notification(
+                "AgentDock 控制台已降级运行",
+                f"系统托盘初始化失败（{detail}），Web 控制台仍可正常使用：{dashboard_url}",
+            )
+            try:
+                while srv_thread.is_alive():
+                    time.sleep(0.5)
+            except KeyboardInterrupt:
+                pass
+            return 0
+        return rc
     finally:
         _shutdown()

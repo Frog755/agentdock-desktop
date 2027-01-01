@@ -1,52 +1,8 @@
 # -*- mode: python ; coding: utf-8 -*-
 """PyInstaller spec for building AgentDock Desktop on Windows & Linux."""
 
-from PyInstaller.utils.hooks import collect_submodules, copy_metadata, get_package_paths
-import os
-import pathlib
+from PyInstaller.utils.hooks import collect_submodules, copy_metadata
 import sys
-
-
-def _linux_qt_runtime_binaries() -> list[tuple[str, str]]:
-    """Bundle Linux X11 Qt6 runtime libs (e.g. libxcb-cursor0) missing from Ubuntu 22.04+ defaults."""
-    if not sys.platform.startswith("linux"):
-        return []
-    search_dirs: list[pathlib.Path] = []
-    extra = os.environ.get("AGENTDOCK_EXTRA_LIB_DIR", "").strip()
-    if extra:
-        search_dirs.append(pathlib.Path(extra))
-    search_dirs.extend(
-        [
-            pathlib.Path("/lib/x86_64-linux-gnu"),
-            pathlib.Path("/usr/lib/x86_64-linux-gnu"),
-            pathlib.Path("/lib/aarch64-linux-gnu"),
-            pathlib.Path("/usr/lib/aarch64-linux-gnu"),
-            pathlib.Path("/lib64"),
-            pathlib.Path("/usr/lib64"),
-        ]
-    )
-    found: list[tuple[str, str]] = []
-    seen_names: set[str] = set()
-    for d in search_dirs:
-        if not d.is_dir():
-            continue
-        for p in sorted(d.glob("libxcb-cursor.so.0*")):
-            if p.is_file() and p.name not in seen_names:
-                found.append((str(p), "."))
-                seen_names.add(p.name)
-    # Collection by the Qt hook can be empty even with PySide6-Essentials installed.
-    plugins = pathlib.Path(get_package_paths("PySide6")[1]) / "Qt" / "plugins"
-    for name in ("libqxcb.so", "libqoffscreen.so", "libqwayland.so"):
-        plugin = plugins / "platforms" / name
-        if plugin.exists():
-            found.append((str(plugin), "PySide6/Qt/plugins/platforms"))
-    for group in ("imageformats", "platforminputcontexts", "xcbglintegrations",
-                  "wayland-shell-integration", "wayland-decoration-client", "wayland-graphics-integration-client"):
-        for plugin in (plugins / group).glob("*.so"):
-            # These optional plugins require Qt Addons, absent in Essentials.
-            if plugin.name not in {"libqpdf.so", "libqtvirtualkeyboardplugin.so"}:
-                found.append((str(plugin), f"PySide6/Qt/plugins/{group}"))
-    return found
 
 _ICON = "agentdock_desktop/assets/agentdock.ico" if sys.platform == "win32" else None
 
@@ -58,10 +14,14 @@ hidden = (
     + collect_submodules("pydantic")
     + collect_submodules("anyio")
     + collect_submodules("sse_starlette")
+    + (collect_submodules("jeepney") if sys.platform.startswith("linux") else [])
     + [
         "server",
         "agent_rules",
+        "code_diag",
         "memory_store",
+        "privacy_mask",
+        "sensitive_paths",
         "trash_core",
         "work_receipts",
         "connector_grants",
@@ -75,7 +35,7 @@ hidden = (
 a = Analysis(
     ["agentdock_desktop/__main__.py"],
     pathex=[".", "scripts"],
-    binaries=_linux_qt_runtime_binaries(),
+    binaries=[],
     datas=[
         ("agentdock_desktop/ui/index.html", "agentdock_desktop/ui"),
         ("agentdock_desktop/assets", "agentdock_desktop/assets"),
@@ -91,9 +51,13 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    # The frozen app ships PySide6 only; tray.py's PyQt5 path is a source-run fallback. Excluding the other
-    # bindings lets builds succeed on machines that also have system PyQt5 (PyInstaller aborts on two bindings).
-    excludes=["PyQt5", "PyQt6", "PySide2"],
+    # Native Win32 ctypes & Linux D-Bus SNI trays replace Qt completely.
+    # Also exclude heavy dev/scientific/GUI libs so local builds on developer machines stay minimal.
+    excludes=[
+        "PySide6", "PyQt5", "PyQt6", "PySide2", "PIL", "pystray",
+        "tkinter", "_tkinter", "matplotlib", "IPython", "jupyter", "traitlets",
+        "numpy", "scipy", "pandas", "playwright", "pytest", "gi", "gtk",
+    ],
     noarchive=False,
 )
 pyz = PYZ(a.pure)

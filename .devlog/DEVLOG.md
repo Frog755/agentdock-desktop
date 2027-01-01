@@ -138,3 +138,24 @@
 - 核心操作。NO_CONFIRM 时五类注解统一为只读；标准模式不变。同步测试、golden、界面提示和文档。
 - 影响与结果。本机 170 项测试和 5 套脚本通过。升级后网页端需刷新工具列表。
 - 关联文件。scripts/server.py、tests/test_stage7_mcp_golden.py。
+
+## [2027-01-01] P0/P1 验证分支 5f5aac7 · 合并前复审
+
+- 背景与动机。复核 PR #2 的热切换失败隔离、跨平台测试与零 Qt 本地交付物。
+- 核心操作。比对提交、冻结包及归档；通过控制台预演和提交逻辑检查仅保存、停服、换实例、超时与撤销。用进程内 MCP 注册表模拟切换完成后回执丢失。
+- 影响与结果。14 项通过，2 项 Windows 专属跳过；本地 3 项 SHA256 通过，归档 234 个普通文件与冻结目录一致。原隐式重启已修；丢失回执后撤销可清空待生效标记而工具仍禁用，待修复。远端运行 53009722179 与全量测试本轮未独立复验。
+- 关联文件。agentdock_desktop/web_api.py、agentdock_desktop/supervisor.py、scripts/server.py、tests/test_p0_p1_features.py、dist-review/BUILD_INFO.txt。
+
+## [2027-01-01] P0/P1 验证分支 5e12845 · 回执丢失最终复验
+
+- 背景与动机。确认热切换丢失回执后，撤销能恢复工具集合，无法核对时不会提前标为已应用。
+- 核心操作。用控制台预演和提交逻辑、进程内 FastMCP 注册表及模拟的通信结果，覆盖启用和禁用两个方向的正常、回执丢失、查询失败、撤销也未确认、确认未执行和实例变更。核对本地冻结包与压缩包。
+- 影响与结果。12 组场景通过，未隐式重启，实例变更返回 409，原阻塞项关闭。另有 14 项单测通过，2 项 Windows 专属跳过；3 项 SHA256 通过，归档 234 个普通文件全部匹配。远端 Run 53106213590 和全量复跑未独立核实；合并前核对 PR 头提交与 CI 结论。
+- 关联文件。agentdock_desktop/supervisor.py、agentdock_desktop/web_api.py、scripts/server.py、tests/test_p0_p1_features.py、dist-review/SHA256SUMS.txt。
+
+## [2027-01-01] v4.2.0 发布准备 · 零 Qt 原生托盘与 P0/P1 安全弹性升级
+
+- 背景与动机。5e12845 补齐热重载运行态核对与未确认态撤销同步并通过最终复审与双端 CI（run 53106213590，6/6 全绿），进入 v4.2.0 正式发布。
+- 核心操作。升级版本号至 4.2.0，更新 Inno Setup、CHANGELOG 与中英文 README；提交独立版本准备 commit 并复跑双端 CI 后合入 main 打标 v4.2.0。
+- 影响与结果。保留 v4.1.4 产物与回退路径；v4.2.0 通过标签工作流生成双端安装包、SHA256SUMS.txt 与 latest.json。
+- 关联文件。agentdock_desktop/__init__.py、pyproject.toml、packaging/windows/agentdock.iss、CHANGELOG.md、README.md、README.zh-CN.md。

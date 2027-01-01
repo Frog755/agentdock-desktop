@@ -57,7 +57,12 @@
       "## 四、跨平台共享本机记忆（`memory` 工具）",
       "1. **先查后问**：涉及本机环境、已有项目路径、本地服务或用户习惯时，先看 `get_system_info` 附带的共享记忆目录或调用 `memory(action=\"index\")`，按需 `memory(action=\"get\", ids=\"...\")` 读取，不要盲猜路径或重复追问。",
       "2. **完事沉淀**：当修改了系统/服务配置、确认了新项目路径、踩到有价值的坑或用户明确交代了长期偏好时，在回复用户前调用 `memory(action=\"inbox\", fact=\"...\", topic_hint=\"...\")` 记下一句验证过的事实（严禁写临时报错流水账或明文密码/Token，凭证只写路径指针）。",
-      "3. **定期归并**：若 `inbox` 积压较多或用户要求整理，调用 `memory(action=\"consolidate\")` 查看待处理项，去重合并后用 `upsert`（带 `expected_version`）更新主题并 `mark_done`。"
+      "3. **定期归并**：若 `inbox` 积压较多或用户要求整理，调用 `memory(action=\"consolidate\")` 查看待处理项，去重合并后用 `upsert`（带 `expected_version`）更新主题并 `mark_done`。",
+      "",
+      "## 五、长任务检查点接力（网页端步数上限保护）",
+      "1. **接近步数上限先落盘**：大型多步任务即将触达单轮工具调用上限时，在当前工作区写入 `.agentdock-checkpoint.md`，记录：目标与约束、`hop: <当前轮>/3`（硬上限 3 轮）、已完成项、剩余待办（含精确下一步命令或编辑）以及阻塞报错。",
+      "2. **自动接力与止损**：若当前客户端支持一次性定时任务（如 Gemini Scheduled Actions），创建 1–2 分钟后的续跑任务并在提示词开头显式带上 `@<连接器名称>` 与检查点绝对路径；否则直接告知用户检查点路径。连续无实质进展或同一报错重复出现 2 次即停止接力。",
+      "3. **完事清理**：任务完成后删除 `.agentdock-checkpoint.md`，严禁将其提交进 git。"
     ]
   },
   "tools": [
@@ -96,6 +101,45 @@
         "required": [
           "patch"
         ]
+      }
+    },
+    {
+      "name": "code_diagnostics",
+      "description": [
+        "运行项目静态类型与代码检查（自动探测 tsc / eslint / ruff / go vet / cargo check），",
+        "返回统一精简格式的诊断摘要（按 error 优先排序）。linters 可填 auto 或逗号分隔的名称。",
+        "注意：该工具会启动本机工具链并可能加载项目插件或生成缓存，归属执行类操作。"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "params": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "default": ""
+          },
+          "linters": {
+            "type": "string",
+            "default": "auto"
+          },
+          "max_items": {
+            "type": "integer",
+            "default": 50
+          },
+          "timeout": {
+            "type": "integer",
+            "default": 30
+          },
+          "session": {
+            "type": "string",
+            "default": "default"
+          }
+        },
+        "required": []
       }
     },
     {
@@ -792,8 +836,8 @@
     }
   ],
   "fastmcp_dependent": {
-    "fastmcp_version": "4.2.11",
-    "server_version": "4.2.11",
+    "fastmcp_version": "4.1.8",
+    "server_version": "4.1.8",
     "protocol_version": "2026-07-28",
     "input_schemas": {
       "apply_patch": {
@@ -819,6 +863,32 @@
         "required": [
           "patch"
         ]
+      },
+      "code_diagnostics": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "default": "",
+            "type": "string"
+          },
+          "linters": {
+            "default": "auto",
+            "type": "string"
+          },
+          "max_items": {
+            "default": 50,
+            "type": "integer"
+          },
+          "timeout": {
+            "default": 30,
+            "type": "integer"
+          },
+          "session": {
+            "default": "default",
+            "type": "string"
+          }
+        }
       },
       "computer_use": {
         "type": "object",
@@ -1290,6 +1360,8 @@
         "no_confirm",
         "ok",
         "pid",
+        "privacy_mask",
+        "sensitive_read_guard",
         "service",
         "uptime_sec"
       ]
